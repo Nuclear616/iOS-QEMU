@@ -20,6 +20,8 @@ The emulators need JIT, which iOS only allows to apps that a debugger has attach
 3. Turn on [LocalDevVPN](https://apps.apple.com/app/localdevvpn/id6755608044), which lets apps reach the device that they run on.
 4. Tap **Enable**. The first time, this downloads Apple's developer files from [doronz88/DeveloperDiskImage](https://github.com/doronz88/DeveloperDiskImage) and installs them, which lasts until the device restarts.
 
+LocalDevVPN does not lead back to the device over cellular data, only over Wi-Fi or without any network. So without Wi-Fi, turn LocalDevVPN on, tap **Enable**, and turn Airplane Mode on when the app asks for it. It then enables JIT by itself, and you can turn Airplane Mode off again. The first time after a restart of the device may need Wi-Fi, as Apple's files have to be installed again.
+
 **StikDebug** is a separate app, which **Enable** opens with the **universal** script. Return to this app right away. SideStore's own JIT option works too.
 
 Either way, the app gets the memory for its code as soon as it sees the debugger. After that, JIT is on until the app gets closed, so it can set up and start as many devices as you like.

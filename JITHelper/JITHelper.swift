@@ -53,7 +53,13 @@ private final class JITWork {
         note("port \(configuration.rsdPort)")
         switch StikJIT.prepareDevice(pairingFile: pairing, paths: paths, configuration: configuration, progress: report) {
         case .ready(let state): note("ready, TXM: \(state.isTXMPresent.map(String.init) ?? "unknown")")
-        case .unreachable(let reason): throw JITRequest.Problem(kind: .unreachable, text: reason)
+        case .unreachable(let reason):
+            // Over cellular data, this only works once that is off, which is too late for a download.
+            if !paths.allFilesUsable {
+                report(.downloading)
+                do { try SynchronousDDIDownloader.download(to: paths) { _, _ in } } catch { note(error.localizedDescription) }
+            }
+            throw JITRequest.Problem(kind: .unreachable, text: reason)
         case .preparationFailed(let reason): throw JITRequest.Problem(kind: .refused, text: reason)
         }
 

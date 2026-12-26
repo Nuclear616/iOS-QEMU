@@ -78,6 +78,7 @@ struct HomePage: View {
     }
 
     private var jitDescription: String {
+        if fileStore.jitAvailable && builtInJIT.canLeaveAirplaneMode { return "You can turn Airplane Mode off again" }
         if fileStore.jitStatus != QEMU_IOS_JIT_NOT_ENABLED || builtInJIT.method == .stikDebug {
             return fileStore.jitDescription
         }

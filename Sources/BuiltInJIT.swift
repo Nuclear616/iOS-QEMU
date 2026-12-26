@@ -1,4 +1,5 @@
 import BackgroundTasks
+import Network
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -23,6 +24,8 @@ final class BuiltInJIT: ObservableObject {
         case code(String)
     }
 
+    enum NetworkKind { case none, cellular, other }
+
     @Published var method = Method(rawValue: UserDefaults.standard.string(forKey: "jitMethod") ?? "") ?? .builtIn {
         didSet { UserDefaults.standard.set(method.rawValue, forKey: "jitMethod") }
     }
@@ -30,12 +33,22 @@ final class BuiltInJIT: ObservableObject {
     @Published private(set) var stage: JITStage?
     /// Why JIT could not be enabled the last time
     @Published private(set) var problem: String?
+    /// Whether it is the user's turn to turn cellular data off. Then this goes on by itself.
+    ///
+    /// LocalDevVPN leads back to this iPhone over Wi-Fi, and without any network if it was on before, but not over
+    /// cellular data. Once JIT is on, it needs neither. The launch argument -cellular 1 is for test/ui.
+    @Published private(set) var needsAirplaneMode = UserDefaults.standard.bool(forKey: "cellular")
+    /// Whether the user did, and can have the network back
+    @Published private(set) var canLeaveAirplaneMode = false
     @Published private(set) var isPaired = false
     @Published private(set) var pairing = Pairing.none
     @Published private(set) var pairingProblem: String?
     /// Whether iOS lets the app wait in the background for as long as pairing takes, and not just for half a minute
     @Published private(set) var canWait = false
 
+    private let monitor = NWPathMonitor()
+    private var network = NetworkKind.other
+    private var isWithoutNetwork = false
     private var launcher: HelperLauncher?
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private var waitingTask: BGTask?
@@ -51,6 +64,17 @@ final class BuiltInJIT: ObservableObject {
                 guard let stage = JITStage.allCases.first(where: { $0.notification == name }) else { return }
                 Task { @MainActor in BuiltInJIT.shared.reached(stage) }
             }, stage.notification as CFString, nil, .deliverImmediately)
+        }
+        monitor.pathUpdateHandler = { path in
+            let network: NetworkKind = path.status != .satisfied ? .none
+                : path.usesInterfaceType(.cellular) && !path.usesInterfaceType(.wifi) ? .cellular : .other
+            Task { @MainActor in BuiltInJIT.shared.changed(to: network) }
+        }
+        monitor.start(queue: .main)
+        // The app does not look for the helper while Control Center is in front.
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in BuiltInJIT.shared.goOnWithoutCellular() }
         }
     }
 
@@ -75,7 +99,20 @@ final class BuiltInJIT: ObservableObject {
     /// For when the developer files are broken, or from before an update of iOS
     func resetDeveloperFiles() { ask(JITRequest(action: .reset)) }
 
+    private func changed(to network: NetworkKind) {
+        self.network = network
+        if network != .none { canLeaveAirplaneMode = false }
+        goOnWithoutCellular()
+    }
+
+    private func goOnWithoutCellular() {
+        guard needsAirplaneMode, network != .cellular, UIApplication.shared.applicationState == .active else { return }
+        isWithoutNetwork = network == .none
+        enable()
+    }
+
     func stop() {
+        needsAirplaneMode = false
         launcher?.stop()
         launcher = nil
         stage = nil
@@ -83,10 +120,13 @@ final class BuiltInJIT: ObservableObject {
 
     private func ask(_ request: JITRequest) {
         guard stage == nil else { return }
+        needsAirplaneMode = false
+        canLeaveAirplaneMode = false
         problem = obstacle
         guard problem == nil, let helper = HelperLauncher.identifier(ofHelper: Self.helperName),
               let message = try? JSONEncoder().encode(request) else { return }
         stage = .starting
+        let wasOnCellular = network == .cellular
         launcher = HelperLauncher(helper: helper, message: [JITRequest.key: message]) { [weak self] answer, failure in
             guard let self else { return }
             launcher = nil
@@ -95,6 +135,10 @@ final class BuiltInJIT: ObservableObject {
                 .flatMap { try? JSONDecoder().decode(JITRequest.Answer.self, from: $0) }
             problem = answer == nil ? failure ?? "The helper gave no answer." : answer?.problem.map(explain)
             keepLog((answer?.log ?? []) + [answer?.problem?.text ?? problem ?? "done"])
+            canLeaveAirplaneMode = isWithoutNetwork && problem == nil && network == .none
+            isWithoutNetwork = false
+            needsAirplaneMode = answer?.problem?.kind == .unreachable && (wasOnCellular || network == .cellular)
+            goOnWithoutCellular()
         }
     }
 
@@ -104,8 +148,14 @@ final class BuiltInJIT: ObservableObject {
 
     private func explain(_ problem: JITRequest.Problem) -> String {
         switch problem.kind {
+        case .unreachable where network == .cellular:
+            return "LocalDevVPN does not work over cellular data. Leave it on, and turn Airplane Mode on."
+        case .unreachable where network == .none:
+            return "The app cannot reach this \(Self.device). LocalDevVPN only turns on with a network: turn Airplane Mode off, turn LocalDevVPN on, and try again."
         case .unreachable:
-            return "The app cannot reach this \(Self.device). Turn LocalDevVPN on, and Wi-Fi or Airplane Mode, and try again."
+            return "The app cannot reach this \(Self.device). Turn LocalDevVPN on, and try again."
+        case .refused where network == .none:
+            return "\(problem.text)\n\nAfter a restart, the \(Self.device) installs Apple’s developer files again, which can take the internet. If this stays, enable JIT once with Wi-Fi. It works without until the next restart."
         case .refused:
             return "\(problem.text)\n\nIf this happens again, pair this \(Self.device) again, or restart it."
         case .other where !qemu_ios_jit_is_allowed():

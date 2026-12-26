@@ -46,6 +46,11 @@ enum StikJIT {
 
 struct DDIPaths {
     static func `default`(in folder: URL) -> DDIPaths { DDIPaths() }
+    var allFilesUsable: Bool { true }
+}
+
+enum SynchronousDDIDownloader {
+    static func download(to paths: DDIPaths, progress: @escaping (Double, String) -> Void) throws {}
 }
 
 enum TXMPresence { case unknown }

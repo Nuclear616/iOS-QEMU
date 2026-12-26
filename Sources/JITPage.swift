@@ -115,7 +115,7 @@ struct JITPage: View {
     private var vpn: some View {
         VStack(alignment: .leading, spacing: 12) {
             panelTitle("2. TURN LOCALDEVVPN ON", icon: "network")
-            note("This free app lets apps reach the \(BuiltInJIT.device) that they run on. Nothing goes to a server. It has to be on whenever you enable JIT, and you can turn it off afterwards.")
+            note("This free app lets apps reach the \(BuiltInJIT.device) that they run on. Nothing goes to a server. It has to be on whenever you enable JIT, and you can turn it off afterwards. It works with Wi-Fi. Without, it takes Airplane Mode for a moment, and the app tells you when.")
             Button(LocalDevVPN.isInstalled ? "Turn it on" : "Get it from the App Store") { LocalDevVPN.open() }
                 .buttonStyle(.bordered)
         }
@@ -131,6 +131,13 @@ struct JITPage: View {
                 Button("Stop") { jit.stop() }.buttonStyle(.bordered)
             } else if fileStore.jitAvailable {
                 done("JIT is on until you close the app")
+                if jit.canLeaveAirplaneMode { warning("You can turn Airplane Mode off again.") }
+            } else if jit.needsAirplaneMode {
+                note("LocalDevVPN does not lead back to this \(BuiltInJIT.device) over cellular data, but it does without a network:")
+                step(1, "Turn LocalDevVPN on now, if it is off. It cannot turn on without a network.")
+                step(2, "Turn Airplane Mode on, in Control Center. Come back here, and JIT gets enabled by itself.")
+                step(3, "Turn Airplane Mode off again. JIT stays on until you close the app.")
+                Button("Stop") { jit.stop() }.buttonStyle(.bordered)
             } else {
                 note("Do this each time that you open the app. The first time, it downloads Apple’s developer files, which takes longer.")
                 if let problem = jit.problem { warning(problem) }
