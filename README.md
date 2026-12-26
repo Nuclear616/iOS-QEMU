@@ -97,7 +97,7 @@ The **Build IPA with iOS QEMU Runtime** workflow compiles the two emulators and 
 ## Current limitations
 
 - Storage, secure connections, Cydia and the other iOS versions have been tested with the headless Linux build, not on a device yet.
-- Devices from before version 0.7 of the app have to be set up again for Cydia and the current certificates.
+- Devices from before version 0.7 of the app have to be set up again for Cydia and the current certificates, and those with iOS 9 from before 0.10.1 for the packages of Cydia.
 - iOS 7 is new and only 7.1.2 has been tested. Its first start takes a few minutes, and it reacts slowly for the first two or three minutes after every start, while it does its own work in the background. Its Bluetooth is off.
 - The status bar still says iPod or iPad instead of QEMU on iPhone OS 2.1.1, and on those devices from iOS 4.2.
 - The iPhone 5 only has iOS 9, and it is experimental. Setting it up downloads 1.7 GB, needs about 9 GB of free space, and starts it twice, which can take half an hour. It makes its secure connections itself. iOS 8.0 and 10.3.4 do not work yet. 9.3.5 is the last iOS 9 that Apple made for it.

@@ -176,7 +176,7 @@
      /// verified unused header space. Other kernels fail closed.
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6Packages.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6Packages.swift
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,71 @@
 +// What finishes the installations of Cydia on the iPhone 5's iOS 9 (Cydia+iOS9): the IPSW's restore RAM disk with
 +// it_packages as its restore program, and a file that starts it on the finished device.
 +
@@ -237,6 +237,7 @@
 +        do {
 +            writer.owner = (0, 0)
 +            try writer.put(contentsOf: program, at: A6RestoreBundle.program, mode: 0o755)
++            try writer.makeSymlink("private/var/keybags", to: "/mnt1/private/var/keybags")
 +            try writer.close()
 +        } catch {
 +            try? writer.close()
@@ -1554,7 +1555,7 @@
  
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Cydia+iOS9.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Cydia+iOS9.swift
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,190 @@
 +// Cydia on iOS 9. Its system volume can't be written while it runs, and that stays so. So /usr/bin/dpkg is a script that
 +// keeps what Cydia asks for, and the real one, beside it, does that the next time the device is prepared to start: the
 +// restore RAM disk mounts the system volume for writing, as a restore does (A6Packages).
@@ -1569,6 +1570,33 @@
 +        /// Has a folder for each request: its arguments, one a line, and the packages that they name.
 +        static let queue = "private/var/lib/cydia-queue"
 +        static let installer = "usr/libexec/cydia/install-queue"
++        /// Has other versions of some programs for packages that install while the device doesn't run.
++        static let offline = "usr/libexec/cydia/offline"
++        /// These would have nothing to do. dpkg even insists on launchctl, which iOS 9 has no more.
++        static let nothingToDo = ["killall", "launchctl", "sbreload", "uicache"]
++        /// iOS's own needs a framework from the shared cache (A6Packages).
++        static let versions = """
++            #!/bin/bash
++            name=() value=()
++            while IFS='<>' read -r _ tag text _; do
++                case "$tag" in key) name+=("$text");; string) value+=("$text");; esac
++            done </System/Library/CoreServices/SystemVersion.plist
++            for i in "${!name[@]}"; do
++                case "${name[i]}" in
++                    ProductName) option=-productName;;
++                    ProductVersion) option=-productVersion;;
++                    ProductBuildVersion) option=-buildVersion;;
++                    *) continue;;
++                esac
++                if [[ $1 == "$option" ]]; then
++                    echo "${value[i]}"
++                elif [[ -z $1 ]]; then
++                    if [[ ${name[i]} == ProductBuildVersion ]]; then name[i]=BuildVersion; fi
++                    printf '%s:\\t%s\\n' "${name[i]}" "${value[i]}"
++                fi
++            done
++
++            """
 +        /// What launchd runs in place of Cydia's own startup script
 +        static let starter = "usr/libexec/cydia/startup-ios9"
 +        /// Left by the installer: the next start looks for new apps.
@@ -1629,12 +1657,18 @@
 +    static let cydiaQueueScript = """
 +        #!/bin/bash
 +        shopt -s nullglob
++        export PATH=/\(CydiaIOS9.offline):$PATH
 +        cd /
 +        result=0
 +        for request in /\(CydiaIOS9.queue)/*/; do
 +            if [[ -f $request/args ]]; then
 +                args=()
 +                while IFS= read -r arg; do args+=("$arg"); done <"$request/args"
++                if [[ ${#args[@]} == 0 ]]; then
++                    echo "PACKAGES cannot read $request"
++                    result=1
++                    continue
++                fi
 +                echo "PACKAGES ${args[*]}"
 +                /\(CydiaIOS9.realDpkg) "${args[@]}" </dev/null || result=$?
 +            fi
@@ -1683,6 +1717,13 @@
 +        try v.put(Data(C.script.utf8), at: C.dpkg, mode: 0o755)
 +        try v.put(Data(cydiaQueueScript.utf8), at: C.installer, mode: 0o755)
 +        try v.put(Data(cydiaStartScript.utf8), at: C.starter, mode: 0o755)
++        try v.makeDirectory(C.offline)
++        for program in C.nothingToDo + ["sw_vers"] {
++            let script = program == "sw_vers" ? C.versions : "#!/bin/bash\n# See \(C.installer)\nexit 0\n"
++            let path = C.offline + "/" + program
++            try v.put(Data(script.utf8), at: path, mode: 0o755)
++            cydia.root.append(path)
++        }
 +        for link in C.links {
 +            try? v.remove(link.path)
 +            try v.makeSymlink(link.path, to: link.target)
@@ -1701,7 +1742,7 @@
 +        let known = (try? v.contents(at: C.diversions)) ?? Data()
 +        try v.put(known + Data("/\(C.dpkg)\n/\(C.realDpkg)\n:\n".utf8), at: C.diversions, mode: 0o644)
 +        try v.makeDirectory(C.queue)
-+        cydia.root += [path, C.realDpkg, C.installer, C.starter, C.diversions, C.queue] + C.links.map(\.path)
++        cydia.root += [path, C.realDpkg, C.installer, C.starter, C.diversions, C.queue, C.offline] + C.links.map(\.path)
 +        return cydia
 +    }
 +}
