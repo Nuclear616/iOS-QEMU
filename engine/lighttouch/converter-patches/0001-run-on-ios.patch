@@ -1554,7 +1554,7 @@
  
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Cydia+iOS9.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Cydia+iOS9.swift
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,150 @@
 +// Cydia on iOS 9. Its system volume can't be written while it runs, and that stays so. So /usr/bin/dpkg is a script that
 +// keeps what Cydia asks for, and the real one, beside it, does that the next time the device is prepared to start: the
 +// restore RAM disk mounts the system volume for writing, as a restore does (A6Packages).
@@ -1686,6 +1686,16 @@
 +        for link in C.links {
 +            try? v.remove(link.path)
 +            try v.makeSymlink(link.path, to: link.target)
++        }
++        // iOS has links by some names of Cydia's libraries, into its shared cache. dpkg runs without that (A6Packages).
++        for member in try TarArchive(contentsOf: bootstrap).members
++        where member.kind == .file && member.path.hasPrefix("usr/lib/lib") && member.path.hasSuffix(".dylib")
++            && v.isSymlink(member.path)
++        {
++            let copy = A6Packages.libraries + "/" + (member.path as NSString).lastPathComponent
++            try v.makeDirectory(A6Packages.libraries)
++            try v.put(member.data, at: copy, mode: 0o755)
++            cydia.root.append(copy)
 +        }
 +        // An update of dpkg then writes beside the script, not over it.
 +        let known = (try? v.contents(at: C.diversions)) ?? Data()
@@ -2255,7 +2265,15 @@
              "SetupFinishedAllSteps"
 --- a/Packages/FirmwareKit/Tests/FirmwareKitTests/JailbreakTests.swift
 +++ b/Packages/FirmwareKit/Tests/FirmwareKitTests/JailbreakTests.swift
-@@ -268,6 +268,21 @@
+@@ -198,6 +198,7 @@
+         for (rel, text) in [
+             ("Applications/Cydia.app/Cydia", "cydia"), ("bin/bash", "bash"),
+             ("private/var/lib/dpkg/status", Self.status), ("private/var/lib/dpkg/available", Self.status),
++            ("usr/lib/libx.5.dylib", "cydia's"),
+             ("usr/libexec/afcd", "not the firmware's"), ("private/var/Keychains/TrustStore.sqlite3", "roots")
+         ] + SystemEdits.Cydia.patcyh.map({ ($0, "patcyh") }) {
+             let u = src.appendingPathComponent(rel)
+@@ -268,6 +269,21 @@
          return try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
      }
  
@@ -2277,7 +2295,7 @@
      @Test func cydiaLandsBesideTheFirmwaresOwnFiles() throws {
          let dir = fm.temporaryDirectory.appendingPathComponent("ltm-cydia-\(UUID().uuidString)")
          defer { TemporaryTrees.remove(dir) }
-@@ -301,6 +316,62 @@
+@@ -301,6 +317,68 @@
          )
      }
  
@@ -2296,7 +2314,13 @@
 +        try volume.put(
 +            PropertyListSerialization.data(fromPropertyList: ["Label": "Startup"], format: .xml, options: 0),
 +            at: C.startup, mode: 0o644)
++        try volume.makeDirectory("usr/lib")
++        try volume.makeSymlink("usr/lib/libx.5.dylib", to: "libx.5.4.dylib")
 +        let r = try SystemEdits.installCydiaIOS9(volume, bootstrap: try bootstrap(in: dir))
++        let library = A6Packages.libraries + "/libx.5.dylib"
++        #expect(volume.isSymlink("usr/lib/libx.5.dylib"))
++        #expect(try String(decoding: volume.contents(at: library), as: UTF8.self) == "cydia's")
++        #expect(r.root.contains(library))
 +        #expect(try String(decoding: volume.contents(at: C.realDpkg), as: UTF8.self) == "dpkg")
 +        #expect(try String(decoding: volume.contents(at: C.diversions), as: UTF8.self).contains("/\(C.realDpkg)\n"))
 +        let job = SystemEdits.daemons + "/com.saurik.Cydia.Startup.plist"
