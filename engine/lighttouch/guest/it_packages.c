@@ -75,6 +75,13 @@ int main(void)
     if (result)
         halt("FAILED: data volume", result);
 
+    /* iOS runs this as it starts, too: without its keys, the files on the data volume can't be read. It looks for them
+     * in /private/var/keybags, which the converter links to those of the data volume. */
+    char *const keys[] = {SYSTEM "/usr/libexec/keybagd", "--init", 0};
+    result = run(keys, 0);
+    if (result)
+        printf("PACKAGES keys: %d\n", result);
+
     for (i = 0; i < count; i++)
         if (mount("devfs", devices[i], 0, "devfs"))
             printf("PACKAGES no %s errno=%d\n", devices[i], errno);
