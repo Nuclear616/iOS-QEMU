@@ -78,6 +78,15 @@ void lighttouch_set_paused(bool paused);
 enum { LIGHTTOUCH_AUDIO_PACKET = 16384 };
 int lighttouch_read_audio(void *buffer, int capacity);
 
+/*
+ * The camera that the guest uses at the moment, plus one, or 0: the back is 0, the front 1. While this gets called,
+ * the guest waits for the picture of a real camera. Otherwise it gets a test picture.
+ */
+int lighttouch_camera_wanted(void);
+/* NV12 in the video range, as the sensor sees it */
+void lighttouch_send_camera_frame(int camera, const void *luma, size_t luma_stride,
+                                  const void *chroma, size_t chroma_stride, int width, int height);
+
 #ifdef __cplusplus
 }
 #endif

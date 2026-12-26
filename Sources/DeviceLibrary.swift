@@ -452,6 +452,8 @@ final class DeviceLibrary: ObservableObject {
             } else {
                 setenv("IT_WIFI_AUTOJOIN", "0", 1)
             }
+            // Without this, the engine leaves the cameras of the iPhone 4 and the iPod touch 4G out.
+            setenv("IT_CAMERA", "1", 1)
             let arguments = try LightTouchDevices.arguments(
                 base: base,
                 changes: folder.appendingPathComponent("changes", isDirectory: true),
@@ -460,7 +462,7 @@ final class DeviceLibrary: ObservableObject {
             try Self.start(arguments, log: folder.appendingPathComponent("emulator.log"))
             message = nil
             let engine = LightTouchGuestEngine(panelSize: machine.screenPixels)
-            engine.startAudio()
+            engine.startAudioAndCamera()
             // Cydia offers to restart the device, which ends here with one that gets its packages before it starts.
             store.show(engine) { [weak self, weak store] in
                 guard let self, let store,

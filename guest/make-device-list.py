@@ -28,18 +28,18 @@ STATUS = {"available": "runs", "experimental": "runs", "untested": "untested", "
 # These were set up and started with this app's files, see engine/lighttouch/test
 TRIED = {"n72ap-5H11a", "n18ap-7E18", "n88ap-7E18", "n45ap-4B1", "m68ap-1A543a", "k48ap-7B500",
          "n81ap-10B500", "n72ap-8C148", "n90ap-10B329", "n90ap-11D257",
-         "n42ap-13A344", "n42ap-13B143", "n42ap-13D15", "n42ap-13G36"}
+         "n42ap-13A344", "n42ap-13B143", "n42ap-13D15", "n42ap-13G36", "n42ap-14G61"}
 
 
 def setup(entry):
     """How the app gets the firmware, or None if it cannot set this version up."""
     source = entry["source"]
-    # iOS 10 does not get through its setup in this app yet. The other engine has the iPod's 2.1.1.
-    if source["kind"] != "ipsw" or STATUS[entry["status"]] == "planned" or entry["id"] in ("n42ap-14G61", "n72ap-5F138"):
+    # The other engine has the iPod's 2.1.1.
+    if source["kind"] != "ipsw" or STATUS[entry["status"]] == "planned" or entry["id"] == "n72ap-5F138":
         return None
     # Only Apple itself may offer it for download. For others, the app asks for the file.
     host = urlsplit(source["url"]).hostname
-    return "download" if host.endswith(".apple.com") else "file"
+    return "download" if host.endswith((".apple.com", ".cdn-apple.com")) else "file"
 
 
 def order(entry):

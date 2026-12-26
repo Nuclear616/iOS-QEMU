@@ -31,6 +31,9 @@ static struct {
     char *(*agent_report)(uint64_t *serial);
     uint64_t (*audio_start)(void);
     int (*audio_read)(uint64_t generation, void *buffer, int capacity, double *seconds);
+    int (*camera_wanted)(void);
+    void (*camera_frame)(int camera, const void *luma, size_t luma_stride,
+                         const void *chroma, size_t chroma_stride, int width, int height);
     void (*use_code_memory)(void *executable, void *writable, size_t size);
     bool (*prepare_authority)(const char *path);
 } engine;
@@ -51,6 +54,8 @@ static const engine_symbol symbols[] = {
     {"qemu_ios_agent_report", (void **)&engine.agent_report},
     {"qemu_ios_audio_capture_start", (void **)&engine.audio_start},
     {"qemu_ios_audio_capture_read", (void **)&engine.audio_read},
+    {"qemu_ios_camera_wanted", (void **)&engine.camera_wanted},
+    {"qemu_ios_camera_frame", (void **)&engine.camera_frame},
     {"qemu_ios_use_code_memory", (void **)&engine.use_code_memory},
     {"guest_tls_prepare", (void **)&engine.prepare_authority},
 };
@@ -250,4 +255,15 @@ int lighttouch_read_audio(void *buffer, int capacity) {
         return 0;
     }
     return count;
+}
+
+int lighttouch_camera_wanted(void) {
+    return is_running() ? engine.camera_wanted() : 0;
+}
+
+void lighttouch_send_camera_frame(int camera, const void *luma, size_t luma_stride,
+                                  const void *chroma, size_t chroma_stride, int width, int height) {
+    if (is_running()) {
+        engine.camera_frame(camera, luma, luma_stride, chroma, chroma_stride, width, height);
+    }
 }

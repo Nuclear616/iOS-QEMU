@@ -1,0 +1,292 @@
+From: iOS QEMU
+Subject: cameras: show what the host sees
+
+The models of the camera chips of the iPhone 4, the iPod touch 4G and the iPhone 5 draw a test picture. With this, they
+take the picture from the app, which gives them what the camera of the real iPhone sees while the guest uses its own.
+Without a camera in the app, it is the test picture as before.
+
+--- a/contrib/macos-app/make-dylib-macos.sh
++++ b/contrib/macos-app/make-dylib-macos.sh
+@@ -88,6 +88,8 @@
+ _qemu_ios_ui_compass
+ _qemu_ios_ui_usb_charger
+ _qemu_ios_ui_orientation
++_qemu_ios_camera_wanted
++_qemu_ios_camera_frame
+ _qemu_ios_audio_capture_start
+ _qemu_ios_audio_capture_read
+ _qemu_ios_audio_capture_stop
+--- a/hw/arm/host_camera.c
++++ b/hw/arm/host_camera.c
+@@ -0,0 +1,146 @@
++/*
++ * The picture of the emulated cameras, from the cameras of the host. See host_camera.h.
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "hw/arm/host_camera.h"
++
++/* As long as the host can be silent before its camera counts as gone, and the guest before it counts as done */
++#define SILENCE (2 * G_USEC_PER_SEC)
++#define LARGEST 8192
++
++static struct {
++    GMutex lock;
++    uint8_t *data;
++    size_t capacity;
++    unsigned width, height;
++    int camera;                 /* the one of the picture, or -1 */
++    int wanted;
++    gint64 wanted_at, asked_at;
++} host = { .camera = -1 };
++
++int qemu_ios_camera_wanted(void)
++{
++    g_mutex_lock(&host.lock);
++    gint64 now = g_get_monotonic_time();
++    host.asked_at = now;
++    int wanted = host.wanted_at && now - host.wanted_at < SILENCE ? host.wanted + 1 : 0;
++    if (!wanted) {
++        host.camera = -1;       /* the next time, that would be an old picture */
++    }
++    g_mutex_unlock(&host.lock);
++    return wanted;
++}
++
++void qemu_ios_camera_frame(int camera, const void *luma, size_t luma_stride, const void *chroma, size_t chroma_stride,
++                           int width, int height)
++{
++    if (camera < 0 || camera >= HOST_CAMERAS || width < 2 || height < 2 || width > LARGEST || height > LARGEST ||
++        width % 2 || height % 2 || luma_stride < width || chroma_stride < width) {
++        return;
++    }
++    size_t size = (size_t)width * height;
++
++    g_mutex_lock(&host.lock);
++    if (host.capacity < size * 3 / 2) {
++        host.capacity = size * 3 / 2;
++        host.data = g_realloc(host.data, host.capacity);
++    }
++    for (int y = 0; y < height; y++) {
++        memcpy(host.data + (size_t)y * width, (const uint8_t *)luma + y * luma_stride, width);
++    }
++    for (int y = 0; y < height / 2; y++) {
++        memcpy(host.data + size + (size_t)y * width, (const uint8_t *)chroma + y * chroma_stride, width);
++    }
++    host.width = width;
++    host.height = height;
++    host.camera = camera;
++    g_mutex_unlock(&host.lock);
++}
++
++/* One of the values of the pixels in a plane, and how far apart they are */
++typedef struct {
++    const uint8_t *data;
++    size_t stride, step;
++    unsigned width, height;     /* of the plane */
++} Source;
++
++/* The part of the source at x and y with that width and height, all in 1/65536, stretched to a width and height */
++static void stretch(const Source *s, uint64_t x0, uint64_t y0, uint64_t w0, uint64_t h0,
++                    uint8_t *to, size_t stride, size_t step, unsigned width, unsigned height, const uint8_t *values)
++{
++    uint32_t dx = w0 / width, dy = h0 / height;
++
++    for (unsigned y = 0; y < height; y++) {
++        uint64_t sy = y0 + (uint64_t)dy * y;
++        unsigned row = MIN(sy >> 16, s->height - 1), below = MIN(row + 1, s->height - 1), fy = sy >> 8 & 0xff;
++        const uint8_t *a = s->data + row * s->stride, *b = s->data + below * s->stride;
++        uint8_t *p = to + y * stride;
++        uint64_t sx = x0;
++
++        for (unsigned x = 0; x < width; x++, sx += dx, p += step) {
++            unsigned column = MIN(sx >> 16, s->width - 1), next = MIN(column + 1, s->width - 1), fx = sx >> 8 & 0xff;
++            unsigned top = a[column * s->step] * (256 - fx) + a[next * s->step] * fx;
++            unsigned bottom = b[column * s->step] * (256 - fx) + b[next * s->step] * fx;
++
++            *p = values[(top * (256 - fy) + bottom * fy + 0x8000) >> 16];
++        }
++    }
++}
++
++static void fill(uint8_t *to, size_t stride, size_t step, unsigned width, unsigned height, uint8_t value)
++{
++    for (unsigned y = 0; y < height; y++) {
++        for (unsigned x = 0; x < width; x++) {
++            to[y * stride + x * step] = value;
++        }
++    }
++}
++
++bool host_camera_read(unsigned camera, unsigned width, unsigned height, HostCameraFormat format, bool video_range,
++                      uint8_t *luma, size_t luma_stride, uint8_t *chroma, size_t chroma_stride)
++{
++    if (camera >= HOST_CAMERAS || width < 2 || height < 2) {
++        return false;
++    }
++    bool is_planar = format == HOST_CAMERA_NV12;
++    size_t luma_step = is_planar ? 1 : 2, chroma_step = is_planar ? 2 : 4;
++    unsigned chroma_height = is_planar ? height / 2 : height;
++    uint8_t *cb = is_planar ? chroma : luma + (format == HOST_CAMERA_YUYV ? 1 : 3);
++    uint8_t *cr = is_planar ? chroma + 1 : luma + (format == HOST_CAMERA_YUYV ? 3 : 1);
++    size_t cstride = is_planar ? chroma_stride : luma_stride;
++
++    g_mutex_lock(&host.lock);
++    gint64 now = g_get_monotonic_time();
++    host.wanted = camera;
++    host.wanted_at = now;
++    bool has_camera = host.asked_at && now - host.asked_at < SILENCE;
++    if (has_camera && host.camera == camera) {
++        uint8_t values[2][256];
++        for (int i = 0; i < 256; i++) {
++            values[0][i] = video_range ? i : CLAMP((i - 16) * 255 / 219, 0, 255);
++            values[1][i] = video_range ? i : CLAMP(128 + (i - 128) * 255 / 224, 0, 255);
++        }
++        /* The largest part of the middle that has the shape of the guest's frame */
++        uint64_t w = host.width, h = host.height;
++        if (w * height > h * width) {
++            w = MAX(h * width / height, 1);
++        } else {
++            h = MAX(w * height / width, 1);
++        }
++        uint64_t x = (host.width - w) << 15, y = (host.height - h) << 15;
++        const uint8_t *data = host.data + (size_t)host.width * host.height;
++        Source plane = { host.data, host.width, 1, host.width, host.height };
++        stretch(&plane, x, y, w << 16, h << 16, luma, luma_stride, luma_step, width, height, values[0]);
++        plane = (Source){ data, host.width, 2, host.width / 2, host.height / 2 };
++        stretch(&plane, x / 2, y / 2, w << 15, h << 15, cb, cstride, chroma_step, width / 2, chroma_height, values[1]);
++        plane.data++;
++        stretch(&plane, x / 2, y / 2, w << 15, h << 15, cr, cstride, chroma_step, width / 2, chroma_height, values[1]);
++    } else if (has_camera) {
++        fill(luma, luma_stride, luma_step, width, height, video_range ? 16 : 0);
++        fill(cb, cstride, chroma_step, width / 2, chroma_height, 128);
++        fill(cr, cstride, chroma_step, width / 2, chroma_height, 128);
++    }
++    g_mutex_unlock(&host.lock);
++    return has_camera;
++}
+--- a/hw/arm/meson.build
++++ b/hw/arm/meson.build
+@@ -93,7 +93,7 @@
+   'xen-pvh.c',
+ ))
+ 
+-arm_ss.add(when: 'CONFIG_IPAD1', if_true: files('ipad1.c', 's5l8930_dmc.c', 's5l8930_pmgr.c', 's5l8930_gpio.c', 's5l8930_iop.c', 's5l8930_iop_core.c', 's5l8930_sdio.c', 's5l8930_i2c.c', 's5l8930_display.c', 's5l8930_dart.c', 's5l8930_cdma.c', 's5l8930_bbspi.c', 's5l8930_h2fmi.c', 's5l8930_sha1.c', 's5l8930_ltc4099.c', 's5l8930_hdq.c', 's5l8930_i2s.c', 's5l8930_isp.c', 's5l8940_isp.c', 'img_topaz.c', 'img_topaz_h264.c'))
++arm_ss.add(when: 'CONFIG_IPAD1', if_true: files('ipad1.c', 's5l8930_dmc.c', 's5l8930_pmgr.c', 's5l8930_gpio.c', 's5l8930_iop.c', 's5l8930_iop_core.c', 's5l8930_sdio.c', 's5l8930_i2c.c', 's5l8930_display.c', 's5l8930_dart.c', 's5l8930_cdma.c', 's5l8930_bbspi.c', 's5l8930_h2fmi.c', 's5l8930_sha1.c', 's5l8930_ltc4099.c', 's5l8930_hdq.c', 's5l8930_i2s.c', 's5l8930_isp.c', 's5l8940_isp.c', 'host_camera.c', 'img_topaz.c', 'img_topaz_h264.c'))
+ arm_ss.add(when: 'CONFIG_IPAD1', if_true: files('s5l8920.c', 's5l8920_pmgr.c', 's5l8920_dart.c', 's5l8920_pwm.c', 's5l8920_vxd.c', 's5l8920_vxd_h264.c', 's5l8920_jpeg.c'))
+ arm_ss.add(when: 'CONFIG_IPAD1', if_true: files('s5l8950.c', 'cs42l65.c', 'cs35l19.c'))
+ # Synopsys DWC OTG device core, PHY register file and host TCP bridge: shared by the S5L8720 and S5L8930 machines.
+--- a/hw/arm/s5l8930_isp.c
++++ b/hw/arm/s5l8930_isp.c
+@@ -24,6 +24,7 @@
+ #include "qemu/timer.h"
+ #include "hw/core/sysbus.h"
+ #include "hw/core/irq.h"
++#include "hw/arm/host_camera.h"
+ #include "hw/arm/s5l8930.h"
+ #include "migration/vmstate.h"
+ #include "system/address-spaces.h"
+@@ -309,7 +310,11 @@
+             s->pic = g_realloc(s->pic, need);
+             s->pic_size = need;
+         }
+-        isp_pattern(s, w, h, nv12);
++        if (!host_camera_read(front ? HOST_CAMERA_FRONT : HOST_CAMERA_BACK, w & ~1u, h,
++                              nv12 ? HOST_CAMERA_NV12 : HOST_CAMERA_YUYV, true,
++                              s->pic, nv12 ? w : w * 2, s->pic + w * h, w)) {
++            isp_pattern(s, w, h, nv12);
++        }
+         if (nv12) {
+             isp_dma_write(s, y, s->pic, (size_t)w * h);
+             if (c > 0x1000) {
+--- a/hw/arm/s5l8940_isp.c
++++ b/hw/arm/s5l8940_isp.c
+@@ -11,6 +11,7 @@
+ #include "hw/core/sysbus.h"
+ #include "hw/core/irq.h"
+ #include "hw/core/qdev-properties.h"
++#include "hw/arm/host_camera.h"
+ #include "hw/arm/s5l8930.h"
+ #include "qemu/bswap.h"
+ #include "qemu/cutils.h"
+@@ -210,6 +211,31 @@
+     return 16;
+ }
+ 
++/* The picture of the host's camera, if it has one. Returns false if the guest's memory is not there. */
++static bool h4_host_picture(H4ISPState *s, unsigned channel, uint32_t yva,
++                            uint32_t uvva, bool *is_drawn)
++{
++    H4SensorState *sensor = &s->sensor[channel];
++    unsigned w = sensor->width, h = sensor->height;
++    size_t luma_size = (size_t)sensor->stride_y * h;
++    size_t chroma_size = sensor->format ? 0 : (size_t)sensor->stride_uv * (h / 2);
++    /* What the rows have after the picture is not part of it. */
++    g_autofree uint8_t *picture = g_malloc0(luma_size + chroma_size);
++    HostCameraFormat format = sensor->format == 0 ? HOST_CAMERA_NV12
++                              : sensor->format == 1 ? HOST_CAMERA_YUYV
++                                                    : HOST_CAMERA_YVYU;
++
++    *is_drawn = (sensor->format || sensor->stride_uv >= w) &&
++                host_camera_read(channel ? HOST_CAMERA_FRONT : HOST_CAMERA_BACK,
++                                 w & ~1u, h, format, sensor->video_range,
++                                 picture, sensor->stride_y,
++                                 picture + luma_size, sensor->stride_uv);
++    return !*is_drawn ||
++           (h4_dma(s, yva, picture, luma_size, true) &&
++            (!chroma_size ||
++             h4_dma(s, uvva, picture + luma_size, chroma_size, true)));
++}
++
+ static bool h4_pattern(H4ISPState *s, H4Buffer *buffer)
+ {
+     static const uint8_t bars[8][3] = {
+@@ -290,6 +316,13 @@
+         (uint64_t)uvva + (uint64_t)sensor->stride_uv * (h / 2) > UINT32_MAX) {
+         return false;
+     }
++    bool is_drawn;
++    if (!h4_host_picture(s, buffer->channel, yva, uvva, &is_drawn)) {
++        return false;
++    }
++    if (is_drawn) {
++        return true;
++    }
+     uint8_t baseline[16384];
+     memset(baseline, 16, sensor->stride_y);
+     for (unsigned x = 0; x < w; x++) {
+--- a/include/hw/arm/host_camera.h
++++ b/include/hw/arm/host_camera.h
+@@ -0,0 +1,32 @@
++/*
++ * The picture of the emulated cameras, from the cameras of the host.
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef HW_ARM_HOST_CAMERA_H
++#define HW_ARM_HOST_CAMERA_H
++
++enum { HOST_CAMERA_BACK, HOST_CAMERA_FRONT, HOST_CAMERAS };
++
++/* 4:2:0 in two planes, or 4:2:2 in one: Y Cb Y Cr, or Y Cr Y Cb */
++typedef enum { HOST_CAMERA_NV12, HOST_CAMERA_YUYV, HOST_CAMERA_YVYU } HostCameraFormat;
++
++/*
++ * Fills a frame of the guest, whose width is even. The picture of the host gets as large as it has to be to cover all
++ * of it, and is black until the first one is there. Returns false if the host has no camera for this one. In the
++ * formats with one plane, chroma is not used.
++ */
++bool host_camera_read(unsigned camera, unsigned width, unsigned height, HostCameraFormat format, bool video_range,
++                      uint8_t *luma, size_t luma_stride, uint8_t *chroma, size_t chroma_stride);
++
++/* For the app, on any thread: */
++
++/*
++ * The camera that the guest uses at the moment, plus one, or 0. Whoever calls this at least every second has a camera
++ * for the guest.
++ */
++int qemu_ios_camera_wanted(void);
++/* The newest picture of that camera, as the sensor sees it: NV12 in the video range of BT.601, with an even size */
++void qemu_ios_camera_frame(int camera, const void *luma, size_t luma_stride, const void *chroma, size_t chroma_stride,
++                           int width, int height);
++
++#endif

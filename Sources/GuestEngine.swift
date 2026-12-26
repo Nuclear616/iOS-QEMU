@@ -85,13 +85,15 @@ final class LightTouchGuestEngine: GuestEngine {
     let fingers = 2
     private lazy var copier = FrameCopier(panelSize: panelSize)
     private var audio: GuestAudio?
+    private var camera: GuestCamera?
 
     init(panelSize: CGSize) { self.panelSize = panelSize }
 
     var state: qemu_ios_engine_state { qemu_ios_engine_state(UInt32(lighttouch_state())) }
 
-    func startAudio() {
+    func startAudioAndCamera() {
         audio = GuestAudio()
+        camera = GuestCamera()
     }
 
     func frame(after sequence: UInt64) -> (image: CGImage, sequence: UInt64)? {
@@ -107,11 +109,14 @@ final class LightTouchGuestEngine: GuestEngine {
     func setPaused(_ paused: Bool) {
         lighttouch_set_paused(paused)
         audio?.setPaused(paused)
+        camera?.setPaused(paused)
     }
 
     func requestStop() {
         audio?.stop()
         audio = nil
+        camera?.stop()
+        camera = nil
         lighttouch_request_stop()
     }
 }

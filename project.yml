@@ -88,8 +88,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.nuclear616.ipod2gqemu
         PRODUCT_NAME: iPod2GQEMU
         SWIFT_VERSION: "5.9"
-        MARKETING_VERSION: "0.10.2"
-        CURRENT_PROJECT_VERSION: 18
+        MARKETING_VERSION: "0.11.0"
+        CURRENT_PROJECT_VERSION: "19"
         SWIFT_OBJC_BRIDGING_HEADER: Sources/QEMURuntime.h
         # idevice pairs the device with the app, see Sources/PairingHost.m. It comes with StikJIT.
         HEADER_SEARCH_PATHS: $(SRCROOT)/upstream-stikjit/idevice
@@ -102,6 +102,7 @@ targets:
         INFOPLIST_KEY_UIRequiresFullScreen: YES
         # iOS asks for this as soon as the guest uses a DNS server on the local network.
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: The emulated device uses your network for its Wi-Fi connection, and the app finds the developer services of this device there to enable JIT.
+        INFOPLIST_KEY_NSCameraUsageDescription: The emulated device sees what your camera sees while you use a camera app in it. Nothing leaves the app.
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGNING_ALLOWED: NO
@@ -132,8 +133,8 @@ targets:
         INFOPLIST_FILE: JITHelper/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         # The app's
-        MARKETING_VERSION: "0.10.2"
-        CURRENT_PROJECT_VERSION: 18
+        MARKETING_VERSION: "0.11.0"
+        CURRENT_PROJECT_VERSION: "19"
         SWIFT_VERSION: "5.0"
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/upstream-stikjit/idevice $(SRCROOT)/upstream-stikjit/iokit
         HEADER_SEARCH_PATHS: $(SRCROOT)/upstream-stikjit/idevice $(SRCROOT)/upstream-stikjit/iokit

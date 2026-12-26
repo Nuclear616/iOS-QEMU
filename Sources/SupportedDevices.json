@@ -1239,7 +1239,11 @@
    {
     "version": "10.3.4",
     "build": "14G61",
-    "status": "runs"
+    "status": "runs",
+    "id": "n42ap-14G61",
+    "setup": "download",
+    "size": 2000796302,
+    "tried": true
    }
   ]
  },
