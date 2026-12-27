@@ -26,6 +26,18 @@ struct GuestScreen: UIViewRepresentable {
 /// refresh and only redraws if it has changed.
 final class GuestScreenView: UIView {
     var onFirstFrame: () -> Void = {}
+    private(set) static weak var current: GuestScreenView?
+    /// Lies on the guest's picture, and gets the touches there.
+    var cover: UIView? {
+        didSet {
+            guard cover !== oldValue else { return }
+            oldValue?.removeFromSuperview()
+            if let cover { addSubview(cover) }
+            isAccessibilityElement = cover == nil
+            for finger in fingers.indices { end(finger) }
+            setNeedsLayout()
+        }
+    }
 
     private var displayLink: CADisplayLink?
     private var shownSequence: UInt64 = 0
@@ -65,6 +77,7 @@ final class GuestScreenView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window != nil { Self.current = self }
         if window == nil {
             stop()
         } else if displayLink == nil {
@@ -88,6 +101,7 @@ final class GuestScreenView: UIView {
         let rect = guestRect
         screenLayer.position = CGPoint(x: rect.midX, y: rect.midY)
         screenLayer.bounds.size = isTurned ? CGSize(width: rect.height, height: rect.width) : rect.size
+        cover?.frame = rect
     }
 
     /// The guest picture, centred and as large as fits without distortion.
@@ -215,6 +229,8 @@ struct HardwareButton<Label: View>: View {
     private func setPressed(_ pressed: Bool) {
         guard pressed != isPressed else { return }
         isPressed = pressed
+        // Both lead away from what plays.
+        if pressed, button == QEMU_IOS_BUTTON_HOME || button == QEMU_IOS_BUTTON_POWER { VideoPlayer.current?.close() }
         engine.send(button, down: pressed)
         if clicks { ButtonClick.play(down: pressed) }
     }

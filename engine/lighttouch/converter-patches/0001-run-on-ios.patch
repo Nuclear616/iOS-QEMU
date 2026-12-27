@@ -1208,15 +1208,17 @@
              // Wi-Fi as a device that has joined the emulator's network before: the en0 AirPort service in the current
              // set (configd's auto-join skips an interface with none: "AirPort interface en0 not active"), carrying the
              // web proxy's PAC as on the 2G, and Wi-Fi on with qemu-ios among the known networks.
-@@ -354,6 +355,7 @@
+@@ -354,6 +355,9 @@
              let prefs = try N72Board.bakePrefs(v, dir: user.library + "/Preferences")
              derived["prefs"] =
                  try Self.bakeNoIdleSleep(v, prefs: sbPrefs) ? prefs + "; SBDisableIdleSleep (no deep sleep)" : prefs
 +            try SystemEdits.seedCarrier(v, in: user.library + "/Preferences")
++            try YouTubeTabs.rename(v, log: c.log)
++            owners.append((user.uid, try YouTubeTabs.order(v, in: user.library + "/Preferences")))
              if v.exists(sbPrefs) { owners.append((user.uid, sbPrefs)) }
              if let l = try SystemEdits.seedLanguage(
                  v,
-@@ -369,6 +371,7 @@
+@@ -369,6 +373,7 @@
                  v,
                  helpers: c.o.guestTools,
                  gles: recipe.options["gles_shim"] ?? true,
@@ -1224,7 +1226,7 @@
                  fit: c.fit,
                  log: c.log
              )
-@@ -381,6 +384,13 @@
+@@ -381,6 +386,13 @@
                  jb.lines.forEach(c.log)
                  derived["jailbreak"] = jb.lines
                  owners += jb.root.map { (0, $0) }
@@ -1238,7 +1240,7 @@
              }
              c.guestPackage = record
              owners += owned.map { (0, $0) }
-@@ -392,6 +402,7 @@
+@@ -392,6 +404,7 @@
          for (uid, paths) in Dictionary(grouping: owners, by: \.0) {
              c.log("\(uid):\(uid) patched \(try hfs.setOwner(paths.map(\.1), uid: uid, gid: uid)) catalog record(s)")
          }
@@ -1246,7 +1248,7 @@
          c.log("\(try hfs.normalize(after: newest, to: newest)) catalog records dated as of the IPSW's newest file")
      }
  
-@@ -423,10 +434,11 @@
+@@ -423,10 +436,11 @@
          _ v: any VolumeFiles,
          helpers: URL,
          gles: Bool,
@@ -1259,7 +1261,7 @@
      {
          var front = false
          var report: [String: Any] = [:]
-@@ -440,15 +452,17 @@
+@@ -440,15 +454,17 @@
          } else {
              report["gles"] = "gles off; software LayerKit"
          }
@@ -1409,7 +1411,7 @@
          // install_web_proxy: the PAC, and the Wi-Fi service on the system volume's /private/var
          if opt["web_proxy"] ?? true {
              try c.fit.check(FitCheck.webProxy(fw), required: false, outcome: "kept: the PAC is unused")
-@@ -511,10 +525,25 @@
+@@ -511,10 +525,27 @@
              owners += try SystemEdits.installPAC(v, dirs: [sc]).map { (UInt32(0), $0) }
              try SystemEdits.seedPlist(v, sc + "/preferences.plist", SystemEdits.wifiProxyPrefs)
              owners.append((0, sc + "/preferences.plist"))
@@ -1432,10 +1434,12 @@
 +        }
 +        owners += try DeviceIdentity.seed(v, in: "private/var/root/Library/Lockdown").map { (0, $0) }
 +        if major >= 3 { owners += try DeviceIdentity.installHelper(v, helpers: helpers, arch: arch).map { (0, $0) } }
++        try YouTubeTabs.rename(v, log: c.log)
++        owners.append((501, try YouTubeTabs.order(v, in: Self.prefs)))
          // mkpkg.seed: the loader and the seed package; it_boot loads the package's jobs (com.qemu.it-agent), so
          // the baked copies it provides are removed. Owners after it, for only what is left.
          // On 2.x and 3.0 the package carries only the GL front end's hook.
-@@ -548,6 +577,14 @@
+@@ -548,6 +579,14 @@
  
      /// One Fit for the iPod's baked guest tools: each proven with FitCheck.loads (sbdlicon only if the helpers have it).
      static func guestToolsFit(_ fw: FitCheck.Firmware, helpers: URL) throws -> FitCheck.Fit {
@@ -2247,15 +2251,18 @@
          var mobileOwned: [String] = []
          var productMajor = 0
          var productVersion: String?
-@@ -318,6 +321,7 @@
+@@ -318,6 +321,10 @@
                  v.plist(at: "System/Library/CoreServices/SystemVersion.plist")?["ProductVersion"] as? String
              // 7.x's launchd cannot remount / rw (mount_hfs: Operation not permitted) and reboots; keep its stock ro root
              try v.put(Data((productMajor >= 7 ? fstabRO : fstabRW).utf8), at: fstab)
-+            if productMajor < 6 { rootOwned += try DeviceIdentity.installHelper(v, helpers: helpers, arch: firmwareArch) }
++            if productMajor < 6 {
++                rootOwned += try DeviceIdentity.installHelper(v, helpers: helpers, arch: firmwareArch)
++                try YouTubeTabs.rename(v, log: log)
++            }
              if o.webProxy {
                  try fit.check(
                      FitCheck.webProxy(FitCheck.Firmware(volume: v, arch: firmwareArch)),
-@@ -368,12 +372,20 @@
+@@ -368,12 +375,20 @@
              }
              if o.jailbreak {
                  guard let bootstrap = o.cydia else { throw FirmwareError(.internal, "jailbreak: no Cydia bootstrap") }
@@ -2282,7 +2289,7 @@
              }
              for j in jobs { try v.put(contentsOf: try helper(j), at: daemons + "/" + j, mode: 0o644) }  // host file
              for (job, label) in quietJobs {
-@@ -391,11 +403,11 @@
+@@ -391,11 +406,11 @@
                  let build =
                      v.plist(at: "System/Library/CoreServices/SystemVersion.plist")?["ProductBuildVersion"] as? String
                  let daemon =
@@ -2296,7 +2303,7 @@
                  {
                      result.activation = plan
                      log("Activation requires native MobileGestalt cache initialization before normal boot")
-@@ -431,12 +443,21 @@
+@@ -431,12 +446,21 @@
                  ["usr/local", "usr/local/bin", "usr/local/lib"].filter { v.exists($0) }
                  + jobs.map { daemons + "/" + $0 } + tools.map(\.path)
  
@@ -2318,7 +2325,7 @@
          let owners = try sys.owners(under: "private/var")
          let dated = try sys.normalize(after: newest, to: newest)
          log("system volume: \(n) catalog records set to root, \(dated) dated as of the IPSW's newest file")
-@@ -824,12 +845,10 @@
+@@ -824,12 +848,10 @@
      }
  
      /// preferences.plist: the AirPort service on en0 (the unit's own shape) carrying the proxy PAC, first.
@@ -2334,7 +2341,7 @@
      }
      /// What the /private/var skeleton gets before it becomes the data volume: the web proxy, the language, Setup finished, the data
      /// ark. Nothing for timed, dated or not: a dated machine's network answers NTP in the device's own time (qemu-ios
-@@ -848,6 +867,7 @@
+@@ -848,6 +870,7 @@
      ) throws {
          let sc = skeleton.appendingPathComponent("preferences/SystemConfiguration")
          if o.webProxy { try seedPlist(sc.appendingPathComponent("preferences.plist"), wifiProxyPrefs) }
@@ -2342,7 +2349,7 @@
          let language = try seedLanguage(
              MountedVolume(root: skeleton),
              "",
-@@ -866,6 +886,12 @@
+@@ -866,6 +889,12 @@
                  productVersion: productVersion, locationServicesEnabled: o.locationServicesEnabled,
                  a6: a6, now: o.setupFinished ?? Date())
              log("Setup Assistant: seeded as finished (iOS \(productMajor))")
@@ -2355,16 +2362,19 @@
          }
          if let dataArk {
              // 7.0 beta 1's lockdownd turns the brick state on for an ark without one and lifts it only for a valid
-@@ -873,6 +899,8 @@
+@@ -873,6 +902,11 @@
              // build says unbricked, as lockdownd's own "factoryactivation unbricks by default".
              try seedActivationArk(MountedVolume(root: skeleton), dataArk: dataArk, dated: o.dated)
          }
 +        // iOS 6 has no YouTube app any more.
-+        if productMajor < 6 { _ = try DeviceIdentity.seed(MountedVolume(root: skeleton), in: "root/Library/Lockdown") }
++        if productMajor < 6 {
++            _ = try DeviceIdentity.seed(MountedVolume(root: skeleton), in: "root/Library/Lockdown")
++            _ = try YouTubeTabs.order(MountedVolume(root: skeleton), in: "mobile/Library/Preferences")
++        }
      }
  
      static func seedActivationArk(_ v: any VolumeFiles, dataArk: [String: String], dated: Bool) throws {
-@@ -929,6 +957,33 @@
+@@ -929,6 +963,33 @@
          return result
      }
  
@@ -2398,7 +2408,7 @@
      static func wifiProxyPrefs(_ d: NSMutableDictionary) {
          let svc = dict(
              dict(d, "NetworkServices"),
-@@ -1003,6 +1058,10 @@
+@@ -1003,6 +1064,10 @@
      static func mkdirs(_ url: URL) throws { try DevicePath.mkdirs(url) }
      static func permissions(_ url: URL) throws -> mode_t { try DevicePath.permissions(url) }
  
@@ -2409,7 +2419,7 @@
      /// The volume's iOS major version (SystemVersion.plist), 0 when unknown.
      static func majorVersion(_ v: any VolumeFiles) -> Int {
          let plist = v.plist(at: "System/Library/CoreServices/SystemVersion.plist")
-@@ -1047,7 +1106,7 @@
+@@ -1047,7 +1112,7 @@
      /// `keepingExisting` (tar -k): whatever is at a name already, a link included, stays as it is; only into a folder
      /// that is there does the copy go on.
      static func copyTree(_ src: URL, _ dst: URL, keepingExisting: Bool = false) throws {
@@ -2418,7 +2428,7 @@
              guard let st = try DevicePath.status(src) else { throw DevicePath.failure("copy", src, ENOENT) }
              if keepingExisting, let there = try DevicePath.kind(dst) {
                  guard there == S_IFDIR, st.st_mode & S_IFMT == S_IFDIR else { return }
-@@ -1075,7 +1134,7 @@
+@@ -1075,7 +1140,7 @@
                  try put(DevicePath.read(src), dst)
              }
              try DevicePath.setPermissions(dst, st.st_mode & 0o7777)
@@ -2427,6 +2437,53 @@
          #else
              guard let kind = try DevicePath.kind(src) else {
                  throw FirmwareError(.internal, "copy \(src.path): missing")
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/YouTubeTabs.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/YouTubeTabs.swift
+@@ -0,0 +1,44 @@
++import Foundation
++
++/// The YouTube app of iPhone OS 1 to iOS 5 gets the tabs of today: Home, Shorts and Create for Featured, Most Viewed
++/// and Most Recent. The app that runs the device answers what they ask for accordingly.
++enum YouTubeTabs {
++    private static let app = "Applications/YouTube.app"
++    /// Home and Create as YouTube has them. Shorts has the same name everywhere.
++    private static let names: [(folders: [String], home: String, create: String)] = [
++        (["German", "de"], "Start", "Erstellen"), (["French", "fr"], "Accueil", "Créer"),
++        (["Spanish", "es"], "Inicio", "Crear"), (["Italian", "it"], "Home", "Crea"),
++        (["Dutch", "nl"], "Home", "Maken"), (["Japanese", "ja"], "ホーム", "作成"),
++        (["pt", "pt_PT"], "Início", "Criar")
++    ]
++
++    static func rename(_ v: any VolumeFiles, log: (String) -> Void) throws {
++        guard v.isDirectory(app) else { return }
++        var count = 0
++        for folder in try v.contentsOfDirectory(at: app) where folder.hasSuffix(".lproj") {
++            let path = "\(app)/\(folder)/Localizable.strings"
++            guard v.isFile(path),
++                let texts = try? PropertyListSerialization.propertyList(from: v.contents(at: path), format: nil)
++                    as? [String: Any]
++            else { continue }
++            let language = String(folder.dropLast(6)), own = names.first { $0.folders.contains(language) }
++            let new = ["Featured": own?.home ?? "Home", "Most Viewed": "Shorts", "Most Recent": own?.create ?? "Create"]
++            try v.put(
++                PropertyListSerialization.data(
++                    fromPropertyList: texts.merging(new) { $1 }, format: .binary, options: 0),
++                at: path, mode: nil)
++            count += 1
++        }
++        log("YouTube: Home, Shorts and Create in \(count) languages")
++    }
++
++    /// Which tabs are at the bottom. The others are behind the last one, where the user can change it.
++    static func order(_ v: any VolumeFiles, in preferences: String) throws -> String {
++        let path = preferences + "/com.apple.youtube.plist"
++        try SystemEdits.seedPlist(v, path) {
++            $0["buttonBarCategories"] = ["Featured", "MostViewed", "RecentlyAdded", "Search", "More"]
++                .map { "YT\($0)CategoryController" }
++        }
++        return path
++    }
++}
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/UDIF/RootFilesystemImage.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/UDIF/RootFilesystemImage.swift
 @@ -26,7 +26,7 @@

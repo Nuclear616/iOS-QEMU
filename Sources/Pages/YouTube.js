@@ -1,7 +1,7 @@
 // Finds the videos on a page of YouTube, for YouTube.swift. The website has what it shows in a script on the page.
 if (location.hostname.startsWith('consent.')) return 'asks';
 
-const videos = [], seen = new Set();
+const videos = [], shorts = [], seen = new Set();
 const text = value => !value ? '' : typeof value === 'string' ? value
     : value.simpleText || value.content || (value.runs || []).map(run => run.text || '').join('');
 
@@ -15,7 +15,15 @@ function add(id, title, author, node, texts) {
     videos.push({
         id, title, author, length, channel: channel.startsWith('UC') ? '/channel/' + channel : channel,
         views: texts.find(one => /\d.* views?$/i.test(one)) || '', age: texts.find(one => / ago$/i.test(one)) || '',
+        isShort: false,
     });
+}
+
+// These have neither a length nor a channel.
+function addShort(id, title, views) {
+    if (!title || seen.has(id)) return;
+    seen.add(id);
+    shorts.push({ id, title, author: '', length: '', channel: '', views, age: '', isShort: true });
 }
 
 function look(node) {
@@ -31,6 +39,9 @@ function look(node) {
         const rows = (((about.metadata || {}).contentMetadataViewModel || {}).metadataRows || [])
             .flatMap(row => row.metadataParts || []).map(part => text(part.text)).filter(Boolean);
         add(node.contentId, text(about.title), rows.find(one => !/( views?| ago)$/i.test(one)) || '', node, rows);
+    } else if (node.overlayMetadata && node.onTap?.innertubeCommand?.reelWatchEndpoint) {
+        addShort(node.onTap.innertubeCommand.reelWatchEndpoint.videoId, text(node.overlayMetadata.primaryText),
+            text(node.overlayMetadata.secondaryText));
     } else {
         // Not the advertisements
         for (const key in node) if (!/^(ad[A-Z]|promoted)/.test(key)) look(node[key]);
@@ -52,4 +63,4 @@ for (const script of document.scripts) {
         continue;
     }
 }
-return JSON.stringify(videos.slice(0, 25));
+return JSON.stringify(videos.slice(0, 25).concat(shorts.slice(0, 25)));

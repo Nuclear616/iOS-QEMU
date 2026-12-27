@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import UIKit
 
 /// Asks for web pages as the browser of a device does, see pages.sh. Saves what that one would show.
@@ -41,6 +42,7 @@ private func visit(_ address: String, _ file: URL) throws {
     print("PAGES_TEST \(page.absoluteString): \(html.count) bytes, \(html.components(separatedBy: "<a ").count - 1) links, "
           + String(format: "%.1f s", Date().timeIntervalSince(start)))
     if parts.count > 1 {
+        try html.write(to: file.appendingPathExtension("html"), atomically: true, encoding: .utf8)
         guard let field = html.range(of: #"name="f\d+""#, options: .regularExpression),
               let form = html.range(of: #"/\.ios-qemu/\d+/form"#, options: .regularExpression) else {
             throw Problem("no field to search with")
@@ -75,6 +77,7 @@ private func visit(_ address: String, _ file: URL) throws {
 
 /// What the YouTube app of a device does
 private func watch(_ file: URL) throws {
+    DispatchQueue.main.async { MainActor.assumeIsolated { showDevice() } }
     let server = URL(string: "http://gdata.youtube.com/")!
     func feed(_ target: String) throws -> [Substring] {
         let start = Date(), answer = text(try ask(server, target))
@@ -90,6 +93,7 @@ private func watch(_ file: URL) throws {
         return videos
     }
     _ = try feed("/feeds/standardfeeds/most_viewed?start-index=1&max-results=25")
+    _ = try feed("/feeds/api/videos/?start-index=1&max-results=25&orderby=updated")
     _ = try feed("/feeds/standardfeeds/top_rated?start-index=1&max-results=25")
     _ = try feed("/feeds/api/standardfeeds/US/recently_featured?start-index=1&max-results=25")
     let found = try feed("/feeds/videos?vq=me+at+the+zoo&start-index=1&max-results=25")
@@ -104,9 +108,41 @@ private func watch(_ file: URL) throws {
     guard UIImage(data: picture)?.size == CGSize(width: 360, height: 270) else { throw Problem("the picture is wrong") }
     try picture.write(to: file.appendingPathExtension("jpg"))
     guard try ask(server, "/ios-qemu/\(id).mp4").body.count > 1000 else { throw Problem("no clip") }
-    // pages.sh takes pictures now.
-    print("PAGES_TEST plays \(id)")
-    sleep(30)
+    // pages.sh takes a picture for each of these.
+    func show(_ name: String, _ change: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.async { MainActor.assumeIsolated(change) }
+        sleep(12)
+        print("PAGES_TEST shows \(name)")
+        sleep(6)
+    }
+    show("upright") {}
+    show("turned") { VideoPlayer.current?.turn(x: -1, y: 0) }
+    show("closed") { VideoPlayer.current?.close() }
+    // The app gives the page of YouTube back to the device once somebody closes it. Only a Short is left to test.
+    let shorts = try feed("/feeds/standardfeeds/most_viewed?start-index=1&max-results=25&time=this_week")
+    guard let place = shorts[0].range(of: "ios-qemu/[^.]*", options: .regularExpression) else { throw Problem("no Short") }
+    guard try ask(server, "/\(shorts[0][place]).mp4").body.count > 1000 else { throw Problem("no clip for the Short") }
+    show("short") {}
+}
+
+/// Shows a device, for what plays on it. It is as wide as an iPhone, and only shows a color.
+@MainActor
+private func showDevice() {
+    final class Device: GuestEngine {
+        let panelSize = CGSize(width: 320, height: 480), fingers = 1
+        let state = QEMU_IOS_STATE_RUNNING
+        private lazy var picture = UIGraphicsImageRenderer(size: panelSize).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(origin: .zero, size: panelSize))
+        }.cgImage!
+        func frame(after sequence: UInt64) -> (image: CGImage, sequence: UInt64)? { sequence == 0 ? (picture, 1) : nil }
+        func send(_ phase: lighttouch_touch_phase, finger: Int, x: Double, y: Double) {}
+        func send(_ button: qemu_ios_button, down: Bool) {}
+        func setPaused(_ paused: Bool) {}
+        func requestStop() {}
+    }
+    let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+    window?.rootViewController = UIHostingController(rootView: EmulatorScreen(engine: Device()).environmentObject(QEMUFileStore()))
 }
 
 /// The videos on a page of YouTube
@@ -114,10 +150,10 @@ private func list(_ address: String) {
     let done = DispatchSemaphore(value: 0)
     Task {
         let script = try! String(contentsOf: Bundle.main.url(forResource: "YouTube", withExtension: "js")!, encoding: .utf8)
-        let page = { @Sendable (_: Bool) async -> OpenPage in
+        let page = { @Sendable () async -> OpenPage in
             await WebPage(size: CGSize(width: 390, height: 700), scale: 1, quality: 0.5)
         }
-        let videos = await YouTube(script: script, clip: Data(), getPicture: { _ in nil }, makePage: page).read(URL(string: address)!)
+        let videos = await YouTube(script: script, clip: Data(), getPicture: { _ in nil }, makePage: page, show: { _, _, _ in }).read(URL(string: address)!)
         print("PAGES_TEST \(address): \(videos.count) videos, " + videos.prefix(5).map(\.title).joined(separator: " | "))
         if let video = videos.first { print("PAGES_TEST    \(video)") }
         done.signal()

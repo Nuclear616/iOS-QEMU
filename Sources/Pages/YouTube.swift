@@ -1,12 +1,23 @@
 import Foundation
 
 /// Answers the YouTube app of iPhone OS 1 to iOS 5. The servers that it asks are gone since 2015. So its lists come from
-/// the website of today, and a video plays on that website, in front of the emulator.
+/// the website of today, and a video plays in YouTube's player of today, on the screen of the emulated device.
 ///
 /// The engine hands over the requests to these servers, see app_servers in net/guest-tls.c.
 actor YouTube {
     struct Video: Codable, Equatable, Sendable {
         var id, title, author, channel, length, views, age: String
+        var isShort: Bool
+    }
+
+    private static let shorts = "Shorts"
+    /// Pages of the website that are in a list like videos
+    private static let ownPages = [
+        (video: own("ios-qemu-01", "Upload a Video or a Short"), path: "/upload", symbol: "plus.circle.fill"),
+        (video: own("ios-qemu-02", "Your Account"), path: "/feed/you", symbol: "person.crop.circle.fill")
+    ]
+    private static func own(_ id: String, _ title: String) -> Video {
+        Video(id: id, title: title, author: "YouTube", channel: "", length: "", views: "", age: "", isShort: false)
     }
 
     private static let server = "gdata.youtube.com", website = "https://www.youtube.com"
@@ -15,17 +26,20 @@ actor YouTube {
     private let script: String
     /// The player of the app wants something from us too.
     private let clip: Data
-    /// Gets a picture and cuts it to the shape of an old one, 4:3, as a JPEG.
+    /// Gets a picture and cuts it to the shape of an old one, 4:3, as a JPEG. symbol:<name> is one of the system.
     private let getPicture: @Sendable (URL) async -> Data?
-    private let makePage: @Sendable (_ forVideo: Bool) async -> OpenPage
+    private let makePage: @Sendable () async -> OpenPage
+    /// Shows a video, and returns when that is done. page is where the website has it.
+    private let show: @Sendable (_ id: String, _ title: String, _ page: URL) async -> Void
     private var lists: [URL: (videos: [Video], until: Date)] = [:]
     private var known: [String: Video] = [:]
     private var playing: String?
     private var stopped: (id: String, at: Date)?
 
     init(script: String, clip: Data, getPicture: @escaping @Sendable (URL) async -> Data?,
-         makePage: @escaping @Sendable (_ forVideo: Bool) async -> OpenPage) {
-        (self.script, self.clip, self.getPicture, self.makePage) = (script, clip, getPicture, makePage)
+         makePage: @escaping @Sendable () async -> OpenPage,
+         show: @escaping @Sendable (_ id: String, _ title: String, _ page: URL) async -> Void) {
+        (self.script, self.clip, self.getPicture, self.makePage, self.show) = (script, clip, getPicture, makePage, show)
     }
 
     /// On iPhone OS 1, the app goes through a server of Apple that is gone as well. Other apps there did too.
@@ -46,7 +60,8 @@ actor YouTube {
             return .file(clip, type: "video/mp4", range: request.headers["range"])
         }
         if path[0] == "ios-qemu", path[1].hasSuffix(".jpg"), Self.isID(String(path[1].dropLast(4))) {
-            let address = "https://i.ytimg.com/vi/\(path[1].dropLast(4))/hqdefault.jpg"
+            let id = path[1].dropLast(4), own = Self.ownPages.first { $0.video.id == id }
+            let address = own.map { "symbol:\($0.symbol)" } ?? "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"
             return await getPicture(URL(string: address)!).map { .jpeg($0) } ?? .missing
         }
         if path.last == "categories.cat" { return Self.xml(Self.categories) }
@@ -59,18 +74,39 @@ actor YouTube {
         // Everything there is comes at once.
         guard query("start-index").flatMap({ Int($0) }) ?? 1 == 1 else { return Self.xml(Self.feed("", [])) }
         switch (feed.first, feed.count) {
+        // The app has them as Create, Shorts and Home, see YouTubeTabs in the converter.
+        case ("standardfeeds", 2...) where feed.last == "most_recent":
+            return Self.xml(Self.feed("Create", Self.ownPages.map(\.video)))
+        case ("standardfeeds", 2...) where ["most_viewed", "most_popular"].contains(feed.last):
+            return Self.xml(Self.feed("Shorts", await videos(Self.shorts(from: query("time")), areShorts: true)))
+        case ("standardfeeds", 2...) where ["top_rated", "top_favorites"].contains(feed.last):
+            return Self.xml(Self.feed("Top Rated", await videos([Self.search("best videos this week")])))
         case ("standardfeeds", 2...):
-            return Self.xml(Self.feed(feed.last!, await videos(Self.pages(for: feed.last!, time: query("time")))))
+            // It is empty for somebody who isn't signed in. Then there are the music videos of its charts.
+            return Self.xml(Self.feed("Home", await videos([
+                Self.website("/"), Self.website("/playlist", ["list": "PL4fGSI1pDJn6O1LS0XSdF3RyO0Rq_LDeI"]),
+                Self.search("trending videos today")
+            ])))
         case ("videos", 1):
-            guard let text = query("vq", "q") else { return Self.xml(Self.feed("", [])) }
+            // Without words, these are the newest videos of all. That is what the app asks for its tab Create.
+            guard let text = query("vq", "q") else { return Self.xml(Self.feed("Create", Self.ownPages.map(\.video))) }
             return Self.xml(Self.feed(text, await videos([Self.search(text)])))
         case ("videos", 2):
             guard Self.isID(feed[1]) else { return .missing }
-            if known[feed[1]] == nil { _ = await videos([Self.search("\"\(feed[1])\"")]) }
-            return known[feed[1]].map { Self.xml(Self.start + Self.entry($0, isAlone: true)) } ?? .missing
-        case ("videos", 3) where feed[2] == "related" && Self.isID(feed[1]):
+            if let own = Self.ownPages.first(where: { $0.video.id == feed[1] }) {
+                return Self.xml(Self.start + Self.entry(own.video, isAlone: true))
+            }
+            if known[feed[1]] == nil {
+                for video in await read(Self.search("\"\(feed[1])\"")) where known[video.id] == nil { known[video.id] = video }
+            }
+            // The app comes back to the video that it showed last, and says that YouTube isn't available without an answer.
+            let video = known[feed[1]] ?? Self.own(feed[1], "YouTube Video")
+            return Self.xml(Self.start + Self.entry(video, isAlone: true))
+        case ("videos", 3) where feed[2] == "related" && Self.isID(feed[1]) && !Self.ownPages.contains { $0.video.id == feed[1] }:
             let all = await videos([Self.website("/watch", ["v": feed[1]])])
             return Self.xml(Self.feed("Related", all.filter { $0.id != feed[1] }))
+        case ("users", 3) where feed[2] == "uploads" && feed[1] == Self.shorts:
+            return Self.xml(Self.feed("Shorts", await videos(Self.shorts(from: nil), areShorts: true)))
         case ("users", 3) where feed[2] == "uploads":
             let channel = known.values.first { Self.name(of: $0) == feed[1] }?.channel ?? ""
             let page = channel.hasPrefix("/") ? Self.website(channel + "/videos") : Self.search(feed[1])
@@ -96,27 +132,18 @@ actor YouTube {
 
     static func search(_ text: String) -> URL { website("/results", ["search_query": text]) }
 
-    /// There are no such lists any more. These come close.
-    static func pages(for list: String, time: String?) -> [URL] {
-        switch list {
-        case "most_viewed", "most_popular":
-            // A search has filters: sorted by the views, only videos, and from when they are.
-            let filter = ["today": "CAMSBAgCEAE=", "this_month": "CAMSBAgEEAE=", "all_time": "CAMSAhAB"]
-            return [website("/results", ["search_query": "video", "sp": filter[time ?? ""] ?? "CAMSBAgDEAE="]),
-                    search("most viewed videos this week")]
-        case "top_rated", "top_favorites":
-            return [search("best videos this week")]
-        default:
-            // The music videos that YouTube has in its charts
-            return [website("/playlist", ["list": "PL4fGSI1pDJn6O1LS0XSdF3RyO0Rq_LDeI"]), search("trending videos today")]
-        }
+    /// A search has filters: sorted by the views, only Shorts, and from when they are. The app can ask for a time, too.
+    private static func shorts(from time: String?) -> [URL] {
+        let filters = ["today": "CAMSBAgCEAk=", "this_month": "CAMSBAgEEAk=", "all_time": "CAMSAhAJ"], filter = filters[time ?? ""] ?? "CAMSBAgDEAk="
+        return [website("/results", ["search_query": "shorts", "sp": filter]), website("/hashtag/shorts")]
     }
 
     /// What there is on the first of the pages that has any
-    private func videos(_ pages: [URL], from channel: (name: String, address: String)? = nil) async -> [Video] {
+    private func videos(_ pages: [URL], from channel: (name: String, address: String)? = nil,
+                        areShorts: Bool = false) async -> [Video] {
         for url in pages {
             if let list = lists[url], list.until > Date() { return list.videos }
-            var videos = await read(url)
+            var videos = await read(url).filter { $0.isShort == areShorts }
             guard !videos.isEmpty else { continue }
             if let channel {
                 for index in videos.indices where videos[index].author.isEmpty {
@@ -132,7 +159,7 @@ actor YouTube {
     }
 
     func read(_ url: URL) async -> [Video] {
-        let page = await makePage(false)
+        let page = await makePage()
         var videos: [Video] = []
         for attempt in 0..<2 {
             guard await page.open(url), let answer = try? await page.run(script) else { break }
@@ -153,11 +180,20 @@ actor YouTube {
         guard Self.isID(id), playing == nil, stopped.map({ $0.id != id || $0.at.timeIntervalSinceNow < -3 }) ?? true else { return }
         playing = id
         Task {
-            let page = await makePage(true)
-            async let isThere = page.open(Self.website("/watch", ["v": id]))
-            await page.present()
-            _ = await isThere
-            await page.close()
+            if let own = Self.ownPages.first(where: { $0.video.id == id }) {
+                // To sign in and to choose a file, the page needs the whole window.
+                let page = await makePage()
+                async let isThere = page.open(Self.website(own.path))
+                await page.present()
+                _ = await isThere
+                await page.close()
+                // Somebody else may be signed in now.
+                lists = [:]
+            } else {
+                let video = known[id]
+                let page = video?.isShort == true ? Self.website("/shorts/" + id) : Self.website("/watch", ["v": id])
+                await show(id, video?.title ?? "YouTube", page)
+            }
             stopped = (id, Date())
             playing = nil
         }
@@ -193,9 +229,10 @@ actor YouTube {
         let title = PageServer.escaped(video.title), author = PageServer.escaped(name(of: video))
         let seconds = seconds(video.length), date = date(published(video.age))
         let here = "http://\(server)/feeds/videos/\(video.id)", there = "http://www.youtube.com/watch?v=\(video.id)"
+        let length = seconds > 0 ? " duration='\(seconds)'" : ""
         func content(_ format: Int, _ kind: String, _ more: String) -> String {
             "<media:content url='http://\(server)/ios-qemu/\(video.id).mp4' type='\(kind)' medium='video'\(more)"
-                + " expression='full' duration='\(seconds)' yt:format='\(format)'/>"
+                + " expression='full'\(length) yt:format='\(format)'/>"
         }
         return "<entry\(isAlone ? " " + spaces : "")><id>\(here)</id><published>\(date)</published><updated>\(date)</updated>"
             + "<category scheme='http://schemas.google.com/g/2005#kind' term='http://gdata.youtube.com/schemas/2007#video'/>"
@@ -203,15 +240,16 @@ actor YouTube {
             + "<link rel='alternate' type='text/html' href='\(there)'/><link rel='self' type='application/atom+xml' href='\(here)'/>"
             + "<author><name>\(author)</name></author><media:group>"
             + "<media:credit role='uploader' scheme='urn:youtube'>\(author)</media:credit><media:title type='plain'>\(title)</media:title><media:description type='plain'></media:description>"
-            + "<media:keywords></media:keywords><yt:duration seconds='\(seconds)'/>"
+            + "<media:keywords></media:keywords>" + (seconds > 0 ? "<yt:duration seconds='\(seconds)'/>" : "")
             + content(3, "video/mp4", " isDefault='true'") + content(2, "video/3gpp", "") + content(8, "video/mp4", "")
             + "<media:thumbnail url='http://\(server)/ios-qemu/\(video.id).jpg' height='270' width='360' time='00:00:01'/>"
-            + "<media:player url='\(there)'/></media:group><yt:statistics viewCount='\(views(video.views))'/></entry>"
+            + "<media:player url='\(there)'/></media:group>"
+            + (video.views.isEmpty ? "" : "<yt:statistics viewCount='\(views(video.views))'/>") + "</entry>"
     }
 
-    /// The app puts it into addresses.
+    /// The app puts it into addresses. The website's lists of Shorts don't say whose they are.
     private static func name(of video: Video) -> String {
-        video.author.replacingOccurrences(of: "/", with: " ").replacingOccurrences(of: "?", with: " ")
+        video.isShort == true && video.author.isEmpty ? shorts : video.author.replacingOccurrences(of: "/", with: " ").replacingOccurrences(of: "?", with: " ")
     }
 
     /// 1:02:03

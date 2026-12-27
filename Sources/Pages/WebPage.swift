@@ -13,14 +13,13 @@ final class WebPage: NSObject, OpenPage, WKNavigationDelegate, WKUIDelegate {
     private var hasPage = false
     private var refusedURL: URL?
 
-    /// scale: how many pixels the device has for a point. quality: that of the pictures, up to 1. plays: whether videos
-    /// may start by themselves
-    init(size: CGSize, scale: CGFloat, quality: Double, plays: Bool = false) {
+    /// scale: how many pixels the device has for a point. quality: that of the pictures, up to 1
+    init(size: CGSize, scale: CGFloat, quality: Double) {
         let configuration = WKWebViewConfiguration()
         configuration.applicationNameForUserAgent = Self.applicationName
         configuration.defaultWebpagePreferences.preferredContentMode = .mobile
         configuration.allowsInlineMediaPlayback = true
-        configuration.mediaTypesRequiringUserActionForPlayback = plays ? [] : .all
+        configuration.mediaTypesRequiringUserActionForPlayback = .all
         self.scale = scale
         self.size = size
         self.quality = quality
@@ -66,7 +65,7 @@ final class WebPage: NSObject, OpenPage, WKNavigationDelegate, WKUIDelegate {
     }
 
     /// Without it, some websites take the page for one in an app, and leave out what is for browsers.
-    private static let applicationName: String = {
+    static let applicationName: String = {
         let version = UIDevice.current.systemVersion.split(separator: ".").prefix(2).joined(separator: ".")
         return "Version/\(version) Mobile/15E148 Safari/604.1"
     }()

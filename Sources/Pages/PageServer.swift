@@ -187,7 +187,17 @@ actor PageServer {
         return Self.lead(to: page.address + (y > 0 ? "#y\(y / 100 * 100)" : ""))
     }
 
+    /// Some pages go on to another one by themselves, as Google's does at first. The script ends then, and has to look
+    /// at the next one.
     private static func look(_ content: OpenPage, script: String) async -> Map? {
+        let start = Date()
+        repeat {
+            if let map = await lookOnce(content, script: script) { return map }
+        } while await content.arrive() && Date().timeIntervalSince(start) < 10
+        return nil
+    }
+
+    private static func lookOnce(_ content: OpenPage, script: String) async -> Map? {
         guard (try? await content.run(script + "\nreturn '';")) != nil,
               (try? await content.run("await window.iosQEMU.settle(4000); return '';")) != nil,
               let text = try? await content.run("return JSON.stringify(window.iosQEMU.describe());") else { return nil }

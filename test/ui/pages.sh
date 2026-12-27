@@ -16,12 +16,12 @@ launch=$!
 for _ in $(seq 400); do
     kill -0 "$launch" 2> /dev/null || break
     sleep 1
-    if [ ! -e "$OUT/plays-1.png" ] && grep -aq "PAGES_TEST plays" build/pages.log; then
-        for number in 1 2 3; do sleep 7; xcrun simctl io "$device" screenshot "$OUT/plays-$number.png" 2> /dev/null || true; done
-    fi
+    for name in $(grep -ao "PAGES_TEST shows [a-z]*" build/pages.log | cut -d " " -f 3); do
+        [ -e "$OUT/$name.png" ] || xcrun simctl io "$device" screenshot "$OUT/$name.png" 2> /dev/null || true
+    done
 done
 kill "$launch" 2> /dev/null || true
 cp "$(xcrun simctl get_app_container "$device" test.ui data)"/Documents/Pages/* "$OUT/" || true
 xcrun simctl delete "$device"
-grep -a "PAGES_TEST" build/pages.log || true
+grep -a "PAGES_TEST\|YouTube's player" build/pages.log || true
 grep -aq "PAGES_TEST passed" build/pages.log || { tail -n 40 build/pages.log | cut -c1-300; exit 1; }

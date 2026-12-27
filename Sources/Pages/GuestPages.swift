@@ -24,8 +24,10 @@ enum GuestPages {
         if let search = Bundle.main.url(forResource: "YouTube", withExtension: "js"),
            let search = try? String(contentsOf: search, encoding: .utf8),
            let clip = Bundle.main.url(forResource: "YouTube", withExtension: "mp4"), let clip = try? Data(contentsOf: clip) {
-            youTube = YouTube(script: search, clip: clip, getPicture: oldPicture) { forVideo in
-                await WebPage(size: CGSize(width: 390, height: 700), scale: 1, quality: 0.5, plays: forVideo)
+            youTube = YouTube(script: search, clip: clip, getPicture: oldPicture) {
+                await WebPage(size: CGSize(width: 390, height: 700), scale: 1, quality: 0.5)
+            } show: { id, title, page in
+                await VideoPlayer.play(id, title: title, page: page)
             }
         }
         let server = PageServer(script: text, youTube: youTube, width: width, screen: height) {
@@ -43,6 +45,7 @@ enum GuestPages {
 
     /// The pictures of videos are 480 x 360, with black above and below most of them.
     private static func oldPicture(_ url: URL) async -> Data? {
+        if url.scheme == "symbol" { return drawing(of: String(url.absoluteString.dropFirst(7))) }
         guard let (data, _) = try? await URLSession.shared.data(from: url), let picture = UIImage(data: data) else { return nil }
         let format = UIGraphicsImageRendererFormat()
         (format.scale, format.opaque) = (1, true)
@@ -50,6 +53,20 @@ enum GuestPages {
         let place = CGPoint(x: (size.width - picture.size.width) / 2, y: (size.height - picture.size.height) / 2)
         return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.8) { _ in
             picture.draw(at: place)
+        }
+    }
+
+    /// A white symbol on YouTube's red
+    private static func drawing(of symbol: String) -> Data? {
+        let format = UIGraphicsImageRendererFormat()
+        (format.scale, format.opaque) = (1, true)
+        let size = CGSize(width: 360, height: 270), look = UIImage.SymbolConfiguration(pointSize: 130, weight: .semibold)
+        guard let picture = UIImage(systemName: symbol, withConfiguration: look)?
+            .withTintColor(.white, renderingMode: .alwaysOriginal) else { return nil }
+        return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.8) { context in
+            UIColor(red: 0.8, green: 0.09, blue: 0.09, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            picture.draw(at: CGPoint(x: (size.width - picture.size.width) / 2, y: (size.height - picture.size.height) / 2))
         }
     }
 
