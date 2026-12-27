@@ -702,35 +702,43 @@
              log: c.log
          )
          let fm = FileManager.default
-@@ -143,17 +154,26 @@
+@@ -142,18 +153,29 @@
+         inputs.seedBaseSystem = vols.system
          let plan = try records.filled("the volume records").appendingPathComponent("activation-plan.plist")
          inputs.activationPlan = fm.fileExists(atPath: plan.path) ? plan : nil
-         inputs.guestAssetsSystem = vols.system
+-        inputs.guestAssetsSystem = vols.system
++        // As the README has it, only iOS 9 and 10 need this. The kernels before start the staged helpers as they are.
++        let registersAssets = (Int(c.e.version.prefix { $0 != "." }) ?? 0) >= 9
++        inputs.guestAssetsSystem = registersAssets ? vols.system : nil
 +        let stockCache = try? Data(
 +            contentsOf: records.filled("the volume records").appendingPathComponent(A6Preparation.stockCache))
 +        inputs.stockCache = stockCache
          try A6RestoreBundle.write(inputs, work: work, identity: ident, log: c.log)
          restoreRamdisk = "restore-ramdisk.hfs"
          // the normal boot's kernel, while the System image is here to read the staged helpers from
-         let assets = try A6GuestAssets.prepare(
-             kernel: Data(contentsOf: c.decFile("kernelcache.mach"), options: .alwaysMapped),
+-        let assets = try A6GuestAssets.prepare(
+-            kernel: Data(contentsOf: c.decFile("kernelcache.mach"), options: .alwaysMapped),
 -            system: vols.system
-+            system: vols.system, stockCache: stockCache
-         )
+-        )
++        var kernel = try Data(contentsOf: c.decFile("kernelcache.mach"), options: .alwaysMapped)
++        if registersAssets {
++            kernel = try A6GuestAssets.prepare(kernel: kernel, system: vols.system, stockCache: stockCache).kernel
++        }
          try KBoot.write(
              decrypted: c.decrypted(), to: c.file("kboot.bin"), identity: ident, bootArgs: Self.bootArgs,
-             kernelOverride: assets.kernel, rootDevice: "disk0s1"
+-            kernelOverride: assets.kernel, rootDevice: "disk0s1"
++            kernelOverride: kernel, rootDevice: "disk0s1"
          )
 +        if hasCydia {
 +            try A6Packages.write(
-+                decrypted: c.decrypted(), kernel: assets.kernel,
++                decrypted: c.decrypted(), kernel: kernel,
 +                program: c.o.guestTools.appendingPathComponent(A6Packages.program), identity: ident,
 +                work: work, to: c.file(A6Packages.file))
 +        }
          try? fm.removeItem(at: vols.system)
          try? fm.removeItem(at: vols.data)
  
-@@ -218,6 +238,13 @@
+@@ -218,6 +240,13 @@
      /// SpringBoard is up, then the guest's own shutdown (the machine's powerdown, through the agent's halt), so the
      /// store keeps the migration done and a clean FTL. Fails unless the guest halted by itself after SpringBoard.
      func seal(_ c: Recipe.Context) throws {
@@ -744,7 +752,7 @@
          let serial = c.work.appendingPathComponent("seal.log")
          var options = machineOptions
          var phone = BootRecipe.IPad(
-@@ -246,17 +273,20 @@
+@@ -246,17 +275,20 @@
              serial: serial,
              stop: nil,
              powerdown: (Self.firstBootDone, 30),
@@ -768,7 +776,7 @@
      }
  
      func lock(_ c: Recipe.Context) throws -> [String: Any] {
-@@ -269,7 +299,7 @@
+@@ -269,7 +301,7 @@
                  "restore_ramdisk": restoreRamdisk.map { $0 as Any } ?? NSNull()
              ],
              "outputs": ["nand": ["files": c.nandHashes], "kboot": try Recipe.fileRecord(c, "kboot.bin")],

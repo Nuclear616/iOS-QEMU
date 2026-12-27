@@ -1201,6 +1201,15 @@
   "name": "iPhone 5",
   "versions": [
    {
+    "version": "8.0",
+    "build": "12A365",
+    "status": "runs",
+    "id": "n42ap-12A365",
+    "setup": "download",
+    "size": 1784051773,
+    "tried": true
+   },
+   {
     "version": "9.0",
     "build": "13A344",
     "status": "runs",

@@ -22,7 +22,7 @@ struct SettingsPage: View {
                     }
                     note("Every version gets Cydia while it is set up. iPhone OS 1 gets Installer, which is older, and whose packages are no longer online. For a version that you have already, delete it and get it again."
                         + "\n\nOn iPhone OS 2.1.1, Cydia is added the next time that it starts."
-                        + "\n\nOn iOS 9, Cydia downloads packages, and the app installs them the next time that you start the device. Tweaks do not work there. iOS 10 has no Cydia.")
+                        + "\n\nOn iOS 9, Cydia downloads packages, and the app installs them the next time that you start the device. Tweaks do not work there. iOS 8 and 10 have no Cydia.")
                 }.padding(16).background(ClassicPanel())
 
                 VStack(alignment: .leading, spacing: 12) {
@@ -36,7 +36,7 @@ struct SettingsPage: View {
                 VStack(alignment: .leading, spacing: 12) {
                     panelTitle("STORAGE", icon: "internaldrive.fill")
                     settingsRow("Free space", value: fileStore.availableStorage)
-                    note("Most iOS versions take up 0.5 to 2 GB, iOS 9 and 10 about 6 GB, and more as you use them. To delete one, tap the trash next to it.")
+                    note("Most iOS versions take up 0.5 to 2 GB, iOS 8 to 10 about 6 GB, and more as you use them. To delete one, tap the trash next to it.")
                     Button("Use my own images of iPhone OS 2.1.1") { showsImages = true }
                         .font(.system(size: 13, weight: .semibold)).buttonStyle(.bordered)
                 }.padding(16).background(ClassicPanel())
