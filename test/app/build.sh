@@ -13,7 +13,8 @@ trap 'rm -rf "$WORK"' EXIT
 APP="$WORK/Payload/Hello.app"
 mkdir -p "$WORK/sdk/usr/lib" "$APP"
 ln -s "$(xcrun --sdk iphoneos --show-sdk-path)/usr/include" "$WORK/sdk/usr/include"
-export ARMV6_SDK="$WORK/sdk" TMPDIR="$WORK" LEGACY_LINK=1
+# With version 2.0, it also finds the headers of the compiler for the start of the program.
+export ARMV6_SDK="$WORK/sdk" TMPDIR="$WORK" LEGACY_LINK=1 GUEST_API_VERSION=2.0
 
 stub() { # <name> <path on the device> <symbols>
   printf -- "--- !tapi-tbd\ntbd-version: 4\ntargets: [ armv7-ios ]\ninstall-name: '%s'\nexports:\n  - targets: [ armv7-ios ]\n    symbols: [ %s ]\n...\n" \
