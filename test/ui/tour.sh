@@ -1,8 +1,9 @@
 #!/bin/bash
 # Usage: tour.sh prepare
 #        tour.sh record <DerivedData> <output folder>
+#        tour.sh pad <DerivedData> <output folder>
 # Records a video of the app in the simulator while Tour.swift goes through it. "prepare" makes what the app needs to
-# set an iPhone with iPhone OS 1 up, and comes before xcodegen.
+# set an iPhone with iPhone OS 1 up, and comes before xcodegen. "pad" checks the app on an iPad which gets turned.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 if [ "$1" = prepare ]; then
@@ -27,6 +28,23 @@ fi
 DATA="$2"
 OUT="$3"
 mkdir -p "$OUT"
+if [ "$1" = pad ]; then
+    type="$(xcrun simctl list devicetypes | grep -o "iPad Pro 11-inch ([^)]*)" | tail -n 1)"
+    device="$(xcrun simctl create Pad "$type")"
+    xcrun simctl bootstatus "$device" -b > /dev/null
+    echo "PAD $type"
+    result=0
+    TEST_RUNNER_PAD_PICTURES="$(cd "$OUT" && pwd)" xcodebuild test-without-building -project test/ui/UITest.xcodeproj \
+        -scheme Tour -configuration Release -derivedDataPath "$DATA" -destination "id=$device" \
+        -only-testing:Tour/Tour/testPad > build/pad.log 2>&1 || result=$?
+    cp "$(xcrun simctl get_app_container "$device" test.ui data)"/Documents/Devices/*/emulator.log "$OUT/pad-engine.txt" || true
+    find ~/Library/Logs/DiagnosticReports -name "UITest*" -newer "$0" -exec cp {} "$OUT/" \; || true
+    grep -aE "PAD_TEST|error:|failed" build/pad.log | cut -c1-300 | head -n 20 || true
+    grep -aq "PAD_TEST passed" build/pad.log || { tail -n 30 build/pad.log | cut -c1-300; result=1; }
+    grep -c ENGINE "$OUT/pad-engine.txt" || true
+    xcrun simctl delete "$device"
+    exit "$result"
+fi
 device="$(xcrun simctl create Tour "iPhone 16")"
 xcrun simctl bootstatus "$device" -b > /dev/null
 xcrun simctl status_bar "$device" override --time 9:41 || true
@@ -36,7 +54,7 @@ for _ in $(seq 60); do grep -q "Recording started" build/tour-recorder.log && br
 echo "TOUR $(python3 -c 'import time; print(time.time())') Recording" | tee "$OUT/tour.txt"
 result=0
 xcodebuild test-without-building -project test/ui/UITest.xcodeproj -scheme Tour -configuration Release \
-    -derivedDataPath "$DATA" -destination "id=$device" > build/tour.log 2>&1 || result=$?
+    -derivedDataPath "$DATA" -destination "id=$device" -only-testing:Tour/Tour/testTour > build/tour.log 2>&1 || result=$?
 kill -INT "$recorder"
 wait "$recorder" || true
 grep -a "^TOUR" build/tour.log | tee -a "$OUT/tour.txt" || true

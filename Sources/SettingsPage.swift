@@ -15,7 +15,7 @@ struct SettingsPage: View {
                 .buttonStyle(ClassicRowStyle())
                 ClassicLink(icon: .internet, title: "Internet") { InternetPage() }
             }
-            ClassicGroup(footer: "Every version gets Cydia while it is set up. For one that you have already, delete it and get it again.") {
+            ClassicGroup(footer: "Every version up to iOS 9 gets Cydia while it is set up. For one that you have already, delete it and get it again.") {
                 ClassicToggle(icon: .cydia, title: "Install Cydia", isOn: $fileStore.installsCydia)
                 ClassicLink(title: "About Cydia") { CydiaPage() }
             }
@@ -75,7 +75,8 @@ private struct CydiaPage: View {
             ClassicGroup {
                 ClassicLabel(title: "iPhone OS 1 to iOS 7", detail: "Cydia installs packages as on a real device.").classicRow()
                 ClassicLabel(title: "iPhone OS 2.1.1", detail: "Cydia is added the next time that it starts, so there is no need to get it again.").classicRow()
-                ClassicLabel(title: "iOS 8 to 10", detail: "Cydia downloads the packages, and the app installs them the next time that you start the device. Tweaks do not work there.").classicRow()
+                ClassicLabel(title: "iOS 8 and 9", detail: "Cydia downloads the packages, and the app installs them the next time that you start the device. Tweaks do not work there.").classicRow()
+                ClassicLabel(title: "iOS 10", detail: "There is no Cydia. This version does not load the libraries that it needs.").classicRow()
             }
         }
     }

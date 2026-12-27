@@ -39,7 +39,10 @@ targets:
         UILaunchScreen: {}
         NSAppTransportSecurity: {NSAllowsArbitraryLoadsInWebContent: true}
         UIDesignRequiresCompatibility: true
+        UIRequiresFullScreen: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown,
+                                                UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         LSApplicationQueriesSchemes: [localdevvpn]
     settings:
       base:

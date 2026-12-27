@@ -23,7 +23,6 @@ struct ClassicRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// Pages can be chosen with the launch argument -page, for test/ui.
     @State private var selectedTab = UserDefaults.standard.integer(forKey: "page")
-    private let pageWidth: CGFloat = 560
 
     var body: some View {
         Group {

@@ -1,10 +1,15 @@
 /*
  * Stands in for the framework of Light Touch's emulator, which only exists for real devices. It knows two of the
- * machines, and starts none.
+ * machines. What it starts only shows where it is touched, and writes down what it is sent.
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <copyfile.h>
 #include <limits.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
 #include "LightTouchEngine.h"
 
@@ -30,16 +35,61 @@ bool guest_tls_prepare(const char *path) {
     return found && copyfile(source, path, NULL, COPYFILE_DATA) == 0;
 }
 
-int qemu_ios_main(int argc, char **argv) { return 1; }
+enum { WIDTH = 320, HEIGHT = 480, SPOT = 14, FRAMES = 4 };
+static atomic_bool runs, stops;
+static atomic_int touch_x = -1, touch_y = -1;
+static atomic_ullong picture = 1;
+
+int qemu_ios_main(int argc, char **argv) {
+    atomic_store(&stops, false);
+    atomic_store(&runs, true);
+    puts("ENGINE started");
+    while (!atomic_load(&stops)) {
+        usleep(20000);
+        atomic_fetch_add(&picture, 1);
+    }
+    atomic_store(&runs, false);
+    puts("ENGINE stopped");
+    return 0;
+}
+
 void qemu_ios_ui_attach(void (*callback)(void *), void *context) {}
-bool qemu_ios_ui_ready(void) { return false; }
-bool qemu_ios_ui_frame(const void **pixels, int *width, int *height, uint64_t *serial) { return false; }
-void qemu_ios_ui_touch(int slot, int phase, double x, double y) {}
+bool qemu_ios_ui_ready(void) { return atomic_load(&runs); }
+
+/* Squares with a line that moves, and a spot at the last touch */
+bool qemu_ios_ui_frame(const void **pixels, int *width, int *height, uint64_t *serial) {
+    static uint32_t frames[FRAMES][HEIGHT][WIDTH];
+    uint64_t number = atomic_load(&picture);
+    if (!atomic_load(&runs) || number == *serial) {
+        return false;
+    }
+    uint32_t (*frame)[WIDTH] = frames[number % FRAMES];
+    int left = atomic_load(&touch_x), top = atomic_load(&touch_y);
+    for (int y = 0; y < HEIGHT; y++) {
+        for (int x = 0; x < WIDTH; x++) {
+            bool is_spot = left >= 0 && abs(x - left) < SPOT && abs(y - top) < SPOT;
+            bool is_line = y == (int)(number * 2 % HEIGHT);
+            frame[y][x] = is_spot ? 0xffff3b30 : is_line ? 0xffffffff : (x / 40 + y / 40) % 2 ? 0xff27527c : 0xff3a75ad;
+        }
+    }
+    *pixels = frame;
+    *width = WIDTH;
+    *height = HEIGHT;
+    *serial = number;
+    return true;
+}
+
+void qemu_ios_ui_touch(int slot, int phase, double x, double y) {
+    printf("ENGINE touch %d %.2f %.2f\n", phase, x, y);
+    atomic_store(&touch_x, (int)(x * WIDTH));
+    atomic_store(&touch_y, (int)(y * HEIGHT));
+}
+
 void qemu_ios_ui_touch2(int phase, double x, double y) {}
-void qemu_ios_ui_button(int button, bool down) {}
-void qemu_ios_ui_pause(void) {}
-void qemu_ios_ui_resume(void) {}
-void qemu_ios_ui_quit(void) {}
+void qemu_ios_ui_button(int button, bool down) { printf("ENGINE button %d %s\n", button, down ? "down" : "up"); }
+void qemu_ios_ui_pause(void) { puts("ENGINE paused"); }
+void qemu_ios_ui_resume(void) { puts("ENGINE resumed"); }
+void qemu_ios_ui_quit(void) { atomic_store(&stops, true); }
 void qemu_ios_ui_powerdown(void) {}
 char *qemu_ios_agent_report(uint64_t *serial) { return NULL; }
 uint64_t qemu_ios_audio_capture_start(void) { return 0; }

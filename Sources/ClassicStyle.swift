@@ -152,7 +152,10 @@ extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
         interactivePopGestureRecognizer?.delegate = self
     }
 
-    public func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool { viewControllers.count > 1 }
+    public func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        // Not while another page still moves in, which would leave the pages mixed up.
+        viewControllers.count > 1 && transitionCoordinator == nil
+    }
 }
 
 // MARK: - Lists

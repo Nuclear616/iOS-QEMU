@@ -62,9 +62,10 @@ enum LightTouchDevices {
         FirmwareEntry.dataProtection(version: entry.version)
     }
 
-    /// Whether there is a Cydia for this version. The converter has the iPhone 5's for iOS 8 to 10.
+    /// Whether there is a Cydia for this version. The converter has the iPhone 5's for iOS 8 and 9. iOS 10 only loads
+    /// libraries that Apple has signed.
     static func canInstallCydia(_ entry: FirmwareEntry) -> Bool {
-        !isPhone5(entry.board) || (8...10).contains(Int(entry.version.prefix { $0 != "." }) ?? 0)
+        !isPhone5(entry.board) || (8...9).contains(Int(entry.version.prefix { $0 != "." }) ?? 0)
     }
 
     /// Whether the setup assistant of this version can be shown. It can be completed without Apple's servers.

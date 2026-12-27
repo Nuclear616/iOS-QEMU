@@ -110,6 +110,10 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash test/ui/pictures.sh build/DerivedData/Build/Products/Release-iphonesimulator/UITest.app build/pictures
 
+      - name: Turn an iPad while the app runs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash test/ui/tour.sh pad build/DerivedData build/pictures
+
       - name: Record a tour of the app
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash test/ui/tour.sh record build/DerivedData build/pictures

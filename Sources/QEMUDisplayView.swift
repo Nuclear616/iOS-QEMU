@@ -188,14 +188,19 @@ struct HardwareButton<Label: View>: View {
     var clicks = false
     @ViewBuilder let label: () -> Label
     @State private var isPressed = false
+    /// iOS can take a finger away for a gesture of its own, such as those for multitasking on the iPad. That ends
+    /// this, but not the gesture.
+    @GestureState private var isTouched = false
 
     var body: some View {
         label()
             .opacity(isPressed ? 0.55 : 1)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
+                .updating($isTouched) { _, isTouched, _ in isTouched = true }
                 .onChanged { _ in setPressed(true) }
                 .onEnded { _ in setPressed(false) })
+            .onChange(of: isTouched) { _, isTouched in if !isTouched { setPressed(false) } }
             .onAppear { if clicks { ButtonClick.prepare() } }
             .onDisappear { setPressed(false) }
             .accessibilityElement()
@@ -223,56 +228,73 @@ struct EmulatorScreen: View {
     @State private var confirmingStop = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                HardwareButton(engine: engine, button: QEMU_IOS_BUTTON_POWER, name: "Sleep/Wake") { icon("power") }
-                HardwareButton(engine: engine, button: QEMU_IOS_BUTTON_VOLUME_DOWN, name: "Volume down") { icon("speaker.minus.fill") }
-                HardwareButton(engine: engine, button: QEMU_IOS_BUTTON_VOLUME_UP, name: "Volume up") { icon("speaker.plus.fill") }
-                Spacer()
-                Button { fileStore.setPaused(!fileStore.isPaused) } label: {
-                    icon(fileStore.isPaused ? "play.fill" : "pause.fill")
-                }
-                .accessibilityLabel(fileStore.isPaused ? "Resume" : "Pause")
-                Button { confirmingStop = true } label: { icon("xmark") }
-                    .accessibilityLabel("Stop the device")
+        GeometryReader { space in
+            // An iPad on its side has room for the buttons beside the screen. The views stay the same ones, as the
+            // screen would start anew otherwise.
+            let isWide = space.size.width > space.size.height
+            let layout = isWide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            let bar = isWide ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+            layout {
+                bar { controls }
+                    .buttonStyle(.plain)
+                    .padding(isWide ? .vertical : .horizontal, 8)
+                screen
+                homeButton
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 8)
-
-            GuestScreen(engine: engine) { hasPicture = true }
-                .overlay {
-                    if !hasPicture {
-                        VStack(spacing: 10) {
-                            ProgressView().tint(.white)
-                            Text("Starting…").font(.footnote).foregroundStyle(.white.opacity(0.7))
-                        }
-                    } else if fileStore.isPaused {
-                        Label("Paused", systemImage: "pause.fill")
-                            .font(.headline).foregroundStyle(.white)
-                            .padding(.horizontal, 18).padding(.vertical, 10)
-                            .background(.black.opacity(0.7), in: Capsule())
-                    }
-                }
-
-            HardwareButton(engine: engine, button: QEMU_IOS_BUTTON_HOME, name: "Home", clicks: true) {
-                ZStack {
-                    Circle().fill(LinearGradient(colors: [Color(white: 0.05), Color(white: 0.2)],
-                                                 startPoint: .top, endPoint: .bottom))
-                    Circle().stroke(.white.opacity(0.18), lineWidth: 1)
-                    RoundedRectangle(cornerRadius: 5).stroke(.white.opacity(0.7), lineWidth: 2)
-                        .frame(width: 20, height: 20)
-                }
-                .frame(width: 60, height: 60)
-                .padding(8)
-            }
+            .frame(width: space.size.width, height: space.size.height)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.ignoresSafeArea())
         .persistentSystemOverlays(.hidden)
-        .confirmationDialog("Stop the device?", isPresented: $confirmingStop, titleVisibility: .visible) {
-            Button("Stop", role: .destructive) { fileStore.stopBoot() }
-        } message: {
-            Text("Changes from the last half minute may be lost.")
+    }
+
+    @ViewBuilder
+    private var controls: some View {
+        HardwareButton(engine: engine, button: QEMU_IOS_BUTTON_POWER, name: "Sleep/Wake") { icon("power") }
+        HardwareButton(engine: engine, button: QEMU_IOS_BUTTON_VOLUME_DOWN, name: "Volume down") { icon("speaker.minus.fill") }
+        HardwareButton(engine: engine, button: QEMU_IOS_BUTTON_VOLUME_UP, name: "Volume up") { icon("speaker.plus.fill") }
+        Spacer(minLength: 0)
+        Button { fileStore.setPaused(!fileStore.isPaused) } label: {
+            icon(fileStore.isPaused ? "play.fill" : "pause.fill")
+        }
+        .accessibilityLabel(fileStore.isPaused ? "Resume" : "Pause")
+        Button { confirmingStop = true } label: { icon("xmark") }
+            .accessibilityLabel("Stop the device")
+            // The iPad shows it at the view that has it.
+            .confirmationDialog("Stop the device?", isPresented: $confirmingStop, titleVisibility: .visible) {
+                Button("Stop", role: .destructive) { fileStore.stopBoot() }
+            } message: {
+                Text("Changes from the last half minute may be lost.")
+            }
+    }
+
+    private var screen: some View {
+        GuestScreen(engine: engine) { hasPicture = true }
+            .overlay {
+                if !hasPicture {
+                    VStack(spacing: 10) {
+                        ProgressView().tint(.white)
+                        Text("Starting…").font(.footnote).foregroundStyle(.white.opacity(0.7))
+                    }
+                } else if fileStore.isPaused {
+                    Label("Paused", systemImage: "pause.fill")
+                        .font(.headline).foregroundStyle(.white)
+                        .padding(.horizontal, 18).padding(.vertical, 10)
+                        .background(.black.opacity(0.7), in: Capsule())
+                }
+            }
+    }
+
+    private var homeButton: some View {
+        HardwareButton(engine: engine, button: QEMU_IOS_BUTTON_HOME, name: "Home", clicks: true) {
+            ZStack {
+                Circle().fill(LinearGradient(colors: [Color(white: 0.05), Color(white: 0.2)],
+                                             startPoint: .top, endPoint: .bottom))
+                Circle().stroke(.white.opacity(0.18), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 5).stroke(.white.opacity(0.7), lineWidth: 2)
+                    .frame(width: 20, height: 20)
+            }
+            .frame(width: 60, height: 60)
+            .padding(8)
         }
     }
 

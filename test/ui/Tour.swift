@@ -49,6 +49,111 @@ final class Tour: XCTestCase {
         XCTAssertTrue(app.staticTexts["CYDIA"].exists)
     }
 
+    /// The iPad turns the app, also while a page moves in and while a device runs. What it shows goes to the folder in
+    /// PAD_PICTURES. See tour.sh.
+    func testPad() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        continueAfterFailure = false
+        app.launchEnvironment["UI_TEST_JIT"] = "1"
+        app.launch()
+        let sides: [UIDeviceOrientation] = [.landscapeLeft, .portraitUpsideDown, .landscapeRight, .portrait]
+        for page in ["Home", "iOS Versions", "Settings"] {
+            app.buttons[page].firstMatch.tap()
+            for side in sides {
+                turn(side)
+                checkPage(page)
+                if side == .landscapeLeft || side == .portrait { picture("\(page) \(side == .portrait ? "upright" : "turned")") }
+            }
+        }
+
+        // Pages that move in while it turns, and back again
+        for side in sides {
+            app.buttons["Performance, Balanced"].firstMatch.tap()
+            XCUIDevice.shared.orientation = side
+            XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 5))
+            sleep(1)
+            if side == .landscapeLeft { picture("Performance turned") }
+            if side.isLandscape {
+                app.buttons["Settings"].firstMatch.tap()
+            } else {
+                let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.001, dy: 0.5))
+                edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)))
+            }
+            XCTAssertTrue(app.buttons["Performance, Balanced"].firstMatch.waitForExistence(timeout: 5))
+            sleep(1)
+            checkPage("Settings")
+        }
+
+        // The pages one after the other, as fast as it goes
+        for _ in 0..<10 {
+            for page in ["Home", "iOS Versions", "Settings"] { app.buttons[page].firstMatch.tap() }
+        }
+        checkPage("Settings")
+
+        let version = "iPhone OS 1.0, iPhone"
+        app.buttons["iOS Versions"].firstMatch.tap()
+        show("iPhone OS 1")
+        app.buttons["Get " + version].tap()
+        turn(.landscapeRight)
+        turn(.portrait)
+        app.buttons["Home"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Start " + version].waitForExistence(timeout: 300))
+
+        for time in 1...3 {
+            app.buttons["Start " + version].tap()
+            // It is an image or another kind of element, depending on the version of iOS.
+            let screen = app.descendants(matching: .any)["Emulated display"].firstMatch
+            XCTAssertTrue(screen.waitForExistence(timeout: 20))
+            for side in sides {
+                turn(side)
+                let window = app.windows.firstMatch.frame
+                for name in ["Home", "Sleep/Wake", "Volume up", "Pause", "Stop the device"] {
+                    XCTAssertTrue(window.contains(app.buttons[name].firstMatch.frame), "\(name) is not on the screen.")
+                }
+                screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+                app.buttons["Home"].firstMatch.press(forDuration: 0.3)
+                if time == 1 { picture("Device \(side.rawValue)") }
+            }
+            app.buttons["Pause"].tap()
+            turn(.landscapeLeft)
+            app.buttons["Resume"].tap()
+            app.buttons["Stop the device"].tap()
+            let stop = app.buttons["Stop"].firstMatch
+            XCTAssertTrue(stop.waitForExistence(timeout: 5))
+            sleep(1)
+            if time == 1 { picture("Stop") }
+            stop.tap()
+            XCTAssertTrue(app.buttons["Start " + version].waitForExistence(timeout: 20))
+            turn(.portrait)
+            checkPage("Home")
+        }
+        picture("Home at the end")
+        print("PAD_TEST passed")
+    }
+
+    private func turn(_ side: UIDeviceOrientation) {
+        XCUIDevice.shared.orientation = side
+        sleep(1)
+        let size = app.windows.firstMatch.frame.size
+        XCTAssertEqual(size.width > size.height, side.isLandscape, "The app has not turned.")
+    }
+
+    /// The buttons at the bottom are in the window, and the chosen one is this.
+    private func checkPage(_ page: String) {
+        let window = app.windows.firstMatch.frame
+        for name in ["Home", "iOS Versions", "Settings"] {
+            let button = app.buttons[name].firstMatch
+            XCTAssertTrue(button.isHittable && window.contains(button.frame), "\(name) is not on the screen.")
+        }
+        XCTAssertTrue(app.buttons[page].firstMatch.isSelected, "\(page) is not chosen.")
+    }
+
+    private func picture(_ name: String) {
+        guard let folder = ProcessInfo.processInfo.environment["PAD_PICTURES"] else { return }
+        let file = URL(fileURLWithPath: folder).appendingPathComponent("pad-\(name.lowercased().replacingOccurrences(of: " ", with: "-")).png")
+        XCTAssertNoThrow(try app.screenshot().pngRepresentation.write(to: file))
+    }
+
     /// Opens or closes the versions with this title.
     private func show(_ title: String) {
         let group = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title + ", ")).firstMatch

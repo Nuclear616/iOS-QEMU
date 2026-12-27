@@ -109,6 +109,7 @@ targets:
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: The emulated device uses your network for its Wi-Fi connection, and the app finds the developer services of this device there to enable JIT.
         INFOPLIST_KEY_NSCameraUsageDescription: The emulated device sees what your camera sees while you use a camera app in it. Nothing leaves the app.
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGNING_ALLOWED: NO
   # Enables JIT for the app, which cannot do that itself. It has the sources of StikJIT in it, from
