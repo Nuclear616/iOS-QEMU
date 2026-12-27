@@ -28,7 +28,7 @@
              WEXITSTATUS(ag_child_status) : 128 + WTERMSIG(ag_child_status);
 --- a/contrib/it-agent/it_agent-entitlements.xml
 +++ b/contrib/it-agent/it_agent-entitlements.xml
-@@ -10,6 +10,15 @@
+@@ -10,6 +10,17 @@
  <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
  <plist version="1.0">
  <dict>
@@ -38,6 +38,8 @@
 +		<string>Uninstall</string>
 +		<string>InstallForLaunchServices</string>
 +		<string>UninstallForLaunchServices</string>
++		<string>LookupForLaunchServices</string>
++		<string>BrowseForLaunchServices</string>
 +		<string>Lookup</string>
 +		<string>Browse</string>
 +	</array>

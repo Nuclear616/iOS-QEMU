@@ -9,7 +9,7 @@
  *   rename <path> <path>
  *   remove <path>            a folder with everything in it
  *   space <path>             the free bytes there
- *   install <ipa file>       through the device's own installer
+ *   install <ipa file> <bundle ID>   through the device's own installer
  *   uninstall <bundle ID>
  *
  * It ends with 0, or prints what went wrong and ends with 1. */
@@ -81,30 +81,101 @@ static int files_remove(const char *path)
     return unlink(path) ? files_failed(path) : 0;
 }
 
-/* MobileInstallation is the installer up to iOS 7, and forwards to the new one after that. It calls this with
- * "Status" and "PercentComplete" now and then, and with "Error" if it fails. */
+/* What the installers use. Nothing of this gets released, as the process ends right after it. */
+static struct {
+    void *(*string)(void *, const char *, unsigned);
+    void *(*url)(void *, const char *, long, unsigned char);
+    void *(*dictionary)(void *, long, void *, void *);
+    void (*set)(void *, const void *, const void *);
+    void (*show)(const void *);
+    void *keys, *values;
+    double *version;
+} core;
+
+static void *files_library(const char *path, const char *name)
+{
+    void *library = dlopen(path, 2);
+    void *found = library ? dlsym(library, name) : 0;
+    if (!found) printf("This version has no %s.\n", name);
+    return found;
+}
+
+static int files_core(void)
+{
+    static const struct { const char *name; void *to; } symbols[] = {
+        {"CFStringCreateWithCString", &core.string}, {"CFURLCreateFromFileSystemRepresentation", &core.url},
+        {"CFDictionaryCreateMutable", &core.dictionary}, {"CFDictionarySetValue", &core.set}, {"CFShow", &core.show},
+        {"kCFTypeDictionaryKeyCallBacks", &core.keys}, {"kCFTypeDictionaryValueCallBacks", &core.values},
+        {"kCFCoreFoundationVersionNumber", &core.version},
+    };
+    for (unsigned i = 0; i < sizeof(symbols) / sizeof(*symbols); i++) {
+        void *found = files_library("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", symbols[i].name);
+        if (!found) return 0;
+        *(void **)symbols[i].to = found;
+    }
+    return 1;
+}
+
+static void *files_string(const char *text) { return core.string(0, text, 0x08000100); }
+
+static void *files_options(const char *key, const char *value)
+{
+    void *options = core.dictionary(0, 0, core.keys, core.values);
+    core.set(options, files_string(key), files_string(value));
+    return options;
+}
+
+/* Up to iOS 7. The installer calls this with "Status" and "PercentComplete" now and then, and with "Error" if it
+ * fails. */
 static void files_installed(void *information, void *unused)
 {
     (void)unused;
-    void *core = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", 2);
-    void (*show)(void *) = core ? dlsym(core, "CFShow") : 0;
-    if (show && information) show(information);
+    if (information) core.show(information);
 }
 
-static int files_app(const char *function, const char *argument, int isPath)
+/* From iOS 8 on, LaunchServices does it. */
+static int files_workspace(const char *ipa, const char *bundle)
 {
-    void *core = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", 2);
-    void *installation = dlopen(
-        "/System/Library/PrivateFrameworks/MobileInstallation.framework/MobileInstallation", 2);
-    void *(*string)(void *, const char *, unsigned) = core ? dlsym(core, "CFStringCreateWithCString") : 0;
-    int (*perform)(void *, void *, void *, void *) = installation ? dlsym(installation, function) : 0;
-    if (!string || !perform) {
-        printf("This version has no %s.\n", function);
+    void *objc = dlopen("/usr/lib/libobjc.A.dylib", 2);
+    dlopen("/System/Library/Frameworks/Foundation.framework/Foundation", 2);
+    dlopen("/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices", 2);
+    void *(*cls)(const char *) = objc ? dlsym(objc, "objc_getClass") : 0;
+    void *(*sel)(const char *) = objc ? dlsym(objc, "sel_registerName") : 0;
+    void *msg = objc ? dlsym(objc, "objc_msgSend") : 0;
+    void *workspace = cls ? cls("LSApplicationWorkspace") : 0, *error = 0;
+    if (!sel || !msg || !workspace) {
+        printf("This version has no LSApplicationWorkspace.\n");
         return 1;
     }
-    if (isPath && access(argument, R_OK)) return files_failed(argument);
-    int error = perform(string(0, argument, 0x08000100), 0, (void *)files_installed, 0);
-    if (error) printf("%s ended with %#x\n", function, error);
+    ((void *(*)(void *, void *))msg)(((void *(*)(void *, void *))msg)(cls("NSAutoreleasePool"), sel("alloc")), sel("init"));
+    workspace = ((void *(*)(void *, void *))msg)(workspace, sel("defaultWorkspace"));
+    signed char worked;
+    if (ipa) {
+        worked = ((signed char (*)(void *, void *, void *, void *, void **))msg)(
+            workspace, sel("installApplication:withOptions:error:"), core.url(0, ipa, strlen(ipa), 0),
+            files_options("CFBundleIdentifier", bundle), &error);
+    } else {
+        worked = ((signed char (*)(void *, void *, void *, void *))msg)(
+            workspace, sel("uninstallApplication:withOptions:"), files_string(bundle), 0);
+    }
+    if (worked) return 0;
+    if (error) core.show(error);
+    printf("The device could not %s %s.\n", ipa ? "install" : "delete", bundle);
+    return 1;
+}
+
+static int files_app(const char *ipa, const char *bundle)
+{
+    if (ipa && access(ipa, R_OK)) return files_failed(ipa);
+    if (!files_core()) return 1;
+    if (*core.version >= 1140) return files_workspace(ipa, bundle);
+    int (*perform)(void *, void *, void *, void *) = files_library(
+        "/System/Library/PrivateFrameworks/MobileInstallation.framework/MobileInstallation",
+        ipa ? "MobileInstallationInstall" : "MobileInstallationUninstall");
+    if (!perform) return 1;
+    int error = perform(files_string(ipa ? ipa : bundle), files_options("ApplicationType", "User"),
+                        (void *)files_installed, 0);
+    if (error) printf("The device could not %s %s: %#x\n", ipa ? "install" : "delete", bundle, error);
     return error ? 1 : 0;
 }
 
@@ -145,10 +216,10 @@ static int files_main(int count, char **arguments)
             printf("%llu", (unsigned long long)info.f_bavail * info.f_bsize);
             result = 0;
         }
-    } else if (!strcmp(command, "install")) {
-        result = files_app("MobileInstallationInstall", first, 1);
+    } else if (!strcmp(command, "install") && second) {
+        result = files_app(first, second);
     } else if (!strcmp(command, "uninstall")) {
-        result = files_app("MobileInstallationUninstall", first, 0);
+        result = files_app(0, first);
     } else {
         printf("There is no command %s.\n", command);
     }
