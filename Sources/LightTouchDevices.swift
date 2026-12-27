@@ -274,8 +274,9 @@ enum LightTouchDevices {
                 } ?? ""),
             carrier: CarrierSettings())
         var argv = arguments(configuration.argv)
-        // Each device only has one of these displays, and the engine ignores what is said about the other.
-        if refreshRate != 60 {
+        // Each device only has one of these displays, and the engine ignores what is said about the other. The iPhone 5
+        // draws with one of its processors and has the other for the rest: its apps open no faster with fewer pictures.
+        if refreshRate != 60, !isPhone5(lock.board) {
             for display in ["ipodtouch.lcd", "s5l8930.display"] { argv += ["-global", "\(display).refresh-hz=\(refreshRate)"] }
         }
         // Before a device with these starts again, the packages that Cydia left are installed. So it must not restart by

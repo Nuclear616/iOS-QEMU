@@ -1,0 +1,76 @@
+From: iOS QEMU
+Subject: s5l8930-display: only slow the panel down if no vCPU has time to spare
+
+The panel refreshed at a half or a third of its rate as soon as the first vCPU was busy with drawing. The iPhone 5 has a
+second one for its other threads, so that only made swipes jerky: 27 instead of 39 frames a second, and 10 with a
+refresh-hz of 30. It never goes below 20 frames a second now.
+
+--- a/hw/arm/s5l8930_display.c
++++ b/hw/arm/s5l8930_display.c
+@@ -76,7 +76,9 @@
+ #define VBL_PERIOD_NS(s)    (NANOSECONDS_PER_SECOND / (s)->refresh_hz)   /* 60 Hz unless "refresh-hz" */
+ #define QUIET_RELATCH_VBLS  15        /* ~250 ms without a swap */
+ #define PACE_VBLS           30        /* ~500 ms: how often vbl_pace looks */
+-#define PACE_MAX            3         /* down to 20 frames a second */
++#define PACE_MAX            3
++#define PACE_MIN_HZ         20        /* and no fewer frames a second than that */
++#define PACE_CPUS           4
+ #define SETTLED_VBLS        6         /* ~100 ms without a change */
+ #define UNSETTLED_VBLS      60        /* ~1 s of changes: something that never swaps, so it is shown as it is */
+ 
+@@ -185,7 +187,7 @@
+     uint32_t pace;           /* "vsync-divider" */
+     unsigned pace_vbls, pace_swaps; /* periods of refresh-hz and frames since the last look */
+     int64_t pace_from;       /* the last look: when, */
+-    int64_t pace_idle, pace_gles; /* and the vCPU's sleep and the time in the guest's OpenGL ES calls so far */
++    int64_t pace_idle[PACE_CPUS], pace_gles; /* and the vCPUs' sleep and the time in the guest's OpenGL ES calls so far */
+     uint32_t stop_after;     /* "stop-after-vsyncs": pause the VM after this many more vsyncs (0 = off) */
+     char vsync_input[32];    /* "vsync-input": one touch event delivered at the next vsync ("" = none) */
+ };
+@@ -386,31 +388,40 @@
+  * take all of the vCPU's time, its other threads get nothing: 7.1.2's CoreAnimation draws with a high priority, and
+  * launchd did not answer SpringBoard for nine seconds, so no touch ever had an effect. The panel then refreshes at half
+  * its rate, or at a third if drawing still takes most of the time, until the vCPU would have time to spare at the next
+- * faster one.
++ * faster one. A guest with more vCPUs runs its other threads on the one that does not draw, so the panel only slows
++ * down once none has time to spare.
+  */
+ static void vbl_pace(S5L8930DisplayState *s, bool new_frame)
+ {
+-    int64_t now = get_clock(), idle;
++    int64_t now = get_clock(), spare = 0;
+     double all, busy, gles;
++    CPUState *cpu;
+ 
+     s->pace_swaps += new_frame;
+     s->pace_vbls += s->pace;
+     if (s->pace_vbls < PACE_VBLS) {
+         return;
+     }
+-    idle = first_cpu->idle_ns + (first_cpu->idle_since ? now - first_cpu->idle_since : 0);
++    CPU_FOREACH(cpu) {
++        int64_t since = cpu->idle_since, idle = cpu->idle_ns + (since ? now - since : 0);
++
++        if (cpu->cpu_index < PACE_CPUS) {
++            spare = MAX(spare, idle - s->pace_idle[cpu->cpu_index]);
++            s->pace_idle[cpu->cpu_index] = idle;
++        }
++    }
+     all = MAX(now - s->pace_from, 1);
+-    busy = 1 - (idle - s->pace_idle) / all;
++    busy = 1 - spare / all;
+     gles = (gles_call_ns - s->pace_gles) / all;
+     if (s->pace_swaps < PACE_VBLS / 8) {
+         s->pace = 1;                    /* nothing moves */
+-    } else if (busy > 0.93 && s->pace < PACE_MAX && gles > (s->pace == 1 ? 0.2 : 0.45)) {
++    } else if (busy > 0.93 && s->pace < PACE_MAX && s->refresh_hz >= PACE_MIN_HZ * (s->pace + 1) &&
++               gles > (s->pace == 1 ? 0.2 : 0.45)) {
+         s->pace++;
+     } else if (s->pace > 1 && busy * s->pace / (s->pace - 1) < 0.8) {
+         s->pace--;
+     }
+     s->pace_from = now;
+-    s->pace_idle = idle;
+     s->pace_gles = gles_call_ns;
+     s->pace_vbls = s->pace_swaps = 0;
+ }

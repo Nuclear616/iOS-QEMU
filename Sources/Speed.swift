@@ -16,13 +16,13 @@ enum Speed: String, CaseIterable {
 
     var explanation: String {
         switch self {
-        case .performance: "The screen of the device draws 30 pictures per second at most. That leaves more time for everything else, so apps open faster and lag less. Web pages have smaller pictures. The best choice for iOS 7 to 10."
+        case .performance: "The best choice if a device lags. Web pages have smaller pictures. Devices up to the iPhone 4 have one processor, and draw 30 pictures per second at most, which leaves more time for everything else."
         case .balanced: "Up to 60 pictures per second, and fewer while the device can’t keep up."
         case .quality: "Up to 60 pictures per second, and the sharpest pictures of web pages. They take longer to load."
         }
     }
 
-    /// How often the screen of the device draws, per second
+    /// How often the screen of a device with one processor draws, per second
     var refreshRate: Int { self == .performance ? 30 : 60 }
 
     /// Of the pictures of web pages, see WebPage. Those of 1 are exact, and several times as large.

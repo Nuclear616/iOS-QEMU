@@ -1,0 +1,83 @@
+From: iOS QEMU
+Subject: ios-app: let a tap last long enough for the guest
+
+A finger that was down for less than 20 ms does nothing in iPhone OS 1, and an emulator that is busy gets the press and
+the release at once. The release now comes 50 ms after the press at the earliest, in the guest's time.
+
+--- a/contrib/ios-app/qemu-ios-ui.c
++++ b/contrib/ios-app/qemu-ios-ui.c
+@@ -596,10 +596,8 @@
+  * The cost is one finger at a time: pinch and rotate need the multi-touch path
+  * with DATA queued before the commit.
+  */
+-static void ios_touch_bh(void *opaque)
++static void ios_touch_event(struct ios_touch *t)
+ {
+-    struct ios_touch *t = opaque;
+-
+     ios_sequence_cancel_current();
+     if (!runstate_is_running() && !runstate_check(RUN_STATE_SUSPENDED)) {
+         /* Release an already delivered contact without advancing paused input. */
+@@ -613,7 +611,6 @@
+         if (!t->down) {
+             ios_manual_touch = false;
+         }
+-        g_free(t);
+         return;
+     }
+     ios_manual_touch = t->down;
+@@ -627,7 +624,53 @@
+         qemu_input_queue_btn(ios.con, INPUT_BUTTON_LEFT, t->down);
+         qemu_input_event_sync();
+     }
+-    g_free(t);
++}
++
++/*
++ * A busy emulator gets the press and the release of a tap in one go, and
++ * iPhone OS 1 ignores a finger that was down for less than 20 ms. The lift
++ * waits until the finger was down long enough for the guest.
++ */
++#define IOS_TOUCH_MIN_NS (50 * SCALE_MS)
++
++static struct {
++    QEMUTimer *timer;
++    struct ios_touch lift;
++    int64_t pressed_at;
++    bool down, waits;
++} ios_tap;
++
++static void ios_tap_lift(void *opaque)
++{
++    if (ios_tap.waits) {
++        ios_tap.waits = false;
++        ios_touch_event(&ios_tap.lift);
++    }
++}
++
++static void ios_touch_bh(void *opaque)
++{
++    g_autofree struct ios_touch *t = opaque;
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++
++    if (ios_tap.waits) {        /* the next finger is there already */
++        timer_del(ios_tap.timer);
++        ios_tap_lift(NULL);
++    }
++    if (t->down && !ios_tap.down) {
++        ios_tap.pressed_at = now;
++    }
++    if (!t->down && ios_tap.down && runstate_is_running() && now - ios_tap.pressed_at < IOS_TOUCH_MIN_NS) {
++        if (!ios_tap.timer) {
++            ios_tap.timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, ios_tap_lift, NULL);
++        }
++        ios_tap.lift = *t;
++        ios_tap.waits = true;
++        timer_mod(ios_tap.timer, ios_tap.pressed_at + IOS_TOUCH_MIN_NS);
++    } else {
++        ios_touch_event(t);
++    }
++    ios_tap.down = t->down;
+ }
+ 
+ void qemu_ios_ui_touch(int slot, int phase, double nx, double ny)
