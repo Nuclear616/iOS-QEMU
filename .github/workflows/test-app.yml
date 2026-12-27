@@ -1,0 +1,31 @@
+name: Build the app that tests the import of apps
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["test/app/**", ".github/workflows/test-app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: samhenrigold/qemu-ios
+          ref: 5cf978107abc26e3a5cb60996b964c0ad39424ef
+          path: upstream-lighttouch
+          sparse-checkout: contrib
+          submodules: false
+      - run: brew install ldid
+      - run: bash test/app/build.sh upstream-lighttouch build/Hello.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hello
+          path: build/Hello.ipa
+          retention-days: 7
