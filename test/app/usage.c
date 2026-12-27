@@ -1,4 +1,5 @@
-/* Says which programs of the guest use the processor: usage [seconds]. Built by probe.sh. */
+/* Says which programs of the guest use the processor: usage [seconds]. usage kill <name> ends one. Built by probe.sh. */
+#include <signal.h>
 #include <mach/mach_time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,7 +55,24 @@ static void run(int seconds)
     fflush(stdout);
 }
 
-__attribute__((used)) void begin(int count, char **arguments) { run(count > 1 ? atoi(arguments[1]) : 0); _exit(0); }
+static void end(const char *name)
+{
+    static int pids[1024];
+    int count = proc_listallpids(pids, sizeof(pids));
+    for (int i = 0; i < count && i < 1024; i++) {
+        char other[64] = "";
+        proc_name(pids[i], other, sizeof(other));
+        if (!strcmp(name, other)) printf("%d: %d\n", pids[i], kill(pids[i], SIGKILL));
+    }
+    fflush(stdout);
+}
+
+__attribute__((used)) void begin(int count, char **arguments)
+{
+    if (count > 2) end(arguments[2]);
+    else run(count > 1 ? atoi(arguments[1]) : 0);
+    _exit(0);
+}
 __attribute__((naked, used)) void _start(void)
 {
     __asm__ volatile("ldr r0, [sp]\n\tadd r1, sp, #4\n\tbic sp, sp, #7\n\tb _begin");

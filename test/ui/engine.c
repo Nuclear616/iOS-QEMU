@@ -92,6 +92,11 @@ void qemu_ios_ui_resume(void) { puts("ENGINE resumed"); }
 void qemu_ios_ui_quit(void) { atomic_store(&stops, true); }
 void qemu_ios_ui_powerdown(void) {}
 char *qemu_ios_agent_report(uint64_t *serial) { return NULL; }
+int qemu_ios_agent_status(void) { return 0; }
+bool qemu_ios_agent_request(const char *request) { return false; }
+char *qemu_ios_agent_result(void) { return NULL; }
+void qemu_ios_agent_free_result(char *result) {}
+void qemu_ios_agent_cancel(const char *id) {}
 uint64_t qemu_ios_audio_capture_start(void) { return 0; }
 int qemu_ios_audio_capture_read(uint64_t generation, void *buffer, int capacity, double *seconds) { return 0; }
 int qemu_ios_camera_wanted(void) { return 0; }
