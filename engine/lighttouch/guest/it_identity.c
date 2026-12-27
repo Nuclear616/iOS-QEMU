@@ -1,8 +1,8 @@
 /* Tells lockdownd the certificate of the device, which the YouTube app of iPhone OS 2 to iOS 5 signs in with.
  *
  * Apple gave a device its own while it got activated. lockdownd forgets one that didn't come this way whenever it
- * starts, so this runs after each start (see DeviceIdentity in the converter). */
-#include <errno.h>
+ * starts, so this runs after each start (see DeviceIdentity in the converter). iPhone OS 3.2 forgets it once more a
+ * few seconds later, when it has made its keys and knows that it is activated. */
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -61,13 +61,20 @@ static void encode(const unsigned char *data, unsigned size, char *text)
     *text = 0;
 }
 
-/* Nothing called it, so it can't return. */
-static void finish(const char *result, const char *detail)
+static void tell(const char *result, const char *detail)
 {
     printf("it_identity: %s %s\n", result, detail);
     fflush(stdout);
+}
+
+/* Nothing called it, so it can't return. */
+static void finish(const char *result, const char *detail)
+{
+    tell(result, detail);
     _exit(0);
 }
+
+enum { SECONDS_TO_START = 180, SECONDS_TO_REPEAT = 120, SECONDS_BETWEEN = 4 };
 
 int main(void)
 {
@@ -75,7 +82,7 @@ int main(void)
     static char text[8192], message[12288], answer[4096];
     unsigned char size[4];
     unsigned length;
-    int i, fd, file = open(CERTIFICATE, O_RDONLY);
+    int fd, waited = 0, repeats = 0, file = open(CERTIFICATE, O_RDONLY);
     long read_size = file < 0 ? -1 : read(file, certificate, sizeof(certificate));
 
     if (read_size <= 0)
@@ -93,19 +100,28 @@ int main(void)
     size[2] = length >> 8;
     size[3] = length;
 
-    for (i = 0; i < 180; i++, sleep(1)) {
-        if ((fd = open_lockdownd()) < 0)
-            continue;
-        if (transfer(fd, (char *)size, 4, 1) && transfer(fd, message, length, 1) && transfer(fd, (char *)size, 4, 0)) {
-            length = (unsigned)size[0] << 24 | size[1] << 16 | size[2] << 8 | size[3];
-            if (length >= sizeof(answer))
-                length = sizeof(answer) - 1;
-            if (transfer(fd, answer, length, 0)) {
-                answer[length] = 0;
-                finish(strstr(answer, "<key>Error</key>") ? "refused" : "set", answer);
+    while (repeats * SECONDS_BETWEEN < SECONDS_TO_REPEAT) {
+        int is_set = 0;
+        if ((fd = open_lockdownd()) >= 0) {
+            unsigned char answer_size[4];
+            if (transfer(fd, (char *)size, 4, 1) && transfer(fd, message, length, 1) &&
+                transfer(fd, (char *)answer_size, 4, 0)) {
+                unsigned count = (unsigned)answer_size[0] << 24 | answer_size[1] << 16 | answer_size[2] << 8 | answer_size[3];
+                if (count >= sizeof(answer))
+                    count = sizeof(answer) - 1;
+                if (transfer(fd, answer, count, 0)) {
+                    answer[count] = 0;
+                    is_set = !strstr(answer, "<key>Error</key>");
+                }
             }
+            close(fd);
         }
-        close(fd);
+        if (is_set && !repeats++)
+            tell("set", "");
+        /* Also between the repeats, as lockdownd may have to start again. */
+        if (!is_set && ++waited > SECONDS_TO_START)
+            finish("lockdownd didn't take it", answer);
+        sleep(is_set ? SECONDS_BETWEEN : 1);
     }
-    finish("lockdownd didn't answer", strerror(errno));
+    finish("done", "");
 }
