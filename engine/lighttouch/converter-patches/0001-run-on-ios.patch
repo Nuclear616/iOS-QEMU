@@ -593,7 +593,7 @@
              done.signal()
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/AppPackage.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/AppPackage.swift
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,203 @@
 +// AppPackage: an app from an .ipa file, and what it takes to put it on a stopped device's disk.
 +//
 +//   let app = try AppPackage(file)
@@ -732,6 +732,15 @@
 +            done += entry.uncompressedSize
 +            progress(Double(done) / Double(max(size, 1)))
 +        }
++        // The installer of version 2 writes down what the app may do, and without that the app does not open.
++        let template = "/usr/share/sandbox/SandboxTemplate.sb", placeholder = "XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
++        if !isVersion1, try disk.item(at: template, followsLast: true) != nil {
++            let rules = String(decoding: try disk.read(template), as: UTF8.self)
++            if rules.contains(placeholder) {
++                let id = (container as NSString).lastPathComponent
++                try disk.write(Data(rules.replacingOccurrences(of: placeholder, with: id).utf8), to: container + ".sb")
++            }
++        }
 +        try Self.forgetApps(on: disk)
 +    }
 +
@@ -774,6 +783,7 @@
 +    public static func uninstall(_ app: Installed, from disk: DeviceDisk, version: String) throws {
 +        let container = (app.path as NSString).deletingLastPathComponent
 +        try disk.remove(version.hasPrefix("1.") ? app.path : container)
++        if !version.hasPrefix("1.") { try disk.remove(container + ".sb") }
 +        try forgetApps(on: disk)
 +    }
 +

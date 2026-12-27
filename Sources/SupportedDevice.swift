@@ -33,12 +33,6 @@ struct SupportedDevice: Decodable, Identifiable {
         let tried: Bool?
 
         var listID: String { build + (prerelease ?? "") }
-
-        /// Apple changed the name with version 4.
-        var name: String {
-            let system = version.compare("4.0", options: .numeric) == .orderedAscending ? "iPhone OS" : "iOS"
-            return "\(system) \(version)" + (prerelease.map { " \($0)" } ?? "")
-        }
     }
 
     let board: String
@@ -46,6 +40,7 @@ struct SupportedDevice: Decodable, Identifiable {
     let versions: [Version]
 
     var id: String { board }
+    var isPad: Bool { name.hasPrefix("iPad") }
 
     static let all: [SupportedDevice] = {
         guard let url = Bundle.main.url(forResource: "SupportedDevices", withExtension: "json"),
@@ -60,10 +55,17 @@ struct Release: Identifiable {
     let version: SupportedDevice.Version
 
     var id: String { device.board + version.listID }
+    /// Apple changed the name with version 4. The iPad has its name of today for all versions.
+    var name: String {
+        let system = device.isPad ? "iPadOS" : major < 4 ? "iPhone OS" : "iOS"
+        return "\(system) \(version.version)" + (version.prerelease.map { " \($0)" } ?? "")
+    }
     /// The first number of the version
     var major: Int { Int(version.version.prefix { $0 != "." }) ?? 0 }
     /// Whether the engine in the app itself runs it, see QEMUFileStore. DeviceLibrary has all others.
     var isBuiltIn: Bool { device.board == "n72ap" && version.build == "5F138" }
+    /// Whether the app offers it. The iPod touches are only here for those who already have one.
+    var isOffered: Bool { version.prerelease == nil && !device.name.hasPrefix("iPod") }
 
     static let all = SupportedDevice.all.flatMap { device in
         device.versions.map { Release(device: device, version: $0) }

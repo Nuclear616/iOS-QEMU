@@ -22,7 +22,7 @@ struct ReleaseRow: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 7) {
-                        Text(release.version.name)
+                        Text(release.name)
                             .font(Classic.font(17, bold: true)).foregroundStyle(.black).lineLimit(1).minimumScaleFactor(0.7)
                         if place != .home { Badge(of: release).label }
                         if release.isBuiltIn || release.version.id.map(library.jailbroken.contains) == true {
@@ -48,7 +48,7 @@ struct ReleaseRow: View {
         .classicRow()
         .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.data]) { result in
             if case let .success(file) = result {
-                library.setUp(release.version, from: file, store: fileStore)
+                library.setUp(release, from: file, store: fileStore)
             }
         }
     }
@@ -76,16 +76,16 @@ struct ReleaseRow: View {
                     Image(systemName: "folder.fill").font(.system(size: 17)).foregroundStyle(Color(white: 0.55))
                         .frame(width: 34, height: 34).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).accessibilityLabel("Apps and files of \(release.version.name)")
+                .buttonStyle(.plain).accessibilityLabel("Apps and files of \(release.name)")
                 .disabled(isBusy)
-                .sheet(item: $files) { DevicePage(title: release.version.name, files: $0) }
+                .sheet(item: $files) { DevicePage(title: release.name, files: $0) }
             }
             Button { isDeleting = true } label: {
                 Image(systemName: "trash.fill").font(.system(size: 16)).foregroundStyle(Color(white: 0.55))
                     .frame(width: 34, height: 34).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).accessibilityLabel("Delete or erase \(release.version.name)")
-            .confirmationDialog("Delete \(release.version.name)?", isPresented: $isDeleting, titleVisibility: .visible) {
+            .buttonStyle(.plain).accessibilityLabel("Delete or erase \(release.name)")
+            .confirmationDialog("Delete \(release.name)?", isPresented: $isDeleting, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
                     if release.isBuiltIn { fileStore.deleteGuest() } else if let id = release.version.id { library.delete(id) }
                 }
@@ -109,7 +109,7 @@ struct ReleaseRow: View {
         } else if let setup = release.version.setup {
             button(setup == .download ? "Get" : "Open…", tint: .blue) {
                 if setup == .download {
-                    library.setUp(release.version, from: nil, store: fileStore)
+                    library.setUp(release, from: nil, store: fileStore)
                 } else {
                     isChoosing = true
                 }
@@ -125,7 +125,7 @@ struct ReleaseRow: View {
 
     private func button(_ title: String, tint: ClassicButtonStyle.Tint, action: @escaping () -> Void) -> some View {
         Button(title, action: action).buttonStyle(ClassicButtonStyle(tint: tint))
-            .accessibilityLabel("\(title) \(release.version.name), \(release.device.name)")
+            .accessibilityLabel("\(title) \(release.name), \(release.device.name)")
     }
 
     /// How sure it is that a version works
@@ -173,7 +173,7 @@ struct ReleaseRow: View {
 }
 
 extension SupportedDevice {
-    var icon: String { board == "k48ap" ? "ipad" : "iphone" }
+    var icon: String { isPad ? "ipad" : "iphone" }
 }
 
 /// What the rows need to know, whichever of the two has the version

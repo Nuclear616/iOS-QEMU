@@ -61,7 +61,7 @@ if [ "$1" = files ]; then
     TEST_RUNNER_PAD_PICTURES="$(cd "$OUT" && pwd)" xcodebuild test-without-building -project test/ui/UITest.xcodeproj \
         -scheme Tour -configuration Release -derivedDataPath "$DATA" -destination "id=$device" \
         -only-testing:Tour/Tour/testFiles > "$OUT/files.log" 2>&1 || result=$?
-    grep -aE "FILES_TEST|error:|failed" "$OUT/files.log" | cut -c1-300 | head -n 20 || true
+    grep -aE "FILES_TEST|^SHOWN|error:|failed" "$OUT/files.log" | cut -c1-300 | head -n 60 || true
     find ~/Library/Logs/DiagnosticReports -name "UITest*" -newer "$0" -exec cp {} "$OUT/" \; || true
     xcrun simctl delete "$device"
     exit "$result"

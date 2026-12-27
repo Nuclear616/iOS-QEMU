@@ -61,7 +61,7 @@ private struct InternetPage: View {
                 ClassicLabel(title: "Use it directly", detail: "Opens the page in front of the emulator, for example to sign in, or if a website asks whether you are a robot.").classicRow()
                 ClassicLabel(title: "Original page", detail: "Shows the website as Safari there does it.").classicRow()
             }
-            ClassicGroup(header: "Wi-Fi", footer: "The devices use the connection of this one, and join the network by themselves. Only on iPhone OS 2.1.1, choose it in the Wi-Fi settings there once.") {
+            ClassicGroup(header: "Wi-Fi", footer: "The devices use the connection of this one, and join the network by themselves.\(fileStore.hasGuest ? " Only on iPhone OS 2.1.1, choose it in the Wi-Fi settings there once." : "")") {
                 ClassicLabel(title: "Network", value: "QEMU").classicRow()
                 ClassicLabel(title: "Security", value: "Up to TLS 1.3").classicRow()
             }
@@ -70,11 +70,15 @@ private struct InternetPage: View {
 }
 
 private struct CydiaPage: View {
+    @EnvironmentObject private var fileStore: QEMUFileStore
+
     var body: some View {
         ClassicPage(title: "About Cydia", back: "Settings") {
             ClassicGroup {
                 ClassicLabel(title: "iPhone OS 1 to iOS 7", detail: "Cydia installs packages as on a real device.").classicRow()
-                ClassicLabel(title: "iPhone OS 2.1.1", detail: "Cydia is added the next time that it starts, so there is no need to get it again.").classicRow()
+                if fileStore.hasGuest {
+                    ClassicLabel(title: "iPhone OS 2.1.1", detail: "Cydia is added the next time that it starts, so there is no need to get it again.").classicRow()
+                }
                 ClassicLabel(title: "iOS 8 and 9", detail: "Cydia downloads the packages, and the app installs them the next time that you start the device. Tweaks do not work there.").classicRow()
                 ClassicLabel(title: "iOS 10", detail: "There is no Cydia. This version does not load the libraries that it needs.").classicRow()
             }
@@ -91,9 +95,12 @@ private struct StoragePage: View {
             ClassicGroup(footer: "Most iOS versions take up 0.5 to 2 GB, iOS 8 to 10 about 6 GB, and more as you use them. To delete one, tap the trash next to it.") {
                 ClassicLabel(title: "Available", value: fileStore.availableStorage).classicRow()
             }
-            ClassicGroup(footer: "In place of those that the app downloads.") {
-                Button { showsImages = true } label: { ClassicLabel(title: "My Images of iPhone OS 2.1.1", leads: true) }
-                    .buttonStyle(ClassicRowStyle())
+            // Only for those who still have the iPod touch 2G that the app began with.
+            if fileStore.hasGuest || !fileStore.files.isEmpty {
+                ClassicGroup(footer: "In place of those that the app downloads.") {
+                    Button { showsImages = true } label: { ClassicLabel(title: "My Images of iPhone OS 2.1.1", leads: true) }
+                        .buttonStyle(ClassicRowStyle())
+                }
             }
         }
         .onAppear { fileStore.refreshAvailableStorage() }

@@ -51,8 +51,7 @@ struct VersionsPage: View {
 
     private var groups: [Group] {
         let releases = Release.all.filter { release in
-            // Betas are only here if the user already has them.
-            (release.version.prerelease == nil && (showsAll || release.version.status == .runs))
+            (release.isOffered && (showsAll || release.version.status == .runs))
                 || library.has(release, store: fileStore)
         }
         switch order {

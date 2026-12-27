@@ -110,8 +110,8 @@ final class DeviceLibrary: ObservableObject {
     // MARK: Setting up
 
     /// Downloads the firmware of a device, or takes it from a file, and sets the device up.
-    func setUp(_ version: SupportedDevice.Version, from file: URL?, store: QEMUFileStore) {
-        guard task == nil, let id = version.id else { return }
+    func setUp(_ release: Release, from file: URL?, store: QEMUFileStore) {
+        guard task == nil, let id = release.version.id else { return }
         store.refreshJITStatus()
         do {
             guard let catalog = Bundle.main.url(forResource: "firmware-catalog", withExtension: "json"),
@@ -122,7 +122,7 @@ final class DeviceLibrary: ObservableObject {
             try Self.check(board: entry.board)
             // Say so before a download of several hundred megabytes, not after it.
             if LightTouchDevices.startsDuringSetup(entry), !store.jitAvailable {
-                throw LightTouchDevices.Failure("\(version.name) starts once while it is set up, so enable JIT first.")
+                throw LightTouchDevices.Failure("\(release.name) starts once while it is set up, so enable JIT first.")
             }
             try Self.useMachines()
             let installsCydia = store.installsCydia && LightTouchDevices.canInstallCydia(entry)

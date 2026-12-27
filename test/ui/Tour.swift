@@ -49,6 +49,14 @@ final class Tour: XCTestCase {
         XCTAssertTrue(app.staticTexts["CYDIA"].exists)
     }
 
+    /// Waits until the version is set up, and shows what the app says if it does not get there.
+    private func waitForStart(_ version: String) {
+        if app.buttons["Start " + version].firstMatch.waitForExistence(timeout: 300) { return }
+        picture("Not ready")
+        for text in app.staticTexts.allElementsBoundByIndex.prefix(40) { print("SHOWN", text.label) }
+        XCTFail("\(version) is not ready.")
+    }
+
     /// Changes files of an iPhone with iPhone OS 1.0, and looks for the changes when its disk is read again. See tour.sh.
     func testFiles() throws {
         continueAfterFailure = false
@@ -59,7 +67,7 @@ final class Tour: XCTestCase {
         show("iPhone OS 1")
         app.buttons["Get " + version].tap()
         app.buttons["Home"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Start " + version].firstMatch.waitForExistence(timeout: 300))
+        waitForStart(version)
         picture("Files 0 Home")
         visible("Apps and files of iPhone OS 1.0").tap()
         XCTAssertTrue(app.staticTexts["All Files"].firstMatch.waitForExistence(timeout: 60))
@@ -184,7 +192,7 @@ final class Tour: XCTestCase {
         turn(.landscapeRight)
         turn(.portrait)
         app.buttons["Home"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Start " + version].firstMatch.waitForExistence(timeout: 300))
+        waitForStart(version)
 
         for time in 1...3 {
             visible("Start " + version).tap()
