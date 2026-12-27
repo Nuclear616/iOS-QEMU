@@ -1,4 +1,5 @@
-/* Says which programs of the guest use the processor: usage [seconds]. usage kill <name> ends one. Built by probe.sh. */
+/* Says which programs of the guest use the processor: usage [seconds]. usage kill <name> ends one,
+ * and usage watch <name> <seconds> tells what one does while it starts. Built by probe.sh. */
 #include <signal.h>
 #include <mach/mach_time.h>
 #include <stdio.h>
@@ -67,9 +68,41 @@ static void end(const char *name)
     fflush(stdout);
 }
 
+/* Every 40 ms: the processor's time in ms, the page faults, those that read the disk, the calls of Mach and Unix, the
+ * switches, and the threads, all of them and those that run. */
+static void watch(const char *name, int seconds)
+{
+    static int pids[1024], old[1024];
+    int known = proc_listallpids(old, sizeof(old)), pid = 0, last = -1;
+    unsigned long long start = mach_absolute_time(), now;
+    while ((now = mach_absolute_time() - start) < seconds * 24000000ull) {
+        if (!pid) {
+            int count = proc_listallpids(pids, sizeof(pids));
+            for (int i = 0; i < count && !pid; i++) {
+                char other[64] = "";
+                int is_old = 0;
+                for (int j = 0; j < known; j++) is_old |= old[j] == pids[i];
+                if (is_old) continue;
+                proc_name(pids[i], other, sizeof(other));
+                if (!strcmp(other, name)) pid = pids[i];
+            }
+        }
+        struct task task;
+        if (pid && proc_pidinfo(pid, 4, 0, &task, sizeof(task)) == sizeof(task)) {
+            int ms = (task.user + task.system) / 24000, *m = task.more;
+            printf("%5u: %5d ms%s, faults %d, from disk %d, mach %d, unix %d, switches %d, threads %d/%d\n",
+                   (unsigned)(now / 24000), ms, ms == last ? " =" : "", m[1], m[2], m[6], m[7], m[8], m[10], m[9]);
+            last = ms;
+        }
+        usleep(40000);
+    }
+    fflush(stdout);
+}
+
 __attribute__((used)) void begin(int count, char **arguments)
 {
-    if (count > 2) end(arguments[2]);
+    if (count > 3) watch(arguments[2], atoi(arguments[3]));
+    else if (count > 2) end(arguments[2]);
     else run(count > 1 ? atoi(arguments[1]) : 0);
     _exit(0);
 }
