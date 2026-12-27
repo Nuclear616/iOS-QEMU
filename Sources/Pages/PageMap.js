@@ -259,6 +259,10 @@
         let changes = 0, last = null;
         const observer = new MutationObserver(() => { changes = Date.now(); });
         observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+        const before = sum();
+        let leaves = false;
+        const goes = () => { leaves = true; };
+        addEventListener('beforeunload', goes);
         for (const [id, value] of Object.entries(values)) {
             const element = elements[id];
             if (!element || !element.isConnected) continue;
@@ -280,6 +284,14 @@
         await later(350);
         while (Date.now() - start < 4000 && Date.now() - changes < 350) await later(60);
         observer.disconnect();
+        // Google thinks about a search for a moment before it goes to the page with what it found.
+        const sends = element ? element.type === 'submit' && element.form : tapped === -1 && last;
+        const waits = () => {
+            const now = sum(), rests = now.at === before.at && !isNews(before.text, now.text, 0.25) && !isNews(before.height, now.height, 0.25);
+            return Date.now() - start < (leaves ? 10000 : sends && rests ? 5000 : 0);
+        };
+        while (waits()) await later(100);
+        removeEventListener('beforeunload', goes);
         return Math.round(scrollY);
     };
 
