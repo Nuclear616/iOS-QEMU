@@ -15,7 +15,7 @@ export ARMV6_SDK="$WORK/sdk" TMPDIR="$WORK" GUEST_ARCH=armv7
 . "$CONTRIB/armv6-toolchain/armv6.sh"
 
 stub() { # <name> <path on the device> <symbols>
-  printf -- "--- !tapi-tbd\ntbd-version: 4\ntargets: [ armv7-ios ]\ninstall-name: '%s'\nexports:\n  - targets: [ armv7-ios ]\n    symbols: [ %s ]\n...\n" \
+  printf -- "--- !tapi-tbd\ntbd-version: 4\ntargets: [ armv7-ios ]\ninstall-name: '%s'\ncompatibility-version: 0\nexports:\n  - targets: [ armv7-ios ]\n    symbols: [ %s ]\n...\n" \
     "$2" "$3" > "$WORK/sdk/usr/lib/lib$1.tbd"
 }
 cc6 "$HERE/probe.c" "$WORK/probe.o" -isystem "$(xcrun clang -print-resource-dir)/include" -D_FORTIFY_SOURCE=0
