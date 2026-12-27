@@ -51,13 +51,17 @@ def main():
         except Exception as error:
             print(f"  no list: {error!r}: {data[:200]!r}")
             continue
-        print(f"  {len(keys)} keys")
-        if version not in ("3.2.2", "5.1.1", "7.1.2"):
+        bars = keys.get("mobile-tab-bars") or {}
+        print(f"  {len(keys)} keys, the tabs are for {list(bars)}")
+        kind = next((one for one in bars if "software" in one.lower()), None)
+        if not kind:
             continue
-        for key, value in sorted(keys.items()):
-            text = str(value)
-            if re.search("tab|nav|bar|feature|top|chart|categor|group|update|soft|store|root|home|cert|sign|guid", key, re.I):
-                print(f"  {key}: {text[:170]}")
+        tabs = get(bars[kind]["url"], agent, f"{version}-tabs.xml")
+        print(f"  {tabs[:1500]!r}")
+        addresses = dict.fromkeys(re.findall(r"https?://[^<>\"'\\\\ ]+", tabs.decode(errors="replace").replace("&amp;", "&")))
+        for number, address in enumerate(one for one in list(addresses)[:12] if ".dtd" not in one):
+            page = get(address, agent, f"{version}-page-{number}")
+            print(f"  {page[:160]!r}")
 
 
 main()
