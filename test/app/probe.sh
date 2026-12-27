@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Build probe.c for the iPhone 5 in three kinds: plain, with the entitlement for debugging, and linked with the library.
+# usage.c as well.
 # Usage: test/app/probe.sh <qemu-source-directory> <output directory>
 set -euo pipefail
 
@@ -24,6 +25,12 @@ stub CoreFoundation /System/Library/Frameworks/CoreFoundation.framework/CoreFoun
 stub appsync /private/var/root/libappsync.dylib _none
 stub System /usr/lib/libSystem.B.dylib \
   "$(xcrun nm -u "$WORK/probe.o" | awk '{ print $NF }' | grep -v "^_MIS\|^_CF" | paste -sd, - | sed 's/,/, /g'), dyld_stub_binder"
+
+cc6 "$HERE/usage.c" "$WORK/usage.o" -isystem "$(xcrun clang -print-resource-dir)/include" -D_FORTIFY_SOURCE=0
+stub System /usr/lib/libSystem.B.dylib \
+  "$(xcrun nm -u "$WORK/probe.o" "$WORK/usage.o" | awk 'NF == 1 && /^_/' | grep -v "^_MIS\|^_CF" | sort -u | paste -sd, - | sed 's/,/, /g'), dyld_stub_binder"
+link6 -execute "$OUTPUT/usage" "$WORK/usage.o" -e __start
+ldid -S "$OUTPUT/usage"
 
 printf '%s' '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>get-task-allow</key><true/></dict></plist>' \
   > "$WORK/debug.xml"

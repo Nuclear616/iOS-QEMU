@@ -1,0 +1,81 @@
+From: iOS QEMU
+Subject: ipod-touch-1g: run iPhone OS 1.1 on the iPhone
+
+The iPhone only ran 1.0. From 1.1 on, its touch driver asks for the length of a frame with command 0x64 and wants it in
+the answer's last bytes, as later devices do; it dropped every touch. The Bluetooth driver has the DMA controller fetch
+what the chip sends. The controller did not wait for the UART, so it handed over 2048 bytes that nobody had sent, and the
+kernel panicked (1.1.1) or stayed in the interrupt (1.1.3, 1.1.4).
+
+--- a/hw/arm/ipod_touch_1g.c
++++ b/hw/arm/ipod_touch_1g.c
+@@ -715,6 +715,12 @@
+ /* ---- machine ----------------------------------------------------------- */
+ 
+ 
++/* A UART has bytes for its DMA channel, or no more of them. */
++static void m68_uart_rx_dma_req(void *opaque, int id, int level)
++{
++    pl080_set_dma_request(opaque, id, level);
++}
++
+ /* One S5L8900 I2S controller (the 2G's model, the same AppleS5L8900XI2SController driver) at its DT wiring. */
+ static void n45_i2s_port(IPodTouch1GMachineState *s, MemoryRegion *sysmem, PL080State **dmac,
+                          const S5L8900I2SPort *port, Clock *lrclk)
+@@ -948,6 +954,7 @@
+     }
+ 
+     /* UARTs (Samsung, S5L interrupt semantics) */
++    DeviceState *uart[5];
+     for (int i = 0; i < 5; i++) {
+         static const hwaddr bases[5] = { N45_UART0_BASE, N45_UART1_BASE, N45_UART2_BASE,
+                                          N45_UART3_BASE, N45_UART4_BASE };
+@@ -972,6 +979,7 @@
+         sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+         sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, bases[i]);
+         sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, n45_irq(s, N45_UART0_IRQ + i));
++        uart[i] = dev;
+     }
+ 
+     /* SPI: nothing on SPI0, the LCD panel on SPI1, the Zephyr digitizer on SPI2 */
+@@ -1071,6 +1079,14 @@
+         sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+         sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, n45_irq(s, dmac_irqs[i]));
+     }
++    /* From 1.1, the M68's Bluetooth driver has the DMAC fetch what the chip sends. It has to wait
++     * for each byte: without the UART's request, 2048 bytes that nobody sent arrived at once, and
++     * the driver panicked (1.1.1) or the interrupt never ended (1.1.3). */
++    if (s->board == &m68_board) {
++        pl080_attach_paced_peripheral(dmac[0], M68_UART3_RX_DMA_REQ_ID);
++        sysbus_connect_irq(SYS_BUS_DEVICE(uart[3]), 2,
++                           qemu_allocate_irq(m68_uart_rx_dma_req, dmac[0], M68_UART3_RX_DMA_REQ_ID));
++    }
+ 
+     /* I2C0: accelerometer (and on the M68 the PMU and codec); I2C1: the N45's PMU and codec */
+     I2CBus *i2c[2];
+--- a/hw/arm/s5l8900_multitouch_z1.c
++++ b/hw/arm/s5l8900_multitouch_z1.c
+@@ -149,9 +149,11 @@
+         n = s->frame ? s->frame_len + 2 : 0;
+         o[0] = 0xAA;
+         /* AppleMultitouchSPI (1.0) takes the length at +1 from an interface
+-         * version up to 0x10, at +4 (openiBoot's layout) from later ones. */
+-        z1_put16(o + (MT_INTERFACE_VERSION > 0x10 ? 4 : 1), n);
+-        z1_put16(o + (MT_INTERFACE_VERSION > 0x10 ? 6 : 3), (n >> 8) + (n & 0xFF));
++         * version up to 0x10, at +4 (openiBoot's layout) from later ones. The
++         * driver of 1.1 and later asks with 64, and always takes it at +4. */
++        bool late = MT_INTERFACE_VERSION > 0x10 || s->cmd != 0x46;
++        z1_put16(o + (late ? 4 : 1), n);
++        z1_put16(o + (late ? 6 : 3), (n >> 8) + (n & 0xFF));
+         s->out_len = 8;
+         break;
+     case 0x47:
+--- a/include/hw/arm/ipod_touch_1g.h
++++ b/include/hw/arm/ipod_touch_1g.h
+@@ -154,6 +154,7 @@
+ #define N45_UART1_BASE        0x3CC04000
+ #define N45_UART2_BASE        0x3CC08000
+ #define N45_UART3_BASE        0x3CC0C000
++#define M68_UART3_RX_DMA_REQ_ID 13   /* on dmac0, as 1.1.1's driver configures the channel */
+ #define N45_UART4_BASE        0x3CC10000
+ #define N45_IIS1_BASE         0x3CD00000
+ #define N45_I2S1_DMA_REQ_ID   2            /* dmac1 */
