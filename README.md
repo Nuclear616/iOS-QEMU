@@ -74,7 +74,7 @@ Versions marked **TESTED** were set up and started that way on Linux. Light Touc
 
 iOS 9 can't write to its system volume while it runs. There, a script takes the place of `dpkg` and keeps what Cydia asks for. The next time that you start the device, the app first starts it from Apple's restore disk, which can write to that volume, and lets the real `dpkg` finish (`engine/lighttouch/guest/it_packages.c`). There is no Substrate for it, so tweaks do not work.
 
-The iPhone 5, the iPhone 4 and the iPod touch 4G use the cameras of the iPhone that the app runs on, while a camera app is open in them (`Sources/GuestCamera.swift`, `engine/lighttouch/patches/0010-cameras-show-what-the-host-sees.patch`). Without permission for the camera, they see a test picture. Photos were tried on the iPhone 5 and the iPhone 4, videos were not.
+The iPhone 5, the iPhone 4 and the iPod touch 4G use the cameras of the iPhone that the app runs on, while a camera app is open in them (`Sources/GuestCamera.swift`, `engine/lighttouch/patches/0010-cameras-show-what-the-host-sees.patch`). Without permission for the camera, they see a test picture. Photos were tried with both cameras of the iPhone 5 and the iPhone 4, videos were not. The small preview of the last photo stays black on the iPhone 4.
 
 **Settings → Start with “Hello”** shows Apple's setup assistant on devices with iOS 7 or later that you get from then on. It is off by default, and they start at the Home screen.
 

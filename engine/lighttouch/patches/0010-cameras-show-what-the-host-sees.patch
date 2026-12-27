@@ -5,6 +5,9 @@ The models of the camera chips of the iPhone 4, the iPod touch 4G and the iPhone
 take the picture from the app, which gives them what the camera of the real iPhone sees while the guest uses its own.
 Without a camera in the app, it is the test picture as before.
 
+On the iPhone 4 and the iPod touch 4G, the front camera was not told apart from the back. It also sent a picture after
+iOS had turned it off, on which iOS hung, and it did not wait for iOS when that was slow with the pictures before.
+
 --- a/contrib/macos-app/make-dylib-macos.sh
 +++ b/contrib/macos-app/make-dylib-macos.sh
 @@ -88,6 +88,8 @@
@@ -186,7 +189,77 @@ Without a camera in the app, it is the test picture as before.
  #include "hw/arm/s5l8930.h"
  #include "migration/vmstate.h"
  #include "system/address-spaces.h"
-@@ -309,7 +310,11 @@
+@@ -68,6 +69,7 @@
+     DeviceState *dart;
+     QEMUTimer *frame_timer;
+     uint32_t frames;
++    uint8_t late;                   /* how long the last frame is held back, for the guest to give the next buffer */
+     uint8_t shutter;                /* frames still to flag as the still (00:33 one, 00:34 preflash and flash) */
+     uint8_t strobe;                 /* the flagged frame's strobe capture count */
+     uint8_t *pic;                   /* one frame, host side */
+@@ -164,6 +166,11 @@
+     s->cpu[CPU_MBX_STATUS / 4] = (st & ~MBX_WRITE) | MBX_DONE;
+ }
+ 
++static void isp_update_irq(S5L8930ISPState *s)
++{
++    qemu_set_irq(s->irq[0], (s->isp[ISP_INT_STATUS / 4] & 0x3000) != 0);
++}
++
+ static uint64_t isp_cpu_read(void *opaque, hwaddr addr, unsigned size)
+ {
+     S5L8930ISPState *s = opaque;
+@@ -182,6 +189,12 @@
+     if (addr == CPU_CONTROL && (val & 1)) {
+         /* The firmware is up: its first mailbox completion is what ISP_InitDual waits for. */
+         s->cpu[CPU_MBX_STATUS / 4] |= MBX_DONE;
++    } else if (addr == CPU_CONTROL) {
++        /* In reset, it makes no more frames. The kext would wait for its mailbox forever in the interrupt of one. */
++        timer_del(s->frame_timer);
++        s->isp[ISP_OUT_ENABLE / 4] = 0;
++        s->isp[ISP_INT_STATUS / 4] = 0;
++        isp_update_irq(s);
+     }
+     if (addr == CPU_KICK && val == 2) {
+         isp_mailbox(s);
+@@ -195,11 +208,6 @@
+     .valid = { .min_access_size = 4, .max_access_size = 4 },
+ };
+ 
+-static void isp_update_irq(S5L8930ISPState *s)
+-{
+-    qemu_set_irq(s->irq[0], (s->isp[ISP_INT_STATUS / 4] & 0x3000) != 0);
+-}
+-
+ /* Write `len` bytes at ISP bus address `va` through dart1, a page at a time. */
+ static void isp_dma_write(S5L8930ISPState *s, uint32_t va, const uint8_t *buf, size_t len)
+ {
+@@ -291,7 +299,7 @@
+ {
+     S5L8930ISPState *s = opaque;
+     uint32_t *r = s->isp;
+-    bool front = false;     /* ponytail: back sensor only; the front's selection is not decoded yet */
++    bool front = s->file[0x00][0x91] == 3;      /* the sensor mode: 1 is the back's preview, 3 the front's */
+     uint8_t *f = s->file[front ? 0x04 : 0x03];
+     unsigned w = f[0x1b] << 8 | f[0x1c], h = f[0x1d] << 8 | f[0x1e];     /* the output's size; 17..1a the sensor's */
+     bool nv12 = r[ISP_OUT_FORMAT / 4] == 0x11;
+@@ -303,13 +311,27 @@
+     if (!r[ISP_OUT_ENABLE / 4] || !y) {
+         return;     /* stopped: no buffer, no frame */
+     }
++    /*
++     * The kext stops the camera if there is no other buffer at the end of this frame. A slow guest gets up to a second
++     * for that, in which it gives back the buffers that it still works on.
++     */
++    if (!r[ISP_NEXT_Y / 4] && s->late < 15) {
++        s->late++;
++        timer_mod(s->frame_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 15);
++        return;
++    }
++    s->late = 0;
+     /* The size is mailbox bytes the guest wrote: no larger than a sensor (5 MP) makes. */
+     if (w && h && w <= ISP_OUT_MAX && h <= ISP_OUT_MAX && y > 0x1000) {
+         if (need > s->pic_size) {
              s->pic = g_realloc(s->pic, need);
              s->pic_size = need;
          }
@@ -199,6 +272,14 @@ Without a camera in the app, it is the test picture as before.
          if (nv12) {
              isp_dma_write(s, y, s->pic, (size_t)w * h);
              if (c > 0x1000) {
+@@ -396,6 +418,7 @@
+     memset(s->file, 0, sizeof(s->file));
+     timer_del(s->frame_timer);
+     s->frames = 0;
++    s->late = 0;
+     s->shutter = s->strobe = 0;
+ }
+ 
 --- a/hw/arm/s5l8940_isp.c
 +++ b/hw/arm/s5l8940_isp.c
 @@ -11,6 +11,7 @@
