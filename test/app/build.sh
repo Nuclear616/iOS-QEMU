@@ -31,10 +31,13 @@ stub CoreFoundation $frameworks/CoreFoundation.framework/CoreFoundation _CFStrin
 for GUEST_ARCH in armv6 armv7; do
   export GUEST_ARCH
   . "$CONTRIB/armv6-toolchain/armv6.sh"
-  # The dyld of version 2 can't bind lazy pointers of a program like this, and only long calls go without them.
-  eval "$(declare -f cc6 | sed 's/-fno-builtin/-fno-builtin -mlong-calls/')"
   cc6 "$HERE/hello.c" "$WORK/$GUEST_ARCH.o" -isystem "$(xcrun clang -print-resource-dir)/include"
-  link6 -execute "$WORK/$GUEST_ARCH" "$WORK/$GUEST_ARCH.o" -lobjc -lUIKit -lFoundation -lCoreFoundation
+  # As link6 does it, but without its start routine, whose calls get lazy pointers, which the dyld of version 2 can't
+  # bind in a program like this.
+  xcrun ld -arch armv7 -execute -no_pie -e __start -platform_version ios 9.0 9.0 -no_function_starts \
+    -no_data_in_code_info -no_uuid -syslibroot "$ARMV6_SDK" -L"$ARMV6_SDK/usr/lib" -lSystem "$WORK/$GUEST_ARCH.o" \
+    -lobjc -lUIKit -lFoundation -lCoreFoundation -o "$WORK/$GUEST_ARCH"
+  machotool mkold "$WORK/$GUEST_ARCH" --subtype "$([ "$GUEST_ARCH" = armv7 ] && echo 9 || echo 6)" --legacy
 done
 xcrun lipo -create "$WORK/armv6" "$WORK/armv7" -output "$APP/Hello"
 chmod 755 "$APP/Hello"
