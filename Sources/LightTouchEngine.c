@@ -36,6 +36,7 @@ static struct {
                          const void *chroma, size_t chroma_stride, int width, int height);
     void (*use_code_memory)(void *executable, void *writable, size_t size);
     bool (*prepare_authority)(const char *path);
+    void (*set_page_opener)(engine_page_opener opener);
 } engine;
 
 static const engine_symbol symbols[] = {
@@ -58,6 +59,7 @@ static const engine_symbol symbols[] = {
     {"qemu_ios_camera_frame", (void **)&engine.camera_frame},
     {"qemu_ios_use_code_memory", (void **)&engine.use_code_memory},
     {"guest_tls_prepare", (void **)&engine.prepare_authority},
+    {"qemu_ios_set_page_opener", (void **)&engine.set_page_opener},
 };
 static engine_library library = {
     .name = "LightTouchEngine", .symbols = symbols, .symbol_count = sizeof(symbols) / sizeof(symbols[0]),
@@ -138,6 +140,7 @@ int lighttouch_start(int argc, const char *const *argv, const char *log,
         return -1;
     }
     engine.use_code_memory(executable, writable, engine_code_size());
+    engine.set_page_opener(engine_get_page_opener());
     audio_generation = 0;
 
     /* What the last engine got stays, since it may still look at it. */

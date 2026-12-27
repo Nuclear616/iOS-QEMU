@@ -45,7 +45,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: build/ipod-engine
-          key: ipod-engine-${{ hashFiles('engine/ios-bridge.c', 'engine/patches/**', 'engine/*.sh', 'Sources/QEMUBridge.h', '.github/scripts/build-ios-*.sh', '.github/workflows/build-ipa.yml') }}
+          key: ipod-engine-${{ hashFiles('engine/ios-bridge.c', 'engine/patches/**', 'engine/*.sh', 'engine/modern-tls/**', 'Sources/QEMUBridge.h', '.github/scripts/build-ios-*.sh', '.github/workflows/build-ipa.yml') }}
 
       - name: Checkout upstream QEMU-iOS device implementation
         if: steps.engine.outputs.cache-hit != 'true'

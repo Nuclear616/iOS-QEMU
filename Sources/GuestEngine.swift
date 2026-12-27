@@ -59,7 +59,8 @@ final class FrameCopier {
 
 /// The engine that is linked into the app, see engine/ios-bridge.c. It runs the iPod touch 2G with version 2.1.1.
 final class BuiltInEngine: GuestEngine {
-    let panelSize = CGSize(width: Int(QEMU_IOS_DISPLAY_WIDTH), height: Int(QEMU_IOS_DISPLAY_HEIGHT))
+    static let panel = CGSize(width: Int(QEMU_IOS_DISPLAY_WIDTH), height: Int(QEMU_IOS_DISPLAY_HEIGHT))
+    let panelSize = panel
     let fingers = 1
     private lazy var copier = FrameCopier(panelSize: panelSize)
 

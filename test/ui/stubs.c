@@ -8,13 +8,16 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-/* See Setup.swift and Helper.swift. */
+/* See Setup.swift, Pages.swift and Helper.swift. */
 void ui_test_setup(void *context);
+void ui_test_pages(void *context);
 void ui_test_helper(void *context);
 
 __attribute__((constructor)) static void begin(void) {
     if (getenv("UI_TEST_SETUP")) {
         dispatch_async_f(dispatch_get_main_queue(), NULL, ui_test_setup);
+    } else if (getenv("UI_TEST_PAGES")) {
+        dispatch_async_f(dispatch_get_main_queue(), NULL, ui_test_pages);
     } else if (getenv("UI_TEST_HELPER")) {
         dispatch_async_f(dispatch_get_main_queue(), NULL, ui_test_helper);
     }

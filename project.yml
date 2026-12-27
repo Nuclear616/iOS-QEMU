@@ -15,6 +15,9 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+        excludes: [Pages/PageMap.js]
+      - path: Sources/Pages/PageMap.js
+        buildPhase: resources
       # Made by .github/workflows/build-ipa.yml
       - path: build/guest
         buildPhase: resources
@@ -68,6 +71,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UIFileSharingEnabled: true
+        # Some websites that one opens in the emulated devices have no secure connections.
+        NSAppTransportSecurity: {NSAllowsArbitraryLoadsInWebContent: true}
         # Without this, iOS shows the app in the size of an old iPhone.
         UILaunchScreen: {}
         # The app draws its own controls, which do not go with the look of iOS 26.

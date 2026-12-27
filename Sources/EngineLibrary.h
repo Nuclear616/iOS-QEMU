@@ -46,6 +46,15 @@ size_t engine_code_size(void);
 bool engine_take_code_memory(void **executable, void **writable, char *error_message, size_t error_capacity);
 void engine_return_code_memory(void);
 
+/*
+ * Who gets a socket for each web page that the browser of a device asks for, or NULL. Set it before a device starts.
+ * It is called on any thread, and returns false if it doesn't want the socket. See qemu_ios_set_page_opener in the
+ * engines.
+ */
+typedef bool (*engine_page_opener)(int socket);
+void engine_set_page_opener(engine_page_opener opener);
+engine_page_opener engine_get_page_opener(void);
+
 /* Writes the message, and returns false. */
 bool engine_fail(char *error_message, size_t error_capacity, const char *format, ...)
     __attribute__((format(printf, 3, 4)));

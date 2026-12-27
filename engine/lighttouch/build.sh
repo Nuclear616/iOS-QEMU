@@ -22,6 +22,7 @@ PREFIX="$WORK/prefix"
 
 bash "$HERE/../../.github/scripts/build-ios-sysroot.sh" "$QEMU_SOURCE" "$UTM_SOURCE"
 DEPS="$UTM_SOURCE/scripts/sysroot-iOS-arm64"
+CC="clang $TARGET" AR="xcrun ar" RANLIB="xcrun ranlib" bash "$HERE/../modern-tls/build.sh" "$PWD/build/modern-tls" "$DEPS"
 
 # ---- Ciphers (Nettle), and audio and video (FFmpeg) ----
 rm -rf "$WORK"

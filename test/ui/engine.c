@@ -47,4 +47,5 @@ int qemu_ios_audio_capture_read(uint64_t generation, void *buffer, int capacity,
 int qemu_ios_camera_wanted(void) { return 0; }
 void qemu_ios_camera_frame(int camera, const void *luma, size_t luma_stride,
                            const void *chroma, size_t chroma_stride, int width, int height) {}
+void qemu_ios_set_page_opener(bool (*opener)(int socket)) {}
 void qemu_ios_use_code_memory(void *executable, void *writable, size_t size) {}

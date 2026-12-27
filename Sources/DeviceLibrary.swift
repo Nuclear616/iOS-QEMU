@@ -465,6 +465,7 @@ final class DeviceLibrary: ObservableObject {
                 changes: folder.appendingPathComponent("changes", isDirectory: true),
                 bootroms: Self.bootROMFolder, serial: Self.console(of: id),
                 https: (roots, Self.authority()))
+            GuestPages.prepare(enabled: store.showsModernPages, pixels: machine.screenPixels, scale: machine.screenScale)
             try Self.start(arguments, log: folder.appendingPathComponent("emulator.log"))
             message = nil
             let engine = LightTouchGuestEngine(panelSize: machine.screenPixels)

@@ -12,7 +12,12 @@ struct SettingsPage: View {
                 VStack(alignment: .leading, spacing: 12) {
                     panelTitle("INTERNET", icon: "wifi")
                     note("The devices use the connection of this one. They join their Wi-Fi network “QEMU” by themselves. Only on iPhone OS 2.1.1, choose it in the Wi-Fi settings there once."
-                        + "\n\nThe app makes the secure connections for them, with the certificates of today. Old versions of Safari still show many modern websites wrong, or not at all.")
+                        + "\n\nThe app makes the secure connections for them, with TLS 1.3 and the certificates of today.")
+                    Toggle(isOn: $fileStore.showsModernPages) {
+                        Text("Modern web pages in Safari").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    }
+                    note("Old versions of Safari can’t read the web of today, and Google turns them away. So the app opens the pages with the browser engine of this iPhone, and Safari there shows them as pictures. You can tap, type and search in them. Videos do not play."
+                        + "\n\nAt the end of each page, “Use it directly” opens it in front of the emulator, for example to sign in. “Original page” is for websites that you want to see as Safari there does it. The switch counts from the next start of a device.")
                 }.padding(16).background(ClassicPanel())
 
                 VStack(alignment: .leading, spacing: 12) {

@@ -10,7 +10,7 @@ iOS had turned it off, on which iOS hung, and it did not wait for iOS when that 
 
 --- a/contrib/macos-app/make-dylib-macos.sh
 +++ b/contrib/macos-app/make-dylib-macos.sh
-@@ -88,6 +88,8 @@
+@@ -89,6 +89,8 @@
  _qemu_ios_ui_compass
  _qemu_ios_ui_usb_charger
  _qemu_ios_ui_orientation

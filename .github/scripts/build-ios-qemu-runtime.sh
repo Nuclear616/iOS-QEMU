@@ -16,6 +16,8 @@ DEPS="$UTM_SOURCE/scripts/sysroot-iOS-arm64"
 mkdir -p "$OUTPUT"
 
 bash "$APP_SOURCE/.github/scripts/build-ios-sysroot.sh" "$QEMU_SOURCE" "$UTM_SOURCE"
+CC="clang -target arm64-apple-ios$MINIMUM -isysroot $SDK" AR="xcrun ar" RANLIB="xcrun ranlib" \
+  bash "$APP_SOURCE/engine/modern-tls/build.sh" "$PWD/build/modern-tls" "$DEPS"
 
 export PKG_CONFIG="$DEPS/host/bin/pkg-config"
 export PKG_CONFIG_PATH="$DEPS/lib/pkgconfig"
@@ -53,6 +55,7 @@ _qemu_cleanup
 _qemu_system_shutdown_request
 _qemu_ios_use_code_memory
 _qemu_ios_free_memory
+_qemu_ios_set_page_opener
 _qemu_ios_bridge_attach
 _qemu_ios_bridge_detach
 _qemu_ios_display_sequence

@@ -1,0 +1,17 @@
+#!/bin/bash
+# Usage: pages.sh <UITest.app> <output folder> <address>[+<what to search for>]...
+# Lets the app open web pages for a device in the simulator, and gets what the device would show.
+set -euo pipefail
+APP="$1"
+OUT="$2"
+shift 2
+mkdir -p "$OUT"
+device="$(xcrun simctl create PagesTest "iPhone 16")"
+xcrun simctl bootstatus "$device" -b > /dev/null
+xcrun simctl install "$device" "$APP"
+SIMCTL_CHILD_UI_TEST_PAGES="$*" xcrun simctl launch --console-pty --terminate-running-process "$device" test.ui \
+    > build/pages.log 2>&1 || true
+cp "$(xcrun simctl get_app_container "$device" test.ui data)"/Documents/Pages/* "$OUT/" || true
+xcrun simctl delete "$device"
+grep -a "PAGES_TEST" build/pages.log || true
+grep -aq "PAGES_TEST passed" build/pages.log || { tail -n 40 build/pages.log | cut -c1-300; exit 1; }

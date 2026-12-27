@@ -5,6 +5,7 @@ on:
     branches: ["claude/**"]
     paths:
       - "Sources/*.swift"
+      - "Sources/Pages/**"
       - "Sources/HelperLauncher.*"
       - "JITHelper/**"
       - "engine/lighttouch/converter-patches/**"
@@ -96,6 +97,13 @@ jobs:
           xcrun simctl delete "$device"
           grep -a "HELPER_TEST" build/helper.log || true
           grep -aq "HELPER_TEST passed" build/helper.log || { tail -n 60 build/helper.log; exit 1; }
+
+      - name: Open web pages for a device
+        if: always()
+        run: |
+          bash test/ui/pages.sh build/DerivedData/Build/Products/Release-iphonesimulator/UITest.app build/pictures/pages \
+            https://en.m.wikipedia.org/wiki/IPod_Touch https://pypi.org/+numpy https://github.com/ \
+            "https://www.google.com/search?q=ipod"
 
       - name: Take the pictures
         if: always()

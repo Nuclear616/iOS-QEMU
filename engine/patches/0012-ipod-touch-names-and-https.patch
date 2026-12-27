@@ -1325,17 +1325,20 @@ new file mode 100644
 index 0000000..c6fa6cc
 --- /dev/null
 +++ b/hw/arm/ipod_touch_tls.c
-@@ -0,0 +1,905 @@
+@@ -0,0 +1,1217 @@
 +/*
 + * Secure connections for the iPod Touch
 + *
 + * iPhone OS 2 knows TLS 1.0 and certificates that are signed with SHA-1, neither of
 + * which web servers accept or have any more. So do not let it connect to them itself.
-+ * Its connections to the ports for that end here. This makes the actual connection, checks the
-+ * certificate of the server against current root certificates, and makes a certificate
-+ * for the same name that the guest understands. That one is signed by an authority which
++ * Its connections to the ports for that end here. This makes the actual connection, with up to
++ * TLS 1.3, checks the certificate of the server against current root certificates, and makes a
++ * certificate for the same name that the guest understands. That one is signed by an authority which
 + * is created for this guest, and which nothing else trusts. If the server's certificate
 + * is not valid, the guest gets one that it does not trust either, and warns its user.
++ *
++ * The web pages of today are too much for the browser of such a guest even so. If the app wants
++ * to, it gets the requests of the browser for whole pages, and answers them with something simpler.
 + *
 + * The guest does not say which name it connects to. To know, give it a different address
 + * for each name that it looks up, and translate between those and the actual addresses.
@@ -1355,6 +1358,7 @@ index 0000000..c6fa6cc
 +#include <mbedtls/sha1.h>
 +#include <mbedtls/ssl.h>
 +#include <mbedtls/x509_crt.h>
++#include <modern-tls.h>
 +#include <poll.h>
 +
 +#define DNS_PORT             53
@@ -1381,10 +1385,38 @@ index 0000000..c6fa6cc
 +
 +/* Where connections are secure from the start: web, sending mail, IMAP and POP3 */
 +static const uint16_t secure_ports[] = { 443, 465, 993, 995 };
++#define WEB_PORT             80
++#define SECURE_WEB_PORT      443
++
++/* What every guest knows. The first versions fail with a key exchange of today's size. */
++static const int guest_ciphers[] = {
++    MBEDTLS_TLS_RSA_WITH_AES_128_CBC_SHA, MBEDTLS_TLS_RSA_WITH_AES_256_CBC_SHA, 0
++};
++
++/* For those with TLS 1.2. From iOS 9, apps want one with a key exchange. */
++static const int new_guest_ciphers[] = {
++    MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, MBEDTLS_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
++    MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA, MBEDTLS_TLS_RSA_WITH_AES_128_CBC_SHA,
++    MBEDTLS_TLS_RSA_WITH_AES_256_CBC_SHA, 0
++};
++
++/* The first lines of a request are not longer than this, and arrive within that time */
++#define MAX_REQUEST          16384
++#define REQUEST_TIMEOUT      2000
++#define PAGE_TIMEOUT         120000
++/* For so many seconds, the certificate of a web server counts as checked */
++#define CHECKED_TIME         600
++
++static bool (*page_opener)(int fd);
++/* The app gives the parts of its own pages names in here, on the server of the actual page */
++#define APP_PATH             "/.ios-qemu/"
 +
 +typedef struct Name {
 +    char *name;
 +    uint32_t address;        /* the actual one */
++    /* What the last connection found out about its web server, for the threads */
++    int checked;             /* in seconds, or 0 */
++    bool trusted;
 +} Name;
 +
 +/* Accepts the connections to a port of a name */
@@ -1407,10 +1439,9 @@ index 0000000..c6fa6cc
 +struct IPodTouchTLS {
 +    mbedtls_entropy_context entropy;
 +    mbedtls_ctr_drbg_context random;
-+    mbedtls_x509_crt roots;
 +    mbedtls_x509_crt authority;
 +    mbedtls_pk_context key;
-+    mbedtls_ssl_config client;
++    ModernTLS *servers;      /* The connections to them, which this library is too old for */
 +    GPtrArray *names;
 +    GHashTable *by_name;
 +    GPtrArray *listeners;    /* the last used one is at the end */
@@ -1419,16 +1450,22 @@ index 0000000..c6fa6cc
 +
 +typedef struct Connection {
 +    IPodTouchTLS *tls;
++    Name *known;             /* stays for as long as the guest runs */
 +    char *name;
 +    uint32_t address;
 +    uint16_t port;
++    bool secure, gone;
 +    int guest, server;
++    mbedtls_ssl_context guest_tls;
++    ModernTLSConnection *server_tls;
++    GByteArray *request;     /* what there is of one that could be for a page */
++    bool promised;           /* The guest knows that the server is trusted, before that is known */
 +} Connection;
 +
 +/* Certificates */
 +
 +static int write_certificate(IPodTouchTLS *tls, const char *name, bool trusted, bool authority,
-+                             uint8_t *der, size_t size)
++                             mbedtls_md_type_t hash, uint8_t *der, size_t size)
 +{
 +    mbedtls_x509write_cert certificate;
 +    mbedtls_mpi serial;
@@ -1439,7 +1476,7 @@ index 0000000..c6fa6cc
 +    mbedtls_x509write_crt_init(&certificate);
 +    mbedtls_mpi_init(&serial);
 +    mbedtls_x509write_crt_set_version(&certificate, MBEDTLS_X509_CRT_VERSION_3);
-+    mbedtls_x509write_crt_set_md_alg(&certificate, MBEDTLS_MD_SHA1);
++    mbedtls_x509write_crt_set_md_alg(&certificate, hash);
 +    mbedtls_x509write_crt_set_subject_key(&certificate, &tls->key);
 +    mbedtls_x509write_crt_set_issuer_key(&certificate, &tls->key);
 +
@@ -1514,7 +1551,7 @@ index 0000000..c6fa6cc
 +                            2048, 65537)) {
 +        return false;
 +    }
-+    size = write_certificate(tls, NULL, true, true, der, PAGE_SIZE);
++    size = write_certificate(tls, NULL, true, true, MBEDTLS_MD_SHA1, der, PAGE_SIZE);
 +    /* Like the certificate, but this one stays at the end of the buffer */
 +    key_size = mbedtls_pk_write_key_der(&tls->key, key, PAGE_SIZE);
 +    if (size <= 0 || key_size <= 0 ||
@@ -1718,6 +1755,20 @@ index 0000000..c6fa6cc
 +
 +/* Connections, each of which has its own thread */
 +
++static void set_up_pair(int pair[2])
++{
++    qemu_set_cloexec(pair[0]);
++    qemu_set_cloexec(pair[1]);
++#ifdef SO_NOSIGPIPE
++    {
++        int on = 1;
++
++        setsockopt(pair[0], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
++        setsockopt(pair[1], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
++    }
++#endif
++}
++
 +static int send_bytes(void *opaque, const unsigned char *data, size_t size)
 +{
 +    ssize_t n = send(*(int *)opaque, data, size, 0);
@@ -1774,27 +1825,281 @@ index 0000000..c6fa6cc
 +    return fd;
 +}
 +
-+/* Passes on what has arrived. False if this is the end. */
-+static bool forward(mbedtls_ssl_context *from, mbedtls_ssl_context *to)
++/* Whether the guest knows TLS 1.2, which it says at the start of its first message */
++static bool guest_is_new(int fd)
++{
++    struct pollfd wait = { .fd = fd, .events = POLLIN };
++    uint8_t hello[11];
++
++    return poll(&wait, 1, HANDSHAKE_TIMEOUT) == 1 &&
++           recv(fd, hello, sizeof(hello), MSG_PEEK | MSG_WAITALL) == sizeof(hello) &&
++           hello[0] == 22 && hello[5] == 1 && lduw_be_p(hello + 9) >= 0x0303;
++}
++
++/* These two return the size of what has arrived, 0 if there is nothing yet, or -1 at the end */
++static int read_guest(Connection *c, uint8_t *data, size_t size)
++{
++    int n;
++
++    if (c->secure) {
++        n = mbedtls_ssl_read(&c->guest_tls, data, size);
++        return n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE ? 0
++               : n > 0 ? n : -1;
++    }
++    n = recv(c->guest, data, size, 0);
++    return n > 0 ? n : n < 0 && errno == EINTR ? 0 : -1;
++}
++
++static int read_server(Connection *c, uint8_t *data, size_t size)
++{
++    int n;
++
++    if (c->secure) {
++        return modern_tls_read(c->server_tls, data, size);
++    }
++    n = recv(c->server, data, size, 0);
++    return n > 0 ? n : n < 0 && errno == EINTR ? 0 : -1;
++}
++
++static bool write_all(int fd, const uint8_t *data, size_t size)
++{
++    while (size) {
++        ssize_t n = send(fd, data, size, 0);
++
++        if (n < 0 && errno != EINTR) {
++            return false;
++        }
++        data += MAX(n, 0);
++        size -= MAX(n, 0);
++    }
++    return true;
++}
++
++static bool write_guest(Connection *c, const uint8_t *data, size_t size)
++{
++    if (!c->secure) {
++        return write_all(c->guest, data, size);
++    }
++    while (size) {
++        int n = mbedtls_ssl_write(&c->guest_tls, data, size);
++
++        if (n < 0 && n != MBEDTLS_ERR_SSL_WANT_READ && n != MBEDTLS_ERR_SSL_WANT_WRITE) {
++            return false;
++        }
++        data += MAX(n, 0);
++        size -= MAX(n, 0);
++    }
++    return true;
++}
++
++static bool write_server(Connection *c, const uint8_t *data, size_t size)
++{
++    return c->secure ? modern_tls_write(c->server_tls, data, size)
++                     : write_all(c->server, data, size);
++}
++
++/* The pages for the browser of the guest */
++
++void qemu_ios_set_page_opener(bool (*opener)(int fd))
++{
++    page_opener = opener;
++}
++
++/*
++ * The browser says that it is one, and that it takes text/html, for a page or a frame. For the
++ * parts of a page and for scripts it does not.
++ */
++static bool is_for_page(const char *request)
++{
++    g_auto(GStrv) lines = g_strsplit(request, "\r\n", -1);
++    bool html = false, browser = false;
++    int i;
++
++    if (g_str_has_prefix(request, "GET " APP_PATH) || g_str_has_prefix(request, "POST " APP_PATH)) {
++        return true;
++    }
++    for (i = 1; lines[i]; i++) {
++        if (!g_ascii_strncasecmp(lines[i], "Accept:", 7)) {
++            html = strstr(lines[i], "text/html");
++        } else if (!g_ascii_strncasecmp(lines[i], "User-Agent:", 11)) {
++            browser = strstr(lines[i], "Safari/");
++        } else if (!g_ascii_strncasecmp(lines[i], "Range:", 6)) {
++            return false;
++        }
++    }
++    return html && browser;
++}
++
++/*
++ * Gives the request to the app, on a socket: a line with http or https, the name of the server and
++ * the port, and then what the guest has sent. The first byte of the answer is T if the app takes
++ * it. Then the rest is for the guest. Returns false if the app does not.
++ */
++static bool open_page(Connection *c)
++{
++    g_autofree char *line = g_strdup_printf("%s %s %d\n", c->secure ? "https" : "http", c->name,
++                                            c->port);
++    uint8_t buffer[4096];
++    bool taken = false;
++    int pair[2];
++
++    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) < 0) {
++        return false;
++    }
++    set_up_pair(pair);
++    /* That one belongs to the app now */
++    if (!page_opener(pair[1])) {
++        close(pair[0]);
++        close(pair[1]);
++        return false;
++    }
++    if (!write_all(pair[0], (uint8_t *)line, strlen(line)) ||
++        !write_all(pair[0], c->request->data, c->request->len)) {
++        close(pair[0]);
++        return false;
++    }
++    for (;;) {
++        struct pollfd fds[] = {
++            { .fd = pair[0], .events = POLLIN }, { .fd = c->guest, .events = POLLIN },
++        };
++        int n = poll(fds, 2, PAGE_TIMEOUT);
++
++        if (n < 0 && errno == EINTR) {
++            continue;
++        }
++        if (n <= 0) {
++            break;
++        }
++        /* The rest of what it sends, or that it does not wait any longer */
++        if (fds[1].revents || (c->secure && mbedtls_ssl_check_pending(&c->guest_tls))) {
++            int size = read_guest(c, buffer, sizeof(buffer));
++
++            if (size < 0) {
++                c->gone = taken = true;
++                break;
++            }
++            if (!taken && size > 0) {
++                g_byte_array_append(c->request, buffer, size);
++            }
++            if (!write_all(pair[0], buffer, size)) {
++                break;
++            }
++        }
++        if (fds[0].revents) {
++            ssize_t size = recv(pair[0], buffer, taken ? sizeof(buffer) : 1, 0);
++
++            if (size < 0 && errno == EINTR) {
++                continue;
++            }
++            if (size <= 0 || (!taken && buffer[0] != 'T')) {
++                break;
++            }
++            if (taken && !write_guest(c, buffer, size)) {
++                c->gone = true;
++                break;
++            }
++            taken = true;
++        }
++    }
++    close(pair[0]);
++    return taken;
++}
++
++/* Connects to the server, if that has not happened yet */
++static bool reach_server(Connection *c)
++{
++    bool trusted;
++
++    if (c->server >= 0) {
++        return true;
++    }
++    c->server = connect_to_server(c->address, c->port);
++    if (c->server < 0 || !c->secure) {
++        return c->server >= 0;
++    }
++    c->server_tls = modern_tls_connect(c->tls->servers, c->server, c->name, HANDSHAKE_TIMEOUT);
++    if (!c->server_tls) {
++        return false;
++    }
++    trusted = modern_tls_is_trusted(c->server_tls);
++    /* Not what the guest was told at the start of this connection */
++    if (c->promised && !trusted) {
++        qatomic_set(&c->known->checked, 0);
++        return false;
++    }
++    qatomic_set(&c->known->trusted, trusted);
++    qatomic_set(&c->known->checked, MAX(g_get_monotonic_time() / G_USEC_PER_SEC, 1));
++    return true;
++}
++
++static bool send_request(Connection *c)
++{
++    bool ok = reach_server(c) && write_server(c, c->request->data, c->request->len);
++
++    g_byte_array_set_size(c->request, 0);
++    return ok;
++}
++
++static bool starts_like(GByteArray *data, const char *text)
++{
++    return !memcmp(data->data, text, MIN(data->len, strlen(text)));
++}
++
++/* Pass on what has arrived. False if this is the end. */
++static bool forward_to_server(Connection *c)
 +{
 +    uint8_t buffer[4096];
 +
 +    do {
-+        int size = mbedtls_ssl_read(from, buffer, sizeof(buffer)), done, n;
++        int size = read_guest(c, buffer, sizeof(buffer));
 +
-+        if (size == MBEDTLS_ERR_SSL_WANT_READ || size == MBEDTLS_ERR_SSL_WANT_WRITE) {
-+            return true;
-+        }
 +        if (size <= 0) {
-+            return false;
++            return size == 0;
 +        }
-+        for (done = 0; done < size; done += MAX(n, 0)) {
-+            n = mbedtls_ssl_write(to, buffer + done, size - done);
-+            if (n < 0 && n != MBEDTLS_ERR_SSL_WANT_READ && n != MBEDTLS_ERR_SSL_WANT_WRITE) {
++        if (!page_opener || (c->port != WEB_PORT && c->port != SECURE_WEB_PORT)) {
++            if (!write_server(c, buffer, size)) {
 +                return false;
 +            }
++            continue;
 +        }
-+    } while (mbedtls_ssl_check_pending(from));
++        g_byte_array_append(c->request, buffer, size);
++        if (c->request->len < MAX_REQUEST &&
++            (starts_like(c->request, "GET ") || starts_like(c->request, "POST " APP_PATH))) {
++            g_autofree char *text = g_strndup((char *)c->request->data, c->request->len);
++
++            if (!strstr(text, "\r\n\r\n")) {
++                continue;
++            }
++            if (is_for_page(text) && open_page(c)) {
++                /* What the guest wants next can be for the server again */
++                g_byte_array_set_size(c->request, 0);
++                if (c->gone) {
++                    return false;
++                }
++                continue;
++            }
++        }
++        if (!send_request(c)) {
++            return false;
++        }
++    } while (c->secure && mbedtls_ssl_check_pending(&c->guest_tls));
++    return true;
++}
++
++static bool forward_to_guest(Connection *c)
++{
++    uint8_t buffer[4096];
++
++    do {
++        int size = read_server(c, buffer, sizeof(buffer));
++
++        if (size <= 0) {
++            return size == 0;
++        }
++        if (!write_guest(c, buffer, size)) {
++            return false;
++        }
++    } while (c->secure && modern_tls_has_pending(c->server_tls));
 +    return true;
 +}
 +
@@ -1802,29 +2107,36 @@ index 0000000..c6fa6cc
 +{
 +    Connection *c = opaque;
 +    IPodTouchTLS *tls = c->tls;
-+    mbedtls_ssl_context server, guest;
 +    mbedtls_ssl_config config;
 +    mbedtls_x509_crt certificate;
 +    uint8_t der[2048];
++    bool new, trusted = false;
 +    int size;
 +
-+    mbedtls_ssl_init(&server);
-+    mbedtls_ssl_init(&guest);
++    mbedtls_ssl_init(&c->guest_tls);
 +    mbedtls_ssl_config_init(&config);
 +    mbedtls_x509_crt_init(&certificate);
++    c->request = g_byte_array_new();
 +
-+    c->server = connect_to_server(c->address, c->port);
-+    if (c->server < 0 || mbedtls_ssl_setup(&server, &tls->client) ||
-+        mbedtls_ssl_set_hostname(&server, c->name)) {
-+        goto out;
++    /* As requests can be for the app, the server only gets a connection once there is one for it */
++    c->server = -1;
++    if (page_opener && c->port == SECURE_WEB_PORT && qatomic_read(&c->known->checked) &&
++        g_get_monotonic_time() / G_USEC_PER_SEC - qatomic_read(&c->known->checked) < CHECKED_TIME) {
++        c->promised = qatomic_read(&c->known->trusted);
++        trusted = c->promised;
++    } else if (c->secure || !page_opener) {
++        if (!reach_server(c)) {
++            goto out;
++        }
++        trusted = c->secure && modern_tls_is_trusted(c->server_tls);
 +    }
-+    mbedtls_ssl_set_bio(&server, &c->server, send_bytes, NULL, receive_bytes);
-+    if (!handshake(&server)) {
-+        goto out;
++    if (!c->secure) {
++        goto forward;
 +    }
 +
-+    size = write_certificate(tls, c->name, !mbedtls_ssl_get_verify_result(&server), false,
-+                             der, sizeof(der));
++    new = guest_is_new(c->guest);
++    size = write_certificate(tls, c->name, trusted, false,
++                             new ? MBEDTLS_MD_SHA256 : MBEDTLS_MD_SHA1, der, sizeof(der));
 +    if (size <= 0 || mbedtls_x509_crt_parse_der(&certificate, der, size) ||
 +        mbedtls_ssl_config_defaults(&config, MBEDTLS_SSL_IS_SERVER,
 +                                    MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) ||
@@ -1834,26 +2146,35 @@ index 0000000..c6fa6cc
 +    mbedtls_ssl_conf_rng(&config, mbedtls_ctr_drbg_random, &tls->random);
 +    mbedtls_ssl_conf_min_version(&config, MBEDTLS_SSL_MAJOR_VERSION_3,
 +                                 MBEDTLS_SSL_MINOR_VERSION_1);
++    mbedtls_ssl_conf_ciphersuites(&config, new ? new_guest_ciphers : guest_ciphers);
 +    mbedtls_ssl_conf_read_timeout(&config, HANDSHAKE_TIMEOUT);
-+    if (mbedtls_ssl_setup(&guest, &config)) {
++    if (mbedtls_ssl_setup(&c->guest_tls, &config)) {
 +        goto out;
 +    }
-+    mbedtls_ssl_set_bio(&guest, &c->guest, send_bytes, NULL, receive_bytes);
-+    if (!handshake(&guest)) {
++    mbedtls_ssl_set_bio(&c->guest_tls, &c->guest, send_bytes, NULL, receive_bytes);
++    if (!handshake(&c->guest_tls)) {
 +        goto out;
 +    }
 +
++forward:
 +    for (;;) {
 +        struct pollfd fds[] = {
 +            { .fd = c->guest, .events = POLLIN }, { .fd = c->server, .events = POLLIN },
 +        };
-+        bool guest_ready = mbedtls_ssl_check_pending(&guest);
-+        bool server_ready = mbedtls_ssl_check_pending(&server);
++        bool guest_ready = c->secure && mbedtls_ssl_check_pending(&c->guest_tls);
++        bool server_ready = c->server_tls && modern_tls_has_pending(c->server_tls);
 +
 +        if (!guest_ready && !server_ready) {
-+            int n = poll(fds, 2, IDLE_TIMEOUT);
++            int n = poll(fds, 2, c->request->len ? REQUEST_TIMEOUT : IDLE_TIMEOUT);
 +
 +            if (n < 0 && errno == EINTR) {
++                continue;
++            }
++            if (n == 0 && c->request->len) {
++                /* It is not one after all */
++                if (!send_request(c)) {
++                    break;
++                }
 +                continue;
 +            }
 +            if (n <= 0) {
@@ -1862,18 +2183,19 @@ index 0000000..c6fa6cc
 +            guest_ready = fds[0].revents;
 +            server_ready = fds[1].revents;
 +        }
-+        if ((guest_ready && !forward(&guest, &server)) ||
-+            (server_ready && !forward(&server, &guest))) {
++        if ((guest_ready && !forward_to_server(c)) || (server_ready && !forward_to_guest(c))) {
 +            break;
 +        }
 +    }
-+    mbedtls_ssl_close_notify(&guest);
-+    mbedtls_ssl_close_notify(&server);
++    if (c->secure) {
++        mbedtls_ssl_close_notify(&c->guest_tls);
++    }
 +out:
-+    mbedtls_ssl_free(&guest);
-+    mbedtls_ssl_free(&server);
++    mbedtls_ssl_free(&c->guest_tls);
++    modern_tls_free(c->server_tls);
 +    mbedtls_ssl_config_free(&config);
 +    mbedtls_x509_crt_free(&certificate);
++    g_byte_array_free(c->request, true);
 +    if (c->server >= 0) {
 +        close(c->server);
 +    }
@@ -1909,9 +2231,11 @@ index 0000000..c6fa6cc
 +    qemu_socket_set_block(fd);
 +    c = g_new0(Connection, 1);
 +    c->tls = listener->tls;
++    c->known = listener->name;
 +    c->name = g_strdup(listener->name->name);
 +    c->address = listener->name->address;
 +    c->port = listener->server_port;
++    c->secure = c->port != WEB_PORT;
 +    c->guest = fd;
 +    qemu_thread_create(&thread, "tls", run_connection, c, QEMU_THREAD_DETACHED);
 +}
@@ -1929,7 +2253,7 @@ index 0000000..c6fa6cc
 +
 +    for (i = 0; i < ARRAY_SIZE(secure_ports) && secure_ports[i] != server_port; i++) {
 +    }
-+    if (i == ARRAY_SIZE(secure_ports)) {
++    if (i == ARRAY_SIZE(secure_ports) && (server_port != WEB_PORT || !page_opener)) {
 +        return 0;
 +    }
 +    for (i = 0; i < tls->listeners->len; i++) {
@@ -2190,35 +2514,23 @@ index 0000000..c6fa6cc
 +
 +    mbedtls_entropy_init(&tls->entropy);
 +    mbedtls_ctr_drbg_init(&tls->random);
-+    mbedtls_x509_crt_init(&tls->roots);
 +    mbedtls_x509_crt_init(&tls->authority);
 +    mbedtls_pk_init(&tls->key);
-+    mbedtls_ssl_config_init(&tls->client);
 +    tls->names = g_ptr_array_new();
 +    tls->listeners = g_ptr_array_new_with_free_func(close_listener);
 +    tls->by_name = g_hash_table_new(g_str_hash, g_str_equal);
 +    tls->flows[0] = g_new0(Flow, 65536);
 +    tls->flows[1] = g_new0(Flow, 65536);
 +
-+    if (mbedtls_ctr_drbg_seed(&tls->random, mbedtls_entropy_func, &tls->entropy, NULL, 0) ||
-+        mbedtls_ssl_config_defaults(&tls->client, MBEDTLS_SSL_IS_CLIENT,
-+                                    MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT)) {
++    if (mbedtls_ctr_drbg_seed(&tls->random, mbedtls_entropy_func, &tls->entropy, NULL, 0)) {
 +        error_setg(errp, "could not set up secure connections");
 +        return NULL;
 +    }
-+    /* Positive results are the numbers of certificates that are of an unknown kind */
-+    if (mbedtls_x509_crt_parse_file(&tls->roots, roots) < 0 || !tls->roots.version) {
++    tls->servers = modern_tls_new(roots);
++    if (!tls->servers) {
 +        error_setg(errp, "could not read the root certificates in %s", roots);
 +        return NULL;
 +    }
-+    mbedtls_ssl_conf_rng(&tls->client, mbedtls_ctr_drbg_random, &tls->random);
-+    mbedtls_ssl_conf_ca_chain(&tls->client, &tls->roots, NULL);
-+    /* The connection continues, but see run_connection */
-+    mbedtls_ssl_conf_authmode(&tls->client, MBEDTLS_SSL_VERIFY_OPTIONAL);
-+    mbedtls_ssl_conf_min_version(&tls->client, MBEDTLS_SSL_MAJOR_VERSION_3,
-+                                 MBEDTLS_SSL_MINOR_VERSION_3);
-+    mbedtls_ssl_conf_read_timeout(&tls->client, HANDSHAKE_TIMEOUT);
-+
 +    if (!load_authority(tls, authority)) {
 +        mbedtls_pk_free(&tls->key);
 +        mbedtls_x509_crt_free(&tls->authority);
@@ -2241,7 +2553,7 @@ index fae5c8b..e60f5ae 100644
  arm_ss.add(when: 'CONFIG_XEN', if_true: files('xen_arm.c'))
 -arm_ss.add(when: 'CONFIG_IPOD_TOUCH_2G', if_true: files('ipod_touch_2g.c', 'ipod_touch_clock.c', 'ipod_touch_chipid.c', 'ipod_touch_gpio.c', 'ipod_touch_sysic.c', 'ipod_touch_timer.c', 'ipod_touch_usb_otg.c', 'ipod_touch_usb_phys.c', 'ipod_touch_spi.c', 'ipod_touch_nor_spi.c', 'ipod_touch_sha1.c', 'ipod_touch_aes.c', 'ipod_touch_pke.c', 'ipod_touch_pcf50633_pmu.c', 'ipod_touch_unknown1.c', 'ipod_touch_lcd.c', 'ipod_touch_mipi_dsi.c', 'ipod_touch_fmss.c', 'ipod_touch_nand.c', 'ipod_touch_mbx.c', 'ipod_touch_cd3272_mikey.c', 'ipod_touch_lis302dl.c', 'ipod_touch_multitouch.c', 'ipod_touch_scaler_csc.c', 'ipod_touch_sdio.c', 'ipod_touch_bcm4325.c', 'ipod_touch_tvout.c', 'ipod_touch_isl29003dl.c'))
 +arm_ss.add(when: 'CONFIG_IPOD_TOUCH_2G', if_true: [files('ipod_touch_2g.c', 'ipod_touch_clock.c', 'ipod_touch_chipid.c', 'ipod_touch_gpio.c', 'ipod_touch_sysic.c', 'ipod_touch_timer.c', 'ipod_touch_usb_otg.c', 'ipod_touch_usb_phys.c', 'ipod_touch_spi.c', 'ipod_touch_nor_spi.c', 'ipod_touch_sha1.c', 'ipod_touch_aes.c', 'ipod_touch_pke.c', 'ipod_touch_pcf50633_pmu.c', 'ipod_touch_unknown1.c', 'ipod_touch_lcd.c', 'ipod_touch_mipi_dsi.c', 'ipod_touch_fmss.c', 'ipod_touch_nand.c', 'ipod_touch_hfs.c', 'ipod_touch_tls.c', 'ipod_touch_mbx.c', 'ipod_touch_cd3272_mikey.c', 'ipod_touch_lis302dl.c', 'ipod_touch_multitouch.c', 'ipod_touch_scaler_csc.c', 'ipod_touch_sdio.c', 'ipod_touch_bcm4325.c', 'ipod_touch_tvout.c', 'ipod_touch_isl29003dl.c'),
-+  cc.find_library('mbedtls'), cc.find_library('mbedx509'), cc.find_library('mbedcrypto')])
++  cc.find_library('modern-tls'), cc.find_library('mbedtls'), cc.find_library('mbedx509'), cc.find_library('mbedcrypto')])
  
  system_ss.add(when: 'CONFIG_ARM_SMMUV3', if_true: files('smmu-common.c'))
  system_ss.add(when: 'CONFIG_EXYNOS4', if_true: files('exynos4_boards.c'))
@@ -2351,7 +2663,7 @@ new file mode 100644
 index 0000000..e4a11ca
 --- /dev/null
 +++ b/include/hw/arm/ipod_touch_tls.h
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,25 @@
 +#ifndef IPOD_TOUCH_TLS_H
 +#define IPOD_TOUCH_TLS_H
 +
@@ -2370,5 +2682,10 @@ index 0000000..e4a11ca
 +/* Change Ethernet frames of the guest, in place */
 +void ipod_touch_tls_outgoing(IPodTouchTLS *tls, uint8_t *frame, size_t size);
 +void ipod_touch_tls_incoming(IPodTouchTLS *tls, uint8_t *frame, size_t size);
++/*
++ * For the app, before there is a guest: opener gets a socket for each request for a web page, on any
++ * thread. See open_page. It returns false if it does not want the socket.
++ */
++void qemu_ios_set_page_opener(bool (*opener)(int fd));
 +
 +#endif

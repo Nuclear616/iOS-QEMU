@@ -181,3 +181,13 @@ bool engine_library_load(engine_library *library, char *error_message, size_t er
     library->is_used = false;
     return true;
 }
+
+static engine_page_opener page_opener;
+
+void engine_set_page_opener(engine_page_opener opener) {
+    page_opener = opener;
+}
+
+engine_page_opener engine_get_page_opener(void) {
+    return page_opener;
+}

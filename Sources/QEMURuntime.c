@@ -31,6 +31,7 @@ static struct {
     void (*send_touch)(float x, float y, bool down);
     void (*send_button)(qemu_ios_button button, bool down);
     void (*set_paused)(bool paused);
+    void (*set_page_opener)(engine_page_opener opener);
 } engine;
 
 static const engine_symbol symbols[] = {
@@ -47,6 +48,7 @@ static const engine_symbol symbols[] = {
     {"qemu_ios_send_touch", (void **)&engine.send_touch},
     {"qemu_ios_send_button", (void **)&engine.send_button},
     {"qemu_ios_set_paused", (void **)&engine.set_paused},
+    {"qemu_ios_set_page_opener", (void **)&engine.set_page_opener},
 };
 static engine_library library = {
     .name = "IPodEngine", .symbols = symbols, .symbol_count = sizeof(symbols) / sizeof(symbols[0]),
@@ -155,6 +157,7 @@ int qemu_ios_start(qemu_ios_paths paths, char *error_message, size_t error_capac
     }
     library.is_used = true;
     engine.use_code_memory(executable, writable, engine_code_size());
+    engine.set_page_opener(engine_get_page_opener());
 
     pthread_t thread;
     pthread_attr_t attributes;
