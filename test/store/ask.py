@@ -51,11 +51,13 @@ def main():
         except Exception as error:
             print(f"  no list: {error!r}: {data[:200]!r}")
             continue
-        texts = {key: value for key, value in keys.items() if isinstance(value, str)}
-        print(f"  {len(keys)} keys, {len(texts)} texts")
-        for key in ("storefront-header-suffix", "newNavigationBar", "search", "viewGrouping", "top-charts", "authenticateAccount"):
-            if key in keys:
-                print(f"  {key}: {str(keys[key])[:200]}")
+        print(f"  {len(keys)} keys")
+        if version not in ("3.2.2", "5.1.1", "7.1.2"):
+            continue
+        for key, value in sorted(keys.items()):
+            text = str(value)
+            if re.search("tab|nav|bar|feature|top|chart|categor|group|update|soft|store|root|home|cert|sign|guid", key, re.I):
+                print(f"  {key}: {text[:170]}")
 
 
 main()
