@@ -89,6 +89,10 @@ build_iphone5_tools() {
   mkdir -p "$CONTRIB/it-packages"
   cp "$HERE/guest/it_packages.c" "$HERE/guest/iconv.c" "$CONTRIB/it-packages/"
 
+  # The guest agent also does what the app's file browser asks for.
+  cp "$HERE/guest/agent-files.h" "$CONTRIB/it-agent/"
+  patch -d "$CONTRIB/.." -p1 --forward < "$HERE/guest/it_agent.patch"
+
   local sources=(
     it-packages/it_packages.c it-packages/iconv.c
     it-restore/restore.c it-restore/data.c it-restore/mobilegestalt-parent.c
