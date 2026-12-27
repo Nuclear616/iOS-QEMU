@@ -2439,11 +2439,12 @@
                  throw FirmwareError(.internal, "copy \(src.path): missing")
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/YouTubeTabs.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/YouTubeTabs.swift
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,52 @@
 +import Foundation
 +
 +/// The YouTube app of iPhone OS 1 to iOS 5 gets the tabs of today: Home, Shorts and Create for Featured, Most Viewed
-+/// and Most Recent. The app that runs the device answers what they ask for accordingly.
++/// and Most Recent. On the iPad, which has no Most Recent, it is Top Rated. The app that runs the device answers what
++/// they ask for accordingly.
 +enum YouTubeTabs {
 +    private static let app = "Applications/YouTube.app"
 +    /// Home and Create as YouTube has them. Shorts has the same name everywhere.
@@ -2456,10 +2457,14 @@
 +
 +    static func rename(_ v: any VolumeFiles, log: (String) -> Void) throws {
 +        guard v.isDirectory(app) else { return }
++        // Only the iPad had 3.2.
++        let isPad = (v.plist(at: "System/Library/CoreServices/SystemVersion.plist")?["ProductVersion"] as? String)?
++            .hasPrefix("3.2") == true
 +        var count = 0
 +        for folder in try v.contentsOfDirectory(at: app) where folder.hasSuffix(".lproj") {
 +            let language = String(folder.dropLast(6)), own = names.first { $0.folders.contains(language) }
-+            let new = ["Featured": own?.home ?? "Home", "Most Viewed": "Shorts", "Most Recent": own?.create ?? "Create"]
++            let new = ["Featured": own?.home ?? "Home", "Most Viewed": "Shorts",
++                       isPad ? "Top Rated" : "Most Recent": own?.create ?? "Create"]
 +            // iOS 5 has them for each kind of device, and the iPad only for its own.
 +            for ending in ["", "~iphone", "~ipad"] {
 +                let path = "\(app)/\(folder)/Localizable\(ending).strings"

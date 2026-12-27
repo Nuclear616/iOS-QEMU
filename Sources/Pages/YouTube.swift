@@ -75,7 +75,8 @@ actor YouTube {
         guard query("start-index").flatMap({ Int($0) }) ?? 1 == 1 else { return Self.xml(Self.feed("", [])) }
         switch (feed.first, feed.count) {
         // The app has them as Create, Shorts and Home, see YouTubeTabs in the converter.
-        case ("standardfeeds", 2...) where feed.last == "most_recent":
+        case ("standardfeeds", 2...) where feed.last == "most_recent"
+            || (feed.last == "top_rated" && request.headers["user-agent"]?.contains("iPad") == true):
             return Self.xml(Self.feed("Create", Self.ownPages.map(\.video)))
         case ("standardfeeds", 2...) where ["most_viewed", "most_popular"].contains(feed.last):
             return Self.xml(Self.feed("Shorts", await videos(Self.shorts(from: query("time")), areShorts: true)))
