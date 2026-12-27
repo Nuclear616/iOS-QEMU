@@ -35,3 +35,22 @@ jobs:
           name: hello
           path: build/Hello.ipa
           retention-days: 7
+
+  # An app from somebody else, to see whether the import copes with more than our own: a reader for Reddit (MIT License),
+  # built the way its README says.
+  reader:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ios6-apps/ios6-redditreader
+          ref: 416ba2e66d1f0d1a9efc2b2190c580416a085ba5
+          persist-credentials: false
+      - run: tools/setup-sdk.sh .sdk
+      - run: SDK93="$PWD/.sdk/iPhoneOS9.3.sdk" ./build.sh device
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reader
+          path: build/RedditReader.ipa
+          retention-days: 7

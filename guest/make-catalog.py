@@ -28,6 +28,7 @@ def add_more(catalog):
     for entry in catalog["entries"]:
         if entry["board"] == "m68ap" and int(entry["version"].split(".")[0]) >= 2:
             entry["status"] = "untested"
+            entry.pop("status_note", None)
             entry["recipe"] |= {"options": dict(IPHONE_OPTIONS), "system_mib": IPHONE_MIB}
 
 
