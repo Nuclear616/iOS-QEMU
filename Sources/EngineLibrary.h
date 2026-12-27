@@ -30,8 +30,13 @@ typedef struct {
  */
 bool engine_library_load(engine_library *library, char *error_message, size_t error_capacity);
 
-/* Room for generated code. A direct jump on ARM reaches this far. */
-enum { ENGINE_CODE_SIZE = 128 * 1024 * 1024 };
+/*
+ * Room for generated code, the same for as long as the app runs. When it is full, the engine throws all of it away and
+ * starts over: iOS 10 and its many background programs fill 128 MB within seconds. With 512 MB, some iPhones are said
+ * to stop at the first instruction. Phones on which iOS leaves an app little memory get by with less, since most of
+ * it is for the emulated device.
+ */
+size_t engine_code_size(void);
 
 /*
  * Memory that is mapped twice, once to be executed and once to be written. All engines use the same, one after

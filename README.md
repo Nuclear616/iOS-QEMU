@@ -7,7 +7,7 @@ An iOS app that emulates the iPod touch 2G (N72AP) and other old iPhones, iPods 
 
 The iOS workflow builds two ARM system emulators and puts them into an unsigned IPA. The app gets the firmware files, sets devices up, and starts and stops them.
 
-The app gets 128 MB of memory for the code that the emulators generate, and all of them use it, one after the other. On iOS 26 and later, the debugger has to prepare it, which the app asks for through StikJIT's universal breakpoint protocol (`Sources/JIT.c`). The guest has been seen running to its home screen and into Safari on an iPhone; everything else has been tested with the headless Linux build.
+The app gets 256 MB of memory for the code that the emulators generate, or 128 MB if iOS leaves it little memory, and all of them use it, one after the other. On iOS 26 and later, the debugger has to prepare it, which the app asks for through StikJIT's universal breakpoint protocol (`Sources/JIT.c`). The guest has been seen running to its home screen and into Safari on an iPhone; everything else has been tested with the headless Linux build.
 
 ## Enabling JIT
 

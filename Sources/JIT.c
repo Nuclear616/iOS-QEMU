@@ -6,6 +6,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <mach/mach.h>
+#include <os/proc.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -22,6 +23,21 @@
 static pthread_mutex_t code_lock = PTHREAD_MUTEX_INITIALIZER;
 static void *code_executable, *code_writable;
 static bool code_is_taken;
+
+static size_t code_size;
+
+static void choose_code_size(void) {
+    enum { SMALL = 128, LARGE = 256, LARGEST_DEVICE = 1024, EVERYTHING_ELSE = 512 };
+    /* 0 if iOS does not say */
+    size_t megabytes = os_proc_available_memory() >> 20;
+    code_size = (size_t)(megabytes >= LARGEST_DEVICE + EVERYTHING_ELSE + LARGE ? LARGE : SMALL) << 20;
+}
+
+size_t engine_code_size(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, choose_code_size);
+    return code_size;
+}
 
 /* What the kernel knows about how this process was signed, and what happened to it */
 static bool has_flag(uint32_t flag) {
@@ -104,12 +120,12 @@ static void jit26_detach(void) {
 static void *map_again(void *address, int protection) {
     vm_address_t view = 0;
     vm_prot_t current, maximum;
-    if (vm_remap(mach_task_self(), &view, ENGINE_CODE_SIZE, 0, VM_FLAGS_ANYWHERE, mach_task_self(),
+    if (vm_remap(mach_task_self(), &view, engine_code_size(), 0, VM_FLAGS_ANYWHERE, mach_task_self(),
                  (vm_address_t)address, false, &current, &maximum, VM_INHERIT_NONE) != KERN_SUCCESS) {
         return NULL;
     }
-    if (mprotect((void *)view, ENGINE_CODE_SIZE, protection) != 0) {
-        munmap((void *)view, ENGINE_CODE_SIZE);
+    if (mprotect((void *)view, engine_code_size(), protection) != 0) {
+        munmap((void *)view, engine_code_size());
         return NULL;
     }
     return (void *)view;
@@ -123,15 +139,15 @@ static bool prepare_with_debugger(void) {
     if (!debugger_attached()) {
         return false; /* An unhandled breakpoint would kill the app. */
     }
-    void *memory = mmap(NULL, ENGINE_CODE_SIZE, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0);
+    void *memory = mmap(NULL, engine_code_size(), PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (memory == MAP_FAILED) {
         return false;
     }
-    void *prepared = jit26_prepare_region(memory, ENGINE_CODE_SIZE);
+    void *prepared = jit26_prepare_region(memory, engine_code_size());
     jit26_detach();
     void *view = prepared == memory ? map_again(memory, PROT_READ | PROT_WRITE) : NULL;
     if (!view) {
-        munmap(memory, ENGINE_CODE_SIZE);
+        munmap(memory, engine_code_size());
         return false;
     }
     code_executable = memory;
@@ -143,11 +159,11 @@ static bool prepare(void) {
     if (needs_debugger()) {
         return prepare_with_debugger();
     }
-    void *memory = mmap(NULL, ENGINE_CODE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    void *memory = mmap(NULL, engine_code_size(), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     void *view = memory == MAP_FAILED ? NULL : map_again(memory, PROT_READ | PROT_EXEC);
     if (!view) {
         if (memory != MAP_FAILED) {
-            munmap(memory, ENGINE_CODE_SIZE);
+            munmap(memory, engine_code_size());
         }
         return false;
     }
@@ -172,7 +188,7 @@ bool engine_take_code_memory(void **executable, void **writable, char *error_mes
     bool result = false;
     if (code_is_taken) {
         engine_fail(error_message, error_capacity, "Another device is running.");
-    } else if (mprotect(code_writable, ENGINE_CODE_SIZE, PROT_READ | PROT_WRITE) != 0) {
+    } else if (mprotect(code_writable, engine_code_size(), PROT_READ | PROT_WRITE) != 0) {
         /* The last engine may have left pages in it that nothing can write to. */
         engine_fail(error_message, error_capacity, "The memory of the emulator is unusable: %s", strerror(errno));
     } else {

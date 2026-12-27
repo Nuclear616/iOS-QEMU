@@ -154,7 +154,7 @@ int qemu_ios_start(qemu_ios_paths paths, char *error_message, size_t error_capac
         return -1;
     }
     library.is_used = true;
-    engine.use_code_memory(executable, writable, ENGINE_CODE_SIZE);
+    engine.use_code_memory(executable, writable, engine_code_size());
 
     pthread_t thread;
     pthread_attr_t attributes;

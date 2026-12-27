@@ -137,7 +137,7 @@ int lighttouch_start(int argc, const char *const *argv, const char *log,
         engine_return_code_memory();
         return -1;
     }
-    engine.use_code_memory(executable, writable, ENGINE_CODE_SIZE);
+    engine.use_code_memory(executable, writable, engine_code_size());
     audio_generation = 0;
 
     /* What the last engine got stays, since it may still look at it. */

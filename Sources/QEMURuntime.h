@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "EngineLibrary.h"
 #include "LightTouchEngine.h"
 #include "NANDArchive.h"
 #include "PairingHost.h"

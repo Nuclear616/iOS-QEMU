@@ -18,7 +18,7 @@ enum LightTouchDevices {
         if let index = argv.firstIndex(where: { $0.hasPrefix("usb-kbd") }), index > 0, argv[index - 1] == "-device" {
             argv.removeSubrange(index - 1 ... index)
         }
-        let cache = "split-wx=on,tb-size=128"
+        let cache = "split-wx=on,tb-size=\(engine_code_size() >> 20)"
         if let index = argv.firstIndex(of: "-accel"), index + 1 < argv.count {
             argv[index + 1] += "," + cache
         } else {
