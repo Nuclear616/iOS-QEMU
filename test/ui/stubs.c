@@ -44,6 +44,8 @@ uint8_t *pairing_host_run(const char *name, double seconds, pairing_host_callbac
 
 void pairing_host_stop(void) { atomic_store(&pairing_is_stopped, true); }
 
+size_t engine_code_size(void) { return (size_t)256 << 20; }
+
 bool engine_take_code_memory(void **executable, void **writable, char *error_message, size_t error_capacity) {
     return engine_fail(error_message, error_capacity, "The simulator has no engine.");
 }
