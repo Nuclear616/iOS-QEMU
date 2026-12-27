@@ -1325,7 +1325,7 @@ new file mode 100644
 index 0000000..c6fa6cc
 --- /dev/null
 +++ b/hw/arm/ipod_touch_tls.c
-@@ -0,0 +1,1482 @@
+@@ -0,0 +1,1487 @@
 +/*
 + * Secure connections for the iPod Touch
 + *
@@ -1344,6 +1344,7 @@ index 0000000..c6fa6cc
 + * for each name that it looks up, and translate between those and the actual addresses.
 + */
 +#include "qemu/osdep.h"
++#include "qemu/lockable.h"
 +#include "qemu/bswap.h"
 +#include "qemu/cutils.h"
 +#include "qemu/error-report.h"
@@ -1470,6 +1471,8 @@ index 0000000..c6fa6cc
 +    Flow *flows[2];
 +    Renamed renamed[MAX_RENAMED];
 +    unsigned next_renamed;
++    QemuMutex lock;
++    GHashTable *refused;     /* See has_refused. Guarded by lock. */
 +};
 +
 +typedef struct Connection {
@@ -2776,6 +2779,8 @@ index 0000000..c6fa6cc
 +IPodTouchTLS *ipod_touch_tls_new(const char *roots, const char *authority, Error **errp)
 +{
 +    IPodTouchTLS *tls = g_new0(IPodTouchTLS, 1);
++    qemu_mutex_init(&tls->lock);
++    tls->refused = g_hash_table_new(g_str_hash, g_str_equal);
 +
 +    mbedtls_entropy_init(&tls->entropy);
 +    mbedtls_ctr_drbg_init(&tls->random);
