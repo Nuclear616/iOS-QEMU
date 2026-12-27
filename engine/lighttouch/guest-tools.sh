@@ -24,12 +24,12 @@ export ARMV6_SDK="$WORK/sdk"
 export TMPDIR="$WORK"
 RESOURCES="$(xcrun clang -print-resource-dir)/include"
 
-build() { # <architecture> <output name> [compiler flags...]
+build() { # <architecture> <source> <output name> [compiler flags...]
   export GUEST_ARCH="$1"
-  local name="$2" object="$WORK/$2.o"
-  shift 2
+  local source="$2" name="$3" object="$WORK/$3.o"
+  shift 3
   . "$CONTRIB/armv6-toolchain/armv6.sh"
-  cc6 "$CONTRIB/it-keybag/it_keybag.c" "$object" -isystem "$RESOURCES" -D_FORTIFY_SOURCE=0 "$@"
+  cc6 "$source" "$object" -isystem "$RESOURCES" -D_FORTIFY_SOURCE=0 "$@"
   {
     echo '--- !tapi-tbd'
     echo 'tbd-version: 4'
@@ -46,10 +46,14 @@ build() { # <architecture> <output name> [compiler flags...]
   file "$OUTPUT/$name"
 }
 
-build armv7 it_keybag
+build armv7 "$CONTRIB/it-keybag/it_keybag.c" it_keybag
 # The iPod touch 2G has one volume, with the data in /private/var.
-build armv6 it_keybag-armv6 \
+build armv6 "$CONTRIB/it-keybag/it_keybag.c" it_keybag-armv6 \
   '-DDATA_DEV="/dev/disk0s1"' '-DDATA_MNT="/mnt1"' '-DDATA_DIR="/mnt1/private/var"'
+
+# This repository's own, for the YouTube app
+build armv7 "$HERE/guest/it_identity.c" it_identity
+build armv6 "$HERE/guest/it_identity.c" it_identity-armv6
 
 # The iPhone 5 (A6, N42AP) restore helpers. Its root is read-only and its
 # sandbox lets the agent run only from the system volume, so its preparation
