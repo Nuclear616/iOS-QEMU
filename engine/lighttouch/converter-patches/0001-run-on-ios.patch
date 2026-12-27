@@ -2035,8 +2035,8 @@
 +
 +    /// Cydia for iPhone OS 1. It brings apt and dpkg, which know its packages as installed, and its own job for launchd,
 +    /// which tells dpkg of the firmware at each start.
-+    enum Cydia1x {
-+        static let pack = "cydia-1.tar.gz"
++    public enum Cydia1x {
++        public static let pack = "cydia-1.tar.gz"
 +        static let identifier = "com.saurik.Cydia"
 +
 +        static func install(_ v: any VolumeFiles, from pack: URL) throws -> (
