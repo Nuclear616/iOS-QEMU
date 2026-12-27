@@ -14,12 +14,21 @@ import sys
 
 MORE = pathlib.Path(__file__).with_name("more-firmware.json")
 
+# What the first iPhone needs from iPhone OS 2.0 on, which Light Touch cannot start on it: the options that Light Touch
+# has for the same versions on the iPod touch, and its 4 GB as one disk.
+IPHONE_OPTIONS = {"appsync": False, "gles_shim": False, "guest_tools": False, "web_proxy": True}
+IPHONE_MIB = 3584
+
 OPTIONS = {"guest_tools": False, "gles_shim": False, "ca_ogl": False, "appsync": False}
 
 
 def add_more(catalog):
     known = {entry["id"] for entry in catalog["entries"]}
     catalog["entries"] += [entry for entry in json.loads(MORE.read_text()) if entry["id"] not in known]
+    for entry in catalog["entries"]:
+        if entry["board"] == "m68ap" and int(entry["version"].split(".")[0]) >= 2:
+            entry["status"] = "untested"
+            entry["recipe"] |= {"options": dict(IPHONE_OPTIONS), "system_mib": IPHONE_MIB}
 
 
 def main(catalog_path, output_path):

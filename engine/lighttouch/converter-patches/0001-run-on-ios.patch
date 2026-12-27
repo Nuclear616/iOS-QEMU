@@ -52,7 +52,25 @@
                      condition: .when(platforms: [.macOS, .linux])),
 --- a/Packages/FirmwareKit/Sources/CActivation/activation.c
 +++ b/Packages/FirmwareKit/Sources/CActivation/activation.c
-@@ -510,6 +510,31 @@
+@@ -40,6 +40,7 @@
+     const char *isa;
+     uint8_t replacement[16];
+     bool legacy, shared_no_record, conditional, hactivation;
++    size_t phone_guard; /* with shared_no_record: the branch a phone takes around the block (0: none) */
+ } Match;
+ #ifdef LT_ACTIVATION_LIBRARY
+ #include <setjmp.h>
+@@ -444,7 +445,8 @@
+                    .width = change + 4,
+                    .isa = "arm",
+                    .legacy = !shared,
+-                   .shared_no_record = shared};
++                   .shared_no_record = shared,
++                   .phone_guard = shared ? o - 4 : 0};
+     memcpy(out->replacement, m->bytes + o, out->width);
+     long long delta = (long long)literal - (va + 8);
+     encode32(out->replacement, 0xe51f0000 | (state << 12) | (delta >= 0 ? 0x800000 : 0) | (uint32_t)llabs(delta));
+@@ -510,6 +512,31 @@
      encode32(out->replacement + 4, load);
      return true;
  }
@@ -84,7 +102,7 @@
  /* iOS 4-6's established Hacktiv8 recipe forces the ShouldHactivate answer,
   * rather than changing the device's hardware identity. Recognize both ARMv7
   * instruction schedules, additionally proving the argument is the native
-@@ -599,7 +624,8 @@
+@@ -599,7 +626,8 @@
          }
          if (!m->message_va && !(va & 3)) {
              Match legacy = {0};
@@ -94,6 +112,17 @@
                  result = legacy;
                  count++;
              }
+@@ -656,6 +684,10 @@
+         memcpy(report->replacement, match.replacement, match.width);
+     }
+     memcpy(bytes + match.off, match.replacement, match.width);
++    /* The same lockdownd runs on phones, which skip the iPod's no-record block for one of their own (it leaves an
++     * unactivated phone at "Connect to iTunes"). They take the iPod's; a present record is verified as before. */
++    if (match.phone_guard)
++        encode32(bytes + match.phone_guard, 0xe1a00000);
+     return match.legacy ? 2 : 1;
+ }
+ int lt_activate(uint8_t *bytes, size_t size, const char **error) {
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6Builds.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6Builds.swift
 @@ -0,0 +1,29 @@
@@ -1305,7 +1334,43 @@
  }
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/HFSPlus/HFSPlus.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/HFSPlus/HFSPlus.swift
-@@ -545,6 +545,8 @@
+@@ -78,12 +78,13 @@
+     public let signature: String
+     public let blockSize: Int, totalBlocks: Int, freeBlocks: Int, fileCount: Int, folderCount: Int, nextCatalogID: Int
+     let fd: Int32
+-    let extentsFork: Fork, catalogFork: Fork, attributesFork: Fork
++    let allocationFork: Fork, extentsFork: Fork, catalogFork: Fork, attributesFork: Fork
+     private var overflow: [UInt64: [(UInt32, [Extent])]]?
+     private var decmpfs: [UInt32: [UInt8]]?
+     private var catalogCache: [CatalogRecord]?
+ 
+     static let rootID: UInt32 = 2, extentsID: UInt32 = 3, catalogID: UInt32 = 4, attributesID: UInt32 = 8
++    static let allocationID: UInt32 = 6
+     static let compressed: UInt8 = 0x20  // UF_COMPRESSED: the content is in com.apple.decmpfs (+ the resource fork)
+     static let privateDirs: Set<String> = ["\0\0\0\0HFS+ Private Data", ".HFS+ Private Directory Data\r"]
+ 
+@@ -108,6 +109,7 @@
+             close(fd)
+             throw FirmwareError(.unsupported, "\(url.lastPathComponent): block size \(blockSize)")
+         }
++        allocationFork = try Fork(vh, 112)
+         extentsFork = try Fork(vh, 192)
+         catalogFork = try Fork(vh, 272)
+         attributesFork = try Fork(vh, 352)
+@@ -190,6 +192,12 @@
+         }
+     }
+ 
++    /// Which of the volume's blocks are in use, by its allocation file.
++    public func usedBlocks() throws -> (blockSize: Int, isUsed: [Bool]) {
++        let map = try read(allocationFork, fileID: Self.allocationID, offset: 0, count: (totalBlocks + 7) / 8)
++        return (blockSize, (0..<totalBlocks).map { map[$0 / 8] & (0x80 >> UInt8($0 % 8)) != 0 })
++    }
++
+     /// Streams a file's content through `body`: its data fork, following a hard link to its inode, and
+     /// decompressed when the file is HFS-compressed (decmpfs zlib, inline or in the resource fork).
+     public func readContents(_ r: CatalogRecord, _ body: (ArraySlice<UInt8>) throws -> Void) throws {
+@@ -545,6 +553,8 @@
  
      // MARK: - Edits
  
@@ -1874,7 +1939,32 @@
 +}
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/N45/N45NAND.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/N45/N45NAND.swift
-@@ -246,19 +246,22 @@
+@@ -182,6 +182,9 @@
+         return id
+     }
+ 
++    /// The signature of iPhone OS 2.0 and later, whose iBoot has it as "C000" plus the epoch (Restore.plist's SCEP).
++    public static func filID(epoch: Int) -> UInt32 { 0x4330_3030 | (0x30 + UInt32(epoch)) }
++
+     /// Every page besides the filesystem's: FIL id (the NAND signature `filID`), bad block tables, VFL contexts,
+     /// the FTL context block, and LBA 0-2.
+     /// `bbtMap`: the factory table carries its good-block bitmap (length at 0x34, one bit per block from 0x38, LSB first,
+@@ -227,8 +230,13 @@
+     /// volume spans, zeros included, as a restore writes the whole image. The model reads a page never
+     /// programmed as erased, and the FTL fails the read of an erased page it maps (the kernel probes the
+     /// volume's last pages, zeros in a fresh image).
++    /// With `used` (HFSPlusVolume.usedBlocks), the logical blocks no part of which the volume uses are left out: their
++    /// pages are as those of an iPhone's data partition that nothing was written to yet.
+     @discardableResult
+-    public static func write(volume: URL, out: URL, filID: UInt32, banks: Int = banks, bbtMap: Bool = false) throws -> (
++    public static func write(
++        volume: URL, out: URL, filID: UInt32, banks: Int = banks, bbtMap: Bool = false,
++        used: (blockSize: Int, isUsed: [Bool])? = nil
++    ) throws -> (
+         volume: Int, metadata: Int
+     ) {
+         let fm = FileManager.default
+@@ -246,19 +254,27 @@
          defer { try? f.close() }
          var written = 0
          for lbn in 0..<blocks {  // logical block 0 starts with the partition pages (LBA 0-2), written above
@@ -1894,6 +1984,11 @@
 +            // FileHandle.read returns an autoreleased NSData, and all of them together are the size of the volume.
 +            try autoreleasepool {
 +                let first = lbn * pagesPerSuperblock
++                if let used, lbn > 0 {
++                    let from = (first - firstLBA) * page / used.blockSize
++                    let to = min(((first - firstLBA + pagesPerSuperblock) * page - 1) / used.blockSize, used.isUsed.count - 1)
++                    if from > to || !used.isUsed[from...to].contains(true) { return }
++                }
 +                let skip = max(0, firstLBA - first)
 +                try f.seek(toOffset: UInt64((first + skip - firstLBA) * page))
 +                var data = try f.read(upToCount: (pagesPerSuperblock - skip) * page) ?? Data()
@@ -2106,7 +2201,15 @@
          }
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/N72/N72Recipe.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/N72/N72Recipe.swift
-@@ -29,6 +29,7 @@
+@@ -24,11 +24,15 @@
+ 
+ final class N72Board: Board {
+     static let models = ["8g": "MB528", "16g": "MB531", "32g": "MB533"]
++    /// The first iPhone (m68ap) from iPhone OS 2.0 on: the same system as the iPod touch 2G's, but with its own flash
++    /// (N45NAND), an IMEI, and iBoot entered directly by every version. See N45Board for iPhone OS 1.x.
++    static let iPhoneModels = ["4g": "MA501"]
+     static let kcPrefix = "/System/Library/Caches/com.apple.kernelcaches/"
+     static let mbx = "System/Library/Frameworks/OpenGLES.framework/MBXGLEngine.bundle/MBXGLEngine"
      static let openGLES = "System/Library/Frameworks/OpenGLES.framework/OpenGLES"
      static let prefs = "private/var/mobile/Library/Preferences"
      static let agentJob = "System/Library/LaunchDaemons/com.qemu.it-agent.plist"
@@ -2114,7 +2217,39 @@
      static let fstabRW = "/dev/disk0s1 / hfs rw 0 1\n"
      /// set-sound-defaults.py: the five Sounds switches of a new device.
      static var soundDefaults: [(String, [String: Any])] {
-@@ -84,7 +85,7 @@
+@@ -55,22 +59,26 @@
+     /// engine (a decrypt-wrapped NOR) keep booting with the engine their locks name.
+     public static let machine = ["aes-uid": "hardware"]
+ 
+-    let arch = "armv6", seedPrefix = "ipod2g"
++    let arch = "armv6"
++    var seedPrefix: String { iPhone ? "iphone2g" : "ipod2g" }
+     let bootStep = "Writing the identity, NOR and boot files", volumesStep = "Building the system volume",
+         keybagStep = "Booting the restore ramdisk"
+     let needsSeal = false
+-    let recipe: FirmwareEntry.Recipe, model: String, blocks: Int, dataProtection: Bool
++    let recipe: FirmwareEntry.Recipe, model: String, blocks: Int, dataProtection: Bool, iPhone: Bool
+     var helper: URL?, bootrom: URL?, ident: UnitIdentity?
+     var epoch = 0, major = 0, kcPath = "", kcMember = "", prefix = ""
+     var derived: [String: Any] = [:]
+-    var shipped: [String] { ["nor.bin", "gid-blobs.bin"] + (major >= 3 ? ["iBoot.bin"] : []) }
++    /// Whether the machine enters iBoot itself: the iPhone's has no other way, the iPod's only does from 3.0 on.
++    var direct: Bool { iPhone || major >= 3 }
++    var shipped: [String] { ["nor.bin", "gid-blobs.bin"] + (direct ? ["iBoot.bin"] : []) }
+     var itKeybag: String { SystemEdits.Helpers.name("it_keybag", arch) }
+ 
+     init(_ o: Preparer.Options) throws {
+-        guard let recipe = o.entry.recipe, let model = Self.models[recipe.storage] else {
++        iPhone = o.entry.board == "m68ap"
++        guard let recipe = o.entry.recipe, let model = (iPhone ? Self.iPhoneModels : Self.models)[recipe.storage] else {
+             throw FirmwareError(
+                 .unsupported,
+-                "\(o.entry.id): no n72 recipe for storage \(o.entry.recipe?.storage ?? "none")"
++                "\(o.entry.id): no \(o.entry.recipe?.name ?? "n72") recipe for storage \(o.entry.recipe?.storage ?? "none")"
+             )
+         }
+         self.recipe = recipe
+@@ -84,7 +92,7 @@
          helper = c.o.helper
          bootrom = Self.bootromPath(helper: helper)
          if dataProtection {
@@ -2123,7 +2258,100 @@
                  throw FirmwareError(
                      .internal,
                      "the keybag boot needs --helper (LightTouchDevice); got \(c.o.helper?.path ?? "none")"
-@@ -482,6 +483,18 @@
+@@ -118,11 +126,10 @@
+     }
+ 
+     func identity(seed: String) throws -> UnitIdentity {
+-        let ident = try UnitIdentity.synthesizeIPod(
+-            seed: seed,
+-            modelNumber: model,
+-            regionInfo: UnitIdentity.iPadRegion
+-        )
++        let ident =
++            iPhone
++            ? try UnitIdentity.synthesizeIPhone(seed: seed, modelNumber: model, regionInfo: UnitIdentity.iPadRegion)
++            : try UnitIdentity.synthesizeIPod(seed: seed, modelNumber: model, regionInfo: UnitIdentity.iPadRegion)
+         self.ident = ident
+         return ident
+     }
+@@ -147,13 +154,14 @@
+             args: FitCheck.amfiArgs.sorted().map { $0 + "=1" }.joined(separator: " ")
+         )
+         derived = [
+-            "storage_layout": "n72-generated-v1", "nand_epoch": epoch, "wrap_shsh": major >= 3,
++            "storage_layout": iPhone ? "n45-generated-v1" : "n72-generated-v1", "nand_epoch": epoch,
++            "wrap_shsh": direct,
+             "kernelcache_path": kcPath, "kernelcache_member": kcMember,
+             "kernel": Self.firstMatch(
+                 try Data(contentsOf: c.decFile("kernelcache.mach")),
+                 /Darwin Kernel Version [^\x00]+/
+             ) ?? NSNull(),
+-            "iboot": Self.firstMatch(iboot, /iBoot-[0-9.]+/) ?? "?", "direct_iboot": major >= 3
++            "iboot": Self.firstMatch(iboot, /iBoot-[0-9.]+/) ?? "?", "direct_iboot": direct
+         ]
+         prefix = "Firmware/all_flash/all_flash.\(e.board).production/"
+         let img3Members = try ipsw.names().filter { $0.hasPrefix(prefix) && $0.hasSuffix(".img3") }
+@@ -175,9 +183,9 @@
+         // it, the epoch-1 chain (iBoot-385.22, 2.1.1) unwraps only iBoot (its LLB does) and verifies the rest raw,
+         // while the epoch-2 chain (385.49, 2.2/2.2.1) unwraps every image it loads ("load_macho_image: failed to
+         // load device tree" with a raw DeviceTree). The epoch is Restore.plist SCEP, as for the NAND.
+-        let wrap = major >= 3 ? norTypes : epoch >= 2 ? norTypes.filter { $0 != "illb" } : ["ibot"]
++        let wrap = direct ? norTypes : epoch >= 2 ? norTypes.filter { $0 != "illb" } : ["ibot"]
+         derived["wrap_shsh_types"] = wrap
+-        try N72NOR.build(identity: ident, images: images, types: norTypes, wrapTypes: major >= 3 ? nil : wrap).write(
++        try N72NOR.build(identity: ident, images: images, types: norTypes, wrapTypes: direct ? nil : wrap).write(
+             to: c.file("nor.bin")
+         )
+         // Stock DFU/recovery also decrypts the restore ramdisks and boot images.
+@@ -185,7 +193,7 @@
+         let (blobs, blobNames) = try Self.gidBlobs(ipsw, entry: e)
+         derived["gid_blobs"] = blobNames
+         try blobs.write(to: c.file("gid-blobs.bin"))
+-        if major >= 3 { try iboot.write(to: c.file("iBoot.bin")) }
++        if direct { try iboot.write(to: c.file("iBoot.bin")) }
+     }
+ 
+     var volume: URL?
+@@ -234,7 +242,12 @@
+ 
+     nonisolated(nonsending) func store(_ c: Recipe.Context) async throws {
+         let volume = try self.volume.filled("the system volume")
+-        let (written, meta) = try N72NAND.write(volume: volume, blocks: blocks, epoch: epoch, out: c.nand)
++        let (written, meta) =
++            iPhone
++            ? try N45NAND.write(
++                volume: volume, out: c.nand, filID: N45NAND.filID(epoch: epoch), banks: 4, bbtMap: true,
++                used: HFSPlusVolume(volume).usedBlocks())
++            : try N72NAND.write(volume: volume, blocks: blocks, epoch: epoch, out: c.nand)
+         c.log("\(written) filesystem pages, \(meta) metadata pages generated (epoch \(epoch))")
+         try FileManager.default.removeItem(at: volume)
+     }
+@@ -266,18 +279,19 @@
+             "outputs": [
+                 "nand": ["pages": c.nandHashes.count],
+                 "nor": try Recipe.fileRecord(c, "nor.bin"),
+-                "iboot": major >= 3 ? try Recipe.fileRecord(c, "iBoot.bin") as Any : NSNull(),
++                "iboot": direct ? try Recipe.fileRecord(c, "iBoot.bin") as Any : NSNull(),
+                 "gid_blobs": try Recipe.fileRecord(c, "gid-blobs.bin")
+             ],
+             "derived": derived,
+             // 3.x+ enters its decrypted iBoot directly (the bootrom rejects a personalized LLB); 2.x runs the real
+             // bootrom -> NOR LLB -> iBoot chain and ships no iBoot.bin (ipod2g_device.py direct_iboot)
+-            "boot_strategy": major >= 3 ? "iboot" : "bootrom",
++            "boot_strategy": direct ? "iboot" : "bootrom",
+             // The BCM4325 CIS and NOR wifiaddr belong to the same unit. Older drivers
+             // obtain the card's address before downloading its firmware.
+-            "machine": Self.machine.merging([
+-                "wifi-mac": mac, "bt-mac": bt, "ecid": ecid
+-            ]) { _, card in card }
++            // The iPhone's machine also needs the epoch, which its LLB would leave in the power controller.
++            "machine": iPhone
++                ? ["wifi-mac": mac, "imei": ident["imei"] ?? "", "epoch": String(epoch)]
++                : Self.machine.merging(["wifi-mac": mac, "bt-mac": bt, "ecid": ecid]) { _, card in card }
+         ]
+     }
+ 
+@@ -482,6 +496,18 @@
              report["cydia"] = jb.cydia
              report["cydia_modes"] = jb.modes
              owners += jb.root.map { (0, $0) } + jb.mobile.map { (501, $0) }
@@ -2142,7 +2370,7 @@
          }
          if opt["appsync"] == true {  // patch-appsync-dylib.sh
              let (line, job) = try SystemEdits.installAppSync(
-@@ -504,6 +517,7 @@
+@@ -504,6 +530,7 @@
          } else {  // Older incompatible helper inputs: bake its keys into mobile’s SpringBoard preferences
              report["prefs"] = try Self.bakePrefs(v, dir: Self.prefs)
          }
@@ -2150,7 +2378,7 @@
          // install_web_proxy: the PAC, and the Wi-Fi service on the system volume's /private/var
          if opt["web_proxy"] ?? true {
              try c.fit.check(FitCheck.webProxy(fw), required: false, outcome: "kept: the PAC is unused")
-@@ -511,10 +525,27 @@
+@@ -511,10 +538,27 @@
              owners += try SystemEdits.installPAC(v, dirs: [sc]).map { (UInt32(0), $0) }
              try SystemEdits.seedPlist(v, sc + "/preferences.plist", SystemEdits.wifiProxyPrefs)
              owners.append((0, sc + "/preferences.plist"))
@@ -2178,7 +2406,7 @@
          // mkpkg.seed: the loader and the seed package; it_boot loads the package's jobs (com.qemu.it-agent), so
          // the baked copies it provides are removed. Owners after it, for only what is left.
          // On 2.x and 3.0 the package carries only the GL front end's hook.
-@@ -548,6 +579,14 @@
+@@ -548,6 +592,14 @@
  
      /// One Fit for the iPod's baked guest tools: each proven with FitCheck.loads (sbdlicon only if the helpers have it).
      static func guestToolsFit(_ fw: FitCheck.Firmware, helpers: URL) throws -> FitCheck.Fit {
@@ -2239,7 +2467,15 @@
  
      /// The board's recipe, by the entry's board and recipe name.
      @concurrent public static func create(_ o: Options, emit: @escaping @Sendable (PrepareEvent) -> Void) async throws {
-@@ -153,6 +156,33 @@
+@@ -107,6 +110,7 @@
+             case ("k48ap", "k48"), ("n81ap", "n81"), ("n90ap", "n90"), ("n88ap", "n88"), ("n18ap", "n18"):
+                 try K48Board(o)
+             case ("n72ap", "n72"): try N72Board(o)
++            case ("m68ap", "m68") where (Int(e.version.prefix { $0 != "." }) ?? 1) >= 2: try N72Board(o)
+             case ("n45ap", "n45"), ("m68ap", "m68"): try N45Board(o)
+             case ("n42ap", "n42"): try N42Board(o)
+             default:
+@@ -153,6 +157,33 @@
          var seconds: Double
      }
  
@@ -2273,7 +2509,7 @@
      static func esc(_ p: URL) -> String { p.path.replacingOccurrences(of: ",", with: ",,") }
  
      /// One `LightTouchDevice` oneshot boot of `argv` (which routes -serial to `serial`). `powerdown`: the guest is asked
-@@ -174,6 +204,31 @@
+@@ -174,6 +205,31 @@
          log: (String) -> Void,
          during: (@Sendable () throws -> Void)? = nil
      ) throws -> (OneShot, String) {
@@ -2305,7 +2541,7 @@
          var config: [String: Any] = [
              "boot": ["argv": argv, "environment": [String: String](), "machine": machine],
              "serialLog": serial.path, "timeout": timeout
-@@ -344,25 +399,20 @@
+@@ -344,25 +400,20 @@
          return out
      }
  
@@ -3616,6 +3852,62 @@
      }
  
      /// One machine's facts; nil when the helper can't list them (no emulator library), or for a board it lacks.
+--- a/Packages/HostRuntime/Sources/HostRuntime/MachineOptions.swift
++++ b/Packages/HostRuntime/Sources/HostRuntime/MachineOptions.swift
+@@ -88,6 +88,7 @@
+         "aux-ram-share",
+         "baseband",
+         "boot",
++        "boot-args",
+         "bootrom",
+         "confidential-guest-support",
+         "display-sleeping",
+@@ -95,7 +96,9 @@
+         "dtb",
+         "dump-guest-core",
+         "dumpdtb",
++        "epoch",
+         "firmware",
++        "gid-blobs",
+         "gl-renderer",
+         "gles-contexts",
+         "gles-debug",
+@@ -129,7 +132,7 @@
+         "usb-wrangler-quirk",
+         "wifi",
+         "wifi-mac",
+-        "x-change-vmfd-on-reset"
++        "x-change-vmfd-on-reset",
+     ],
+     "n18ap": [
+         "agent-cancel",
+@@ -255,6 +258,7 @@
+         "append",
+         "aux-ram-share",
+         "boot",
++        "boot-args",
+         "bootrom",
+         "confidential-guest-support",
+         "display-sleeping",
+@@ -262,7 +266,9 @@
+         "dtb",
+         "dump-guest-core",
+         "dumpdtb",
++        "epoch",
+         "firmware",
++        "gid-blobs",
+         "gl-renderer",
+         "gles-contexts",
+         "gles-debug",
+@@ -294,7 +300,7 @@
+         "usb-wrangler-quirk",
+         "wifi",
+         "wifi-mac",
+-        "x-change-vmfd-on-reset"
++        "x-change-vmfd-on-reset",
+     ],
+     "n72ap": [
+         "accel-orientation",
 --- a/Packages/HostRuntime/Sources/HostRuntime/NoProcess.swift
 +++ b/Packages/HostRuntime/Sources/HostRuntime/NoProcess.swift
 @@ -0,0 +1,20 @@
@@ -3639,6 +3931,31 @@
 +        func terminate() {}
 +    }
 +#endif
+--- a/Packages/HostRuntime/Sources/HostRuntime/PreparedDeviceBoot.swift
++++ b/Packages/HostRuntime/Sources/HostRuntime/PreparedDeviceBoot.swift
+@@ -80,7 +80,10 @@
+             overlay: overlay,
+             bootrom: bootrom,
+             strategy: strategy,
+-            gidBlobs: board.soc == .s5l8900 ? nil : base.appendingPathComponent("gid-blobs.bin").path,
++            // The first iPhone only has these from iPhone OS 2.0 on.
++            gidBlobs: board.soc == .s5l8900 && !FileManager.default.fileExists(
++                atPath: base.appendingPathComponent("gid-blobs.bin").path)
++                ? nil : base.appendingPathComponent("gid-blobs.bin").path,
+             dieID: unitDieID,
+             machine: (lock?.machineOptions(base: base) ?? [:]).merging(
+                 (panel.map { ["panel": $0] } ?? [:])
+@@ -354,7 +357,9 @@
+                     usbAddress: usbAddress,
+                     wifi: wifi,
+                     guestPackage: guestPackage,
+-                    machineOptions: machine
++                    // iPhone OS 1 has its boot arguments in nor.bin.
++                    machineOptions: machine.merging(
++                        gidBlobs.map { ["gid-blobs": $0, "boot-args": bootArgs] } ?? [:]) { $1 }
+                 ),
+                 hardware: hardware,
+                 serial: serial,
 --- a/Packages/HostRuntime/Tests/HostRuntimeTests/CarrierSettingsTests.swift
 +++ b/Packages/HostRuntime/Tests/HostRuntimeTests/CarrierSettingsTests.swift
 @@ -4,16 +4,16 @@

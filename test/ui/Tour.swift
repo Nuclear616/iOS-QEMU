@@ -57,6 +57,11 @@ final class Tour: XCTestCase {
         XCTFail("\(version) is not ready.")
     }
 
+    /// The row of a device's page that leads to its files. A row is one button, whose name has all that the row says.
+    private var allFiles: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'All Files'")).firstMatch
+    }
+
     /// Changes files of an iPhone with iPhone OS 1.0, and looks for the changes when its disk is read again. See tour.sh.
     func testFiles() throws {
         continueAfterFailure = false
@@ -70,9 +75,9 @@ final class Tour: XCTestCase {
         waitForStart(version)
         picture("Files 0 Home")
         visible("Apps and files of iPhone OS 1.0").tap()
-        XCTAssertTrue(app.staticTexts["All Files"].firstMatch.waitForExistence(timeout: 60))
+        XCTAssertTrue(allFiles.waitForExistence(timeout: 60))
         picture("Files 1 Device")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'All Files'")).firstMatch.tap()
+        allFiles.tap()
         open("etc")
         XCTAssertTrue(row("hosts").waitForExistence(timeout: 20), "A link to a folder")
         picture("Files 2 Folder")
@@ -105,14 +110,14 @@ final class Tour: XCTestCase {
         picture("Files 5 Changed")
         app.buttons["Save Changes"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Save Changes"].firstMatch.waitForNonExistence(timeout: 120))
-        XCTAssertTrue(app.staticTexts["All Files"].firstMatch.waitForExistence(timeout: 60))
+        XCTAssertTrue(allFiles.waitForExistence(timeout: 60))
         picture("Files 6 Saved")
         app.buttons["Done"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Start " + version].firstMatch.waitForExistence(timeout: 20))
         // What was saved is there when the disk is read again.
         visible("Apps and files of iPhone OS 1.0").tap()
-        XCTAssertTrue(app.staticTexts["All Files"].firstMatch.waitForExistence(timeout: 60))
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'All Files'")).firstMatch.tap()
+        XCTAssertTrue(allFiles.waitForExistence(timeout: 60))
+        allFiles.tap()
         open("etc")
         XCTAssertTrue(row("made").waitForExistence(timeout: 20))
         open("hosts")

@@ -69,100 +69,140 @@
    {
     "version": "2.0",
     "build": "5A345",
-    "status": "planned",
+    "status": "untested",
     "prerelease": "gm 1"
    },
    {
     "version": "2.0",
     "build": "5A347",
-    "status": "planned"
+    "status": "runs",
+    "id": "m68ap-5A347",
+    "setup": "download",
+    "size": 228768637,
+    "tried": true
    },
    {
     "version": "2.0.1",
     "build": "5B108",
-    "status": "planned"
+    "status": "runs",
+    "id": "m68ap-5B108",
+    "setup": "download",
+    "size": 254048068,
+    "tried": true
    },
    {
     "version": "2.1",
     "build": "5F136",
-    "status": "planned"
+    "status": "runs",
+    "id": "m68ap-5F136",
+    "setup": "download",
+    "size": 242171241,
+    "tried": true
    },
    {
     "version": "2.2",
     "build": "5G77",
-    "status": "planned"
+    "status": "runs",
+    "id": "m68ap-5G77",
+    "setup": "download",
+    "size": 257576980,
+    "tried": true
    },
    {
     "version": "2.2.1",
     "build": "5H11",
-    "status": "planned"
+    "status": "runs",
+    "id": "m68ap-5H11",
+    "setup": "download",
+    "size": 257593705,
+    "tried": true
    },
    {
     "version": "3.0",
     "build": "7A259g",
-    "status": "planned",
+    "status": "untested",
     "prerelease": "beta 2"
    },
    {
     "version": "3.0",
     "build": "7A280f",
-    "status": "planned",
+    "status": "untested",
     "prerelease": "beta 3"
    },
    {
     "version": "3.0",
     "build": "7A300g",
-    "status": "planned",
+    "status": "untested",
     "prerelease": "beta 4"
    },
    {
     "version": "3.0",
     "build": "7A312g",
-    "status": "planned",
+    "status": "untested",
     "prerelease": "beta 5"
    },
    {
     "version": "3.0",
     "build": "7A341",
-    "status": "planned"
+    "status": "runs",
+    "id": "m68ap-7A341",
+    "setup": "download",
+    "size": 240394111,
+    "tried": true
    },
    {
     "version": "3.0.1",
     "build": "7A400",
-    "status": "planned"
+    "status": "runs",
+    "id": "m68ap-7A400",
+    "setup": "download",
+    "size": 240439502,
+    "tried": true
    },
    {
     "version": "3.1",
     "build": "7C97d",
-    "status": "planned",
+    "status": "untested",
     "prerelease": "beta 1"
    },
    {
     "version": "3.1",
     "build": "7C106c",
-    "status": "planned",
+    "status": "untested",
     "prerelease": "beta 2"
    },
    {
     "version": "3.1",
     "build": "7C116a",
-    "status": "planned",
+    "status": "untested",
     "prerelease": "beta 3"
    },
    {
     "version": "3.1",
     "build": "7C144",
-    "status": "planned"
+    "status": "runs",
+    "id": "m68ap-7C144",
+    "setup": "download",
+    "size": 252536460,
+    "tried": true
    },
    {
     "version": "3.1.2",
     "build": "7D11",
-    "status": "planned"
+    "status": "runs",
+    "id": "m68ap-7D11",
+    "setup": "download",
+    "size": 252515888,
+    "tried": true
    },
    {
     "version": "3.1.3",
     "build": "7E18",
-    "status": "planned"
+    "status": "runs",
+    "id": "m68ap-7E18",
+    "setup": "download",
+    "size": 238319275,
+    "tried": true
    }
   ]
  },

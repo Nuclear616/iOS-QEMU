@@ -1,0 +1,352 @@
+From: iOS QEMU
+Subject: [PATCH] ipod-touch-1g: run iPhone OS 2.0 to 3.1.3 on the iPhone
+
+The first iPhone's machine started iPhone OS 1 only. From 2.0 on the firmware comes as signed and encrypted IMG3 files,
+and the kernel uses more of the chip. With the units' keys table ("gid-blobs", as on the iPod touch 2G) the machine now:
+
+- has the PKE unit (0x3D000000), which iBoot checks the files' signatures with, and a chip of security domain 1;
+- runs the AES engine as the later kernels and iBoots use it. This chip takes a custom key and every IV as big-endian
+  words ("swapped-keys"), and iBoot-596 (3.0) starts an operation through register 0x70;
+- connects the interrupts of the AES and SHA-1 units. The kernel waits for the latter with every code signature
+  it checks: without it the first programs of the system stood still;
+- passes boot arguments ("boot-args") as the iPod touch 2G's machine does; iBoot-320 (2.0) loads the format in
+  another order;
+- takes the security epoch as a property ("epoch"), where the image does not tell it.
+
+The Wi-Fi chip answers registers 0x80fc and 0x80fd, where the driver from 2.0 on looks up the length of a waiting packet.
+
+--- a/hw/arm/ipod_touch_1g.c
++++ b/hw/arm/ipod_touch_1g.c
+@@ -53,6 +53,7 @@
+ #include "hw/arm/guest-services/gles.h"
+ #include "hw/arm/ipod_touch_aes.h"
+ #include "hw/arm/ipod_touch_sha1.h"
++#include "hw/arm/ipod_touch_pke.h"
+ #include "hw/arm/ipod_touch_buttons.h"
+ #include "hw/arm/ipod_touch_pcf50633_pmu.h"
+ #include "hw/arm/it_iboot.h"
+@@ -382,6 +383,33 @@
+ }
+ 
+ /* Re-staged on every reset, so a warm reboot enters the same iBoot. */
++/*
++ * The kernel's command line. A release iBoot formats an empty one with "%s " (it_iboot_find_boot_args_format, as on
++ * the 2G); here that format is replaced by the arguments themselves, which stay in the window of the LLB that isn't
++ * run. iPhone OS 1.x takes its command line from the NOR's nvram instead.
++ */
++#define N45_BOOT_ARGS_BASE  (N45_LLB_BASE + 0x800)
++#define N45_BOOT_ARGS_SIZE  0x100
++
++static void n45_pass_boot_args(IPodTouch1GMachineState *s, size_t iboot_size)
++{
++    g_autofree uint8_t *image = NULL;
++    uint32_t slot, command_line;
++
++    if (!s->boot_args || !*s->boot_args) {
++        return;
++    }
++    image = g_malloc(iboot_size);
++    address_space_read(s->nsas, N45_IBOOT_BASE, MEMTXATTRS_UNSPECIFIED, image, iboot_size);
++    slot = it_iboot_find_boot_args_format(image, iboot_size, N45_IBOOT_BASE, &command_line);
++    if (!slot) {
++        warn_report_once("boot-args: this iBoot's command-line format was not found; the kernel starts without them");
++        return;
++    }
++    address_space_write(s->nsas, N45_BOOT_ARGS_BASE, MEMTXATTRS_UNSPECIFIED, s->boot_args, strlen(s->boot_args) + 1);
++    n45_write32(s, slot, N45_BOOT_ARGS_BASE);
++}
++
+ static void n45_stage_boot_chain(IPodTouch1GMachineState *s)
+ {
+     n45_stage(s, "bootrom", s->bootrom_path, N45_VROM_BASE, N45_VROM_SIZE);
+@@ -393,12 +421,17 @@
+      * staged image, as the 2G's direct-iboot does (it_iboot.c).
+      */
+     s->sysic->epoch = it_iboot_epoch(s->nsas, N45_IBOOT_BASE, iboot);
++    if (s->epoch) {
++        s->sysic->epoch = s->epoch;
++    }
+     if (!s->sysic->epoch && n45_iboot_checks_epoch(s, iboot)) {
+         warn_report_once("%s: no security epoch found in iBoot '%s'; "
+                          "iBoot will panic \"Epoch Mismatch\"",
+                          object_get_typename(qdev_get_machine()), s->iboot_path);
+     }
+ 
++    n45_pass_boot_args(s, iboot);
++
+     /* Point the ROM's two 8900 jump-table slots at the LLB-window stubs. */
+     n45_write32(s, N45_VROM_JT_8900_VERIFY, N45_LLB_BASE + 0x80);
+     n45_write32(s, N45_VROM_JT_8900_DECRYPT, N45_LLB_BASE + 0x100);
+@@ -1014,11 +1047,21 @@
+     /* AES, SHA1 */
+     dev = qdev_new("ipodtouch.aes");
+     qdev_prop_set_uint32(dev, "addr-offset", 0x80000000);
+-    qdev_prop_set_bit(dev, "s5l8900-compat", true);
++    qdev_prop_set_bit(dev, "s5l8900-compat", !s->gid_blobs);
++    qdev_prop_set_bit(dev, "swapped-keys", true);
+     memory_region_add_subregion(sysmem, N45_AES_BASE, &IPOD_TOUCH_AES(dev)->iomem);
+     sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
++    sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, n45_irq(s, N45_AES_IRQ));
+     dev = qdev_new("ipodtouch.sha1");
+-    memory_region_add_subregion(sysmem, N45_SHA1_BASE, &IPOD_TOUCH_SHA1(dev)->iomem);
++    IPodTouchSHA1State *sha1 = IPOD_TOUCH_SHA1(dev);
++    memory_region_add_subregion(sysmem, N45_SHA1_BASE, &sha1->iomem);
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
++    sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, n45_irq(s, N45_SHA1_IRQ));
++
++    /* PKE: iBoot checks the signatures of the IMG3 files of 2.0 and later with it */
++    dev = qdev_new("ipodtouch.pke");
++    IPOD_TOUCH_PKE(dev)->sha1 = sha1;
++    memory_region_add_subregion(sysmem, N45_PKE_BASE, &IPOD_TOUCH_PKE(dev)->iomem);
+     sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+ 
+     /* 8900 engine hook */
+@@ -1194,8 +1237,13 @@
+ 
+     /* chip id: revision 2 */
+     dev = qdev_new("ipodtouch.chipid");
++    /*
++     * The iBoots of 2.0 and later (IMG3) take Apple's images only from security domain 1 (word2 bit 8). The
++     * production fuse (word1 bit 5) stays clear, as on the iPod touch 2G's machine: the kernel listens to boot
++     * arguments only on a development unit.
++     */
+     qdev_prop_set_uint32(dev, "word1", 0x2 << 24);
+-    qdev_prop_set_uint32(dev, "word2", 0);
++    qdev_prop_set_uint32(dev, "word2", s->gid_blobs ? 1 << 8 : 0);
+     memory_region_add_subregion(sysmem, N45_CHIPID_BASE, &IPOD_TOUCH_CHIPID(dev)->iomem);
+     sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+ 
+@@ -1246,6 +1294,63 @@
+ N45_STR_PROP(usb_tcp_addr)
+ N45_STR_PROP(wifi_mac)
+ 
++static char *n45_get_gid_blobs(Object *obj, Error **errp)
++{
++    return g_strdup(IPOD_TOUCH_1G_MACHINE(obj)->gid_blobs);
++}
++
++/*
++ * From 2.0 on, the images are IMG3 files, whose keys iBoot has the AES engine unwrap: the 2G's table for that (see
++ * its gid-blobs and aes-uid=hardware). Without it, the engine works as devos50's NOR for 1.x needs it.
++ */
++static void n45_set_gid_blobs(Object *obj, const char *value, Error **errp)
++{
++    IPodTouch1GMachineState *s = IPOD_TOUCH_1G_MACHINE(obj);
++    g_autofree char *data = NULL;
++    g_autoptr(GError) error = NULL;
++    gsize size;
++
++    if (!g_file_get_contents(value, &data, &size, &error)) {
++        error_setg(errp, "gid-blobs: cannot read '%s': %s", value, error->message);
++        return;
++    }
++    if (!ipod_touch_aes_set_gid_blobs((const uint8_t *)data, size)) {
++        error_setg(errp, "gid-blobs: '%s' is not a list of 64-byte KBAG || IV-key records", value);
++        return;
++    }
++    ipod_touch_aes_set_uid_engine(true);
++    ipod_touch_aes_set_mode_readback(true);
++    g_free(s->gid_blobs);
++    s->gid_blobs = g_strdup(value);
++}
++
++static char *n45_get_boot_args(Object *obj, Error **errp)
++{
++    return g_strdup(IPOD_TOUCH_1G_MACHINE(obj)->boot_args);
++}
++
++static void n45_set_boot_args(Object *obj, const char *value, Error **errp)
++{
++    IPodTouch1GMachineState *s = IPOD_TOUCH_1G_MACHINE(obj);
++
++    if (strlen(value) >= N45_BOOT_ARGS_SIZE || strchr(value, '%')) {
++        error_setg(errp, "boot-args: over %d characters, or with a '%%'", N45_BOOT_ARGS_SIZE - 1);
++        return;
++    }
++    g_free(s->boot_args);
++    s->boot_args = g_strdup(value);
++}
++
++static void n45_get_epoch(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
++{
++    visit_type_uint32(v, name, &IPOD_TOUCH_1G_MACHINE(obj)->epoch, errp);
++}
++
++static void n45_set_epoch(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
++{
++    visit_type_uint32(v, name, &IPOD_TOUCH_1G_MACHINE(obj)->epoch, errp);
++}
++
+ static void n45_get_usb_wrangler_quirk(Object *obj, Visitor *v, const char *name,
+                                        void *opaque, Error **errp)
+ {
+@@ -1411,6 +1516,15 @@
+     object_class_property_set_description(klass, "bootrom", "S5L8900 bootrom (64 KiB, staged at 0x20000000)");
+     object_class_property_add_str(klass, "iboot", n45_get_iboot_path, n45_set_iboot_path);
+     object_class_property_set_description(klass, "iboot", "decrypted iBoot-204 (entered at 0x18000000)");
++    object_class_property_add_str(klass, "gid-blobs", n45_get_gid_blobs, n45_set_gid_blobs);
++    object_class_property_set_description(klass, "gid-blobs",
++        "the KBAGs of iPhone OS 2 and later, 64-byte records: KBAG, then IV || key; unset for 1.x");
++    object_class_property_add_str(klass, "boot-args", n45_get_boot_args, n45_set_boot_args);
++    object_class_property_set_description(klass, "boot-args",
++        "the kernel command line iPhone OS 2 and later get from iBoot; 1.x has it in the NOR's nvram");
++    object_class_property_add(klass, "epoch", "uint32", n45_get_epoch, n45_set_epoch, NULL, NULL);
++    object_class_property_set_description(klass, "epoch",
++        "the security epoch the LLB would latch (Restore.plist SCEP); 0 (default) = the one compiled into iBoot 1.x");
+     object_class_property_add_str(klass, "nand", n45_get_nand_path, n45_set_nand_path);
+     object_class_property_set_description(klass, "nand", "NAND directory: an image store (geometry.json, cs<N>.pages) or bank<N>/<page>.page");
+     object_class_property_add_str(klass, "nand-overlay", n45_get_nand_overlay, n45_set_nand_overlay);
+--- a/hw/arm/ipod_touch_aes.c
++++ b/hw/arm/ipod_touch_aes.c
+@@ -475,8 +475,13 @@
+ {
+     static const unsigned bits[4] = { 128, 192, 256, 128 };
+     unsigned kb = bits[(s->operation >> 4) & 3];
+-    const uint8_t *key = (const uint8_t *)s->custkey + 32 - kb / 8;
++    uint32_t words[8];
++    const uint8_t *key = (const uint8_t *)words + 32 - kb / 8;
+ 
++    memcpy(words, s->custkey, sizeof(words));
++    for (int i = 0; i < 8 && s->swapped_keys && s->keytype == AESCustom; i++) {
++        words[i] = bswap32(words[i]);
++    }
+     if (s->operation & 1) {
+         AES_set_encrypt_key(key, kb, &s->decryptKey);
+     } else {
+@@ -515,8 +520,14 @@
+     uint32_t out_addr = s->inaddr, out_len = segmented ? s->outsize : s->insize;
+ 
+     if (go == 1 || !s->streaming) {
++        uint32_t iv[4];
++
+         aes_custom_load(s);
+-        memcpy(s->chain_iv, s->ivec, 16);
++        memcpy(iv, s->ivec, sizeof(iv));
++        for (int i = 0; i < 4 && s->swapped_keys; i++) {
++            iv[i] = bswap32(iv[i]);
++        }
++        memcpy(s->chain_iv, iv, sizeof(iv));
+         s->remaining = s->insize;
+         s->in_fill = s->out_left = 0;
+         s->streaming = true;
+@@ -671,6 +682,12 @@
+     // fprintf(stderr, "%s: offset 0x%08x value 0x%08x\n", __FUNCTION__, offset, value);
+ 
+     switch(offset) {
++        case AES_START:
++            if (!aesop->swapped_keys || !(value & 2)) {
++                break;
++            }
++            value = 1;
++            /* fall through */
+         case AES_GO:
+             if (aesop->s5l8900_compat) {
+                 aes_s5l8900_compat_go(aesop);
+@@ -981,6 +998,7 @@
+     /* Bus address the engine sees minus the CPU's: 0x80000000 on the S5L8900. */
+     DEFINE_PROP_UINT32("addr-offset", IPodTouchAESState, addr_offset, 0),
+     DEFINE_PROP_BOOL("s5l8900-compat", IPodTouchAESState, s5l8900_compat, false),
++    DEFINE_PROP_BOOL("swapped-keys", IPodTouchAESState, swapped_keys, false),
+ };
+ 
+ static void ipod_touch_aes_class_init(ObjectClass *klass, const void *data)
+--- a/hw/arm/it_iboot.c
++++ b/hw/arm/it_iboot.c
+@@ -208,8 +208,10 @@
+     }
+     for (size_t i = 0; i + 16 <= size; i += 2) {
+         uint16_t buffer_load = iboot_u16(image + i);
+-        uint16_t format_load = iboot_u16(image + i + 2);
+-        size_t j = i + 4, end = i + 16 < size - 6 ? i + 16 : size - 6;
++        size_t j = i + 2, end = i + 16 < size - 6 ? i + 16 : size - 6;
++        /* iBoot-320 (2.0) has the movs r1, #0x80 below between the two loads. */
++        size_t format_at = iboot_u16(image + j) == 0x2180 ? i + 4 : i + 2;
++        uint16_t format_load = iboot_u16(image + format_at);
+ 
+         /* ldr rN, =commandLine; ldr r2, ="%s " */
+         if ((buffer_load & 0xf800) != 0x4800 || (format_load & 0xff00) != 0x4a00) {
+@@ -234,7 +236,7 @@
+             (iboot_u16(image + bl + 2) & 0xf800) != 0xf800) {
+             continue;
+         }
+-        size_t bp = iboot_ldr_slot(i, buffer_load), fp = iboot_ldr_slot(i + 2, format_load);
++        size_t bp = iboot_ldr_slot(i, buffer_load), fp = iboot_ldr_slot(format_at, format_load);
+         if (bp > size - 4 || fp > size - 4) {
+             continue;
+         }
+--- a/hw/arm/mrvl8686.c
++++ b/hw/arm/mrvl8686.c
+@@ -398,6 +398,11 @@
+         return c->scratch >> 8;
+     case MRVL_REG_SCRATCH_ERR:
+         return c->scratch_err;
++    case MRVL_REG_RX_UNIT:
++        return MRVL_RX_UNIT;
++    case MRVL_REG_RX_LEN:
++        return c->stage == MRVL_STAGE_FIRMWARE && c->upq_count ?
++               (c->upq_len[c->upq_head] + (1 << MRVL_RX_UNIT) - 1) >> MRVL_RX_UNIT : 0;
+     default:
+         return 0;
+     }
+--- a/include/hw/arm/ipod_touch_1g.h
++++ b/include/hw/arm/ipod_touch_1g.h
+@@ -50,6 +50,8 @@
+ #define N45_TVOUT_SDO_IRQ   0x1E
+ #define N45_ADM_IRQ         0x25
+ #define N45_TVOUT_MIXER_IRQ 0x26
++#define N45_AES_IRQ         0x27    /* the DT aes and sha1 nodes */
++#define N45_SHA1_IRQ        0x28
+ #define N45_SDIO_IRQ        0x2A    /* the DT sdio node */
+ #define N45_NAND_ECC_IRQ    0x2B
+ /* GPIO interrupt groups 0..6 */
+@@ -124,6 +126,7 @@
+ #define N45_NOR_BASE          0x24000000
+ #define N45_NOR_SIZE          0x00100000
+ #define N45_SHA1_BASE         0x38000000
++#define N45_PKE_BASE          0x3D000000
+ #define N45_CLOCK0_BASE       0x38100000
+ #define N45_DMAC0_BASE        0x38200000
+ #define N45_USBOTG_BASE       0x38400000
+@@ -209,6 +212,9 @@
+ 
+     /* guest services: the GL bridge (QC_GLES*) and guest-package delivery, on the QEMU_CALL cp15 register */
+     GuestPackage pkg;
++    char *boot_args;                 /* "boot-args": iPhone OS 2 and later */
++    uint32_t epoch;                  /* "epoch"; 0 = read off iBoot */
++    char *gid_blobs;                 /* "gid-blobs": the IMG3 key blobs of iPhone OS 2 and later; unset = 1.x */
+     bool gles_debug;
+     bool wifi;                       /* the Marvell 88W8686 on the SDIO bus (default on) */
+     char *wifi_mac;                  /* the card's EEPROM MAC ("wifi-mac", the unit identity's) */
+--- a/include/hw/arm/ipod_touch_aes.h
++++ b/include/hw/arm/ipod_touch_aes.h
+@@ -31,6 +31,7 @@
+ #define AES_SIZE3 0x34
+ #define AES_KEY_REG 0x4C
+ #define AES_TYPE 0x6C
++#define AES_START 0x70       /* S5L8900, 3.0 (iBoot-596): 2 starts the operation, in place of GO */
+ #define AES_IV_REG 0x74
+ #define AES_KEYSIZE 0x20
+ #define AES_IVSIZE 0x10
+@@ -75,6 +76,7 @@
+ 	uint32_t keytype;
+ 	uint32_t addr_offset;          /* "addr-offset" property */
+ 	bool s5l8900_compat;           /* "s5l8900-compat" property, see aes_s5l8900_compat_go */
++	bool swapped_keys;             /* "swapped-keys" property: the S5L8900 takes keys and IVs as big-endian words */
+ 	uint32_t compat_keylen_writes;
+ 	uint32_t compat_op;
+ 	uint32_t status;
+--- a/include/hw/arm/mrvl8686.h
++++ b/include/hw/arm/mrvl8686.h
+@@ -30,6 +30,12 @@
+ #define MRVL_REG_CARD_STATUS    0x20
+ #define MRVL_REG_SCRATCH        0x34    /* two bytes: FIRMWARE_OK, else upload length */
+ #define MRVL_REG_SCRATCH_ERR    0x36    /* the helper's EEPROM read status (0xe0: error) */
++/* What the drivers of iPhone OS 2 and later read instead of the scratch register, once the firmware runs: the unit of
++ * packet lengths (a shift) when they start, and the waiting packet's length in it at each interrupt. The 88W8688 has
++ * the same pair at 0x43 and 0x42 (Linux's libertas, if_sdio_read_rx_unit and if_sdio_read_rx_len). */
++#define MRVL_REG_RX_UNIT     0x80fc
++#define MRVL_REG_RX_LEN      0x80fd
++#define MRVL_RX_UNIT         4
+ 
+ #define MRVL_IOPORT             0x10000
+ 

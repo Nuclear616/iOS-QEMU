@@ -27,7 +27,8 @@ NAMES = {
 STATUS = {"available": "runs", "experimental": "runs", "untested": "untested", "coming_soon": "planned"}
 # These were set up and started with this app's files, see engine/lighttouch/test
 TRIED = {"n72ap-5H11a", "n18ap-7E18", "n88ap-7E18", "n45ap-4B1", "m68ap-1A543a", "m68ap-1C25", "m68ap-1C28",
-         "m68ap-3A109a", "m68ap-3B48b", "m68ap-4A93", "m68ap-4A102", "k48ap-7B500",
+         "m68ap-3A109a", "m68ap-3B48b", "m68ap-4A93", "m68ap-4A102", "m68ap-5A347", "m68ap-5B108", "m68ap-5F136", "m68ap-5G77",
+         "m68ap-5H11", "m68ap-7A341", "m68ap-7A400", "m68ap-7C144", "m68ap-7D11", "m68ap-7E18", "k48ap-7B500",
          "n81ap-9B206", "n81ap-10B500", "n72ap-8C148", "n90ap-10B329", "n90ap-11D257",
          "n42ap-12A365", "n42ap-12D508", "n42ap-12H321", "n42ap-13A344", "n42ap-13B143", "n42ap-13D15", "n42ap-13G36", "n42ap-14G61"}
 
