@@ -1,0 +1,48 @@
+From: iOS QEMU
+Subject: [PATCH] slirp: do not go round in circles with a closed connection
+
+When the other end of a connection is closed and the guest still sends something, slirp has to write that, but poll()
+reports that socket as hung up each time. slirp then read its end once more, and never came to the write that fails and
+ends the connection. If the guest had closed its side too, this went on until the emulator quit, with one processor busy
+and the lock taken that the emulated processor needs.
+
+It happens with every web server that ends a kept connection: the guest answers with a last message of its own. iOS
+6.1.3 with nothing opened got there about a minute after its start.
+
+--- a/subprojects/packagefiles/libslirp-closed-sockets.patch
++++ b/subprojects/packagefiles/libslirp-closed-sockets.patch
+@@ -0,0 +1,23 @@
++--- a/src/slirp.c
+++++ b/src/slirp.c
++@@ -1203,6 +1203,20 @@
++                 continue;
++             }
++ 
+++            /*
+++             * Once the end was read, nothing more comes, but a socket whose
+++             * other end is closed reports that each time. What is left is to
+++             * write, which fails and ends the connection. On some systems, a
+++             * closed socket does not count as writable.
+++             */
+++            if (so->so_state & SS_FCANTRCVMORE) {
+++                if ((revents & (SLIRP_POLL_HUP | SLIRP_POLL_ERR)) &&
+++                    so->so_rcv.sb_cc) {
+++                    revents |= SLIRP_POLL_OUT;
+++                }
+++                revents &= SLIRP_POLL_OUT;
+++            }
+++
++ #ifndef __APPLE__
++             /*
++              * Check for URG data
+--- a/subprojects/slirp.wrap
++++ b/subprojects/slirp.wrap
+@@ -1,7 +1,7 @@
+ [wrap-git]
+ url = https://gitlab.freedesktop.org/slirp/libslirp.git
+ revision = d09dc9a70360ee7838acccbd234ab83f3b9b37a5
+-diff_files = libslirp-set-restricted.patch, libslirp-guestfwd-connector.patch, libslirp-restricted-dns.patch
++diff_files = libslirp-set-restricted.patch, libslirp-guestfwd-connector.patch, libslirp-restricted-dns.patch, libslirp-closed-sockets.patch
+ 
+ [provide]
+ slirp = libslirp_libdep

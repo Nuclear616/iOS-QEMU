@@ -52,7 +52,7 @@ QEMU cannot be initialized twice, as it never releases all that it has. So both 
 
 ## Devices and versions
 
-The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touch 2G, with Cydia, 8 GB and current certificates. Much of this file is about that one. The app does not offer the iPod touches any more, but those that someone already has still work, and stay on the Home page until they get deleted. The other is [the emulator](https://github.com/samhenrigold/qemu-ios) of [Light Touch](https://github.com/samhenrigold/LightTouchMac) by Sam Henri Gold. It runs everything else on the **iOS Versions** page: from the first iPhone with iPhone OS 1.0 to 1.1.4 to the iPhone 3GS, the iPhone 4 and the iPad, and iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 on the iPhone 5.
+The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touch 2G, with Cydia, 8 GB and current certificates. Much of this file is about that one. The app does not offer the iPod touches any more, but those that someone already has still work, and stay on the Home page until they get deleted. The other is [the emulator](https://github.com/samhenrigold/qemu-ios) of [Light Touch](https://github.com/samhenrigold/LightTouchMac) by Sam Henri Gold. It runs everything else on the **iOS Versions** page: from the first iPhone with iPhone OS 1.0 to 3.1.3 (all but 2.0.2) to the iPhone 3GS, the iPhone 4 and the iPad, and iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 on the iPhone 5.
 
 **Get** downloads the firmware from Apple, checks it, and turns it into a device on the iPhone itself, with Light Touch's converter. Where Apple does not offer a version, **Open** takes the file from you. Versions from 4.0 start once during that, to create the keys for their data, so they need JIT then. An iPhone runs all devices but the iPad, which needs an iPad.
 
@@ -74,7 +74,7 @@ The folder button next to a device, and the one above the screen of a running iP
 
 The devices up to the iPhone 4 and the iPad have to be shut down for that, as the app then changes their disk itself (`Sources/DiskAccess.swift`, and the converter's own code for the file system). The iPhone 5 has to run, and a small program in it does the work (`Sources/GuestAgent.swift`, `engine/lighttouch/guest`), so one that was set up before version 0.16 has to be set up again.
 
-Apps have to fit the device: they name the oldest version that they run on, and the app says so if the device is older. iPhone OS 1 only takes apps that were made for it. Apps that are still encrypted, as the App Store delivers them, are refused. Opening an imported app was tried on 4.2.1, 5.1.1 and 8.4.1. `test/app` builds the app for these tests.
+Apps have to fit the device: they name the oldest version that they run on, and the app says so if the device is older. iPhone OS 1 only takes apps that were made for it. iPhone OS 2 opens an app that the store did not sign only from the folder of the system's own apps, so it goes there. Apps that are still encrypted, as the App Store delivers them, are refused. Opening an imported app was tried on 2.2.1, 3.1.3, 4.2.1, 5.1.1, 6.1.3, 8.4.1 and 10.3.4. `test/app` builds the app for these tests, and `.github/workflows/test-app.yml` also [one by somebody else](https://github.com/ios6-apps/ios6-redditreader), which reads Reddit on iOS 6.
 
 ## Cydia
 
@@ -98,7 +98,7 @@ The devices of Light Touch's emulator know that network from when they are set u
 
 `engine/patches/0009-ipod-touch-emulate-the-wi-fi-chip.patch` emulates the BCM4325 chip for Apple's own driver.
 
-Secure connections work with current certificates, although iPhone OS 2.1.1 only knows TLS 1.0 and SHA-1. The emulator ends the guest's connections to the HTTPS, SMTPS, IMAPS and POP3S ports itself, and connects to the actual server with up to TLS 1.3 (`engine/modern-tls`, with Mbed TLS 3.6). It checks that server's certificate against Mozilla's root certificates of the day that the app was built, and shows the guest a certificate from an authority that it created for this guest only. Its key stays in the app. If the server's certificate is not valid, the guest warns about it as usual. Connections to a bare address, and those that become secure later (STARTTLS), do not get this.
+Secure connections work with current certificates, although iPhone OS 2.1.1 only knows TLS 1.0 and SHA-1. The emulator ends the guest's connections to the HTTPS, SMTPS, IMAPS and POP3S ports itself, and connects to the actual server with up to TLS 1.3 (`engine/modern-tls`, with Mbed TLS 3.6). It checks that server's certificate against Mozilla's root certificates of the day that the app was built, and shows the guest a certificate from an authority that it created for this guest only. Its key stays in the app. If the server's certificate is not valid, the guest warns about it as usual. Connections to a bare address, and those that become secure later (STARTTLS), do not get this. An app that brings a TLS library and certificates of its own talks to its server directly: the emulator recognizes most of them by their first message, and the others when they refuse the certificate, so that their second try works.
 
 Old Safari cannot read the pages of today, and Google does not answer it any more. So the app opens each page that Safari asks for in a hidden browser of this iPhone (`Sources/Pages`), and sends Safari pictures of it, with links, buttons and fields where the page has them. What is typed or tapped there is done in the hidden page. Videos, selecting text, and areas that scroll inside of a page do not work this way. **Use it directly** at the end of a page opens the page itself in front of the emulator, and **Original page** shows the website without all of this. **Settings → Modern web pages in Safari** turns it off.
 
@@ -111,11 +111,12 @@ The **Build IPA with iOS QEMU Runtime** workflow compiles the two emulators and 
 ## Current limitations
 
 - Most versions were tested with the headless Linux build, and only some of them on a real iPhone.
+- On the first iPhone, iPhone OS 2 and 3 switch the processor off about a minute after the display, as the real one does. The Home button wakes it, but an alarm does not yet.
 - iPhone OS 1.1.4 sometimes stops at the Apple logo if the iPhone is busy at that moment. Starting it again helps.
 - Devices from before version 0.7 of the app have to be set up again for Cydia and the current certificates, and those with iOS 9 from before 0.10.1 for the packages of Cydia.
 - iOS 7 is new and only 7.1.2 has been tested. Its first start takes a few minutes, and it reacts slowly for the first two or three minutes after every start, while it does its own work in the background. Its Bluetooth is off.
 - The status bar still says iPod or iPad instead of QEMU on iPhone OS 2.1.1, and on those devices from iOS 4.2.
-- The iPhone 5 has iOS 8.0, 8.2, 8.4.1, 9 and 10.3.4, and is experimental. Setting it up downloads 1.7 GB, or 2 GB for iOS 10, needs about 9 GB of free space, and starts it twice, which can take half an hour. It makes its secure connections itself. 9.3.5 is the last iOS 9 that Apple made for it.
+- The iPhone 5 has iOS 8.0, 8.2, 8.4.1, 9 and 10.3.4, and is experimental. Setting it up downloads 1.7 GB, or 2 GB for iOS 10, needs about 9 GB of free space, and starts it twice, which can take half an hour. 9.3.5 is the last iOS 9 that Apple made for it.
 - The NAND target is 8 GiB raw capacity; usable guest space is lower after firmware and reserved blocks.
 
 Firmware and device dumps should be supplied by the user and handled in accordance with applicable law.

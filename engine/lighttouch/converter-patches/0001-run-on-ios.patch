@@ -666,7 +666,7 @@
              done.signal()
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/AppPackage.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/AppPackage.swift
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,206 @@
 +// AppPackage: an app from an .ipa file, and what it takes to put it on a stopped device's disk.
 +//
 +//   let app = try AppPackage(file)
@@ -750,15 +750,16 @@
 +            .replacingOccurrences(of: "open in Light Touch", with: "be opened here")
 +    }
 +
-+    /// Where version 1 has all apps, and later ones those from the store
-+    static func appsFolder(version: String) -> String {
-+        version.hasPrefix("1.") ? "/Applications" : "/private/var/mobile/Applications"
-+    }
++    static let systemApps = "/Applications", storeApps = "/private/var/mobile/Applications"
++
++    /// Whether imported apps go where the apps of the device itself are: version 1 has no other place, and version 2 opens
++    /// apps from elsewhere only when the store signed them.
++    static func isSystemWide(version: String) -> Bool { version.hasPrefix("1.") || version.hasPrefix("2.") }
 +
 +    /// Installs the app, or replaces an older version of it and leaves its documents.
 +    public func install(on disk: DeviceDisk, version: String, progress: (Double) -> Void = { _ in }) throws {
-+        let apps = Self.appsFolder(version: version)
-+        let isVersion1 = version.hasPrefix("1.")
++        let isSystemWide = Self.isSystemWide(version: version)
++        let apps = isSystemWide ? Self.systemApps : Self.storeApps
 +        if try disk.item(at: apps) == nil { try disk.makeFolder(apps) }
 +        // Blocks are up to 8 KB large, and part of the last one of each file is left empty.
 +        let needed = size + UInt64(files.count) * 8192
@@ -766,9 +767,14 @@
 +            throw DeviceDisk.Failure("There is not enough space for “\(name)” on this device.")
 +        }
 +        let container: String
-+        if isVersion1 {
++        if isSystemWide {
 +            container = apps
-+            try disk.remove(apps + "/" + folder)
++            for old in try Self.apps(on: disk, version: version) where old.bundleID == bundleID {
++                try Self.uninstall(old, from: disk, version: version)
++            }
++            guard try disk.item(at: apps + "/" + folder) == nil else {
++                throw DeviceDisk.Failure("This device already has an app “\(folder.dropLast(4))”.")
++            }
 +        } else if let old = try Self.apps(on: disk, version: version).first(where: { $0.bundleID == bundleID }) {
 +            container = (old.path as NSString).deletingLastPathComponent
 +            try disk.remove(old.path)
@@ -805,15 +811,6 @@
 +            done += entry.uncompressedSize
 +            progress(Double(done) / Double(max(size, 1)))
 +        }
-+        // The installer of version 2 writes down what the app may do, and without that the app does not open.
-+        let template = "/usr/share/sandbox/SandboxTemplate.sb", placeholder = "XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX"
-+        if !isVersion1, try disk.item(at: template, followsLast: true) != nil {
-+            let rules = String(decoding: try disk.read(template), as: UTF8.self)
-+            if rules.contains(placeholder) {
-+                let id = (container as NSString).lastPathComponent
-+                try disk.write(Data(rules.replacingOccurrences(of: placeholder, with: id).utf8), to: container + ".sb")
-+            }
-+        }
 +        try Self.forgetApps(on: disk)
 +    }
 +
@@ -822,6 +819,7 @@
 +        /// The folder of the app itself
 +        public let path: String
 +        public var id: String { path }
++        var isSystemWide: Bool { path.hasPrefix(systemApps + "/") }
 +
 +        /// From the Info.plist of the app
 +        public init?(path: String, info data: Data) {
@@ -836,17 +834,18 @@
 +        }
 +    }
 +
-+    /// The apps that were installed, not those that came with the device. On version 1, they are all in one place.
++    /// The apps that were installed, not those that came with the device
 +    public static func apps(on disk: DeviceDisk, version: String) throws -> [Installed] {
-+        let folder = appsFolder(version: version)
-+        guard try disk.item(at: folder) != nil else { return [] }
-+        var folders = [folder]
-+        if !version.hasPrefix("1.") { folders = try disk.contents(of: folder).filter { $0.kind == .folder }.map(\.path) }
++        var folders: [String] = []
++        if isSystemWide(version: version) { folders.append(systemApps) }
++        if !version.hasPrefix("1."), try disk.item(at: storeApps) != nil {
++            folders += try disk.contents(of: storeApps).filter { $0.kind == .folder }.map(\.path)
++        }
 +        return try folders.flatMap { try disk.contents(of: $0) }
 +            .filter { $0.kind == .folder && $0.name.hasSuffix(".app") }
 +            .compactMap { app in
 +                guard let data = try? disk.read(app.path + "/Info.plist"), let app = Installed(path: app.path, info: data),
-+                    !version.hasPrefix("1.") || !app.bundleID.hasPrefix("com.apple.")
++                    !app.isSystemWide || !app.bundleID.hasPrefix("com.apple.")
 +                else { return nil }
 +                return app
 +            }
@@ -854,9 +853,13 @@
 +
 +    /// Removes an app with its documents.
 +    public static func uninstall(_ app: Installed, from disk: DeviceDisk, version: String) throws {
-+        let container = (app.path as NSString).deletingLastPathComponent
-+        try disk.remove(version.hasPrefix("1.") ? app.path : container)
-+        if !version.hasPrefix("1.") { try disk.remove(container + ".sb") }
++        if app.isSystemWide {
++            try disk.remove(app.path)
++        } else {
++            let container = (app.path as NSString).deletingLastPathComponent
++            try disk.remove(container)
++            try disk.remove(container + ".sb")
++        }
 +        try forgetApps(on: disk)
 +    }
 +
@@ -872,7 +875,7 @@
 +}
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/DeviceDisk.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/DeviceDisk.swift
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,295 @@
 +// DeviceDisk: the files of a stopped device as the device sees them, to look at and to change without starting it.
 +//
 +//   let disk = try DeviceDisk(base: base, changes: changes, work: folder)
@@ -940,8 +943,9 @@
 +        board = try VolumeRebuild.board(of: nand)
 +        try Self.finishSaving(changes: changes)
 +        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
++        // A device that never started has none yet.
++        try FileManager.default.createDirectory(at: changes, withIntermediateDirectories: true)
 +        if board == .legacy {
-+            try FileManager.default.createDirectory(at: changes, withIntermediateDirectories: true)
 +            try N45FTL.repair(nand: PreparedDeviceBoot.liveNAND(base: nand, overlay: changes))
 +        }
 +        var writers: [String: HFSPlusWriter] = [:]
@@ -1515,6 +1519,15 @@
          options.language = c.o.language
          options.keyboards = c.o.keyboards
          let vols = try await SystemEdits.buildK48(
+@@ -375,7 +376,7 @@
+         try KBoot.write(decrypted: c.decrypted(), to: kboot, identity: ident.filled("the identity"), ramdisk: rd)
+         let norBefore = try Data(contentsOf: nor)
+         let pre = work.appendingPathComponent("store.pre")
+-        try fm.copyItem(at: store, to: pre)
++        try PlatformFS.cloneFile(from: store, to: pre)
+         let attempts = 3
+         for attempt in 1...attempts {
+             let serial = work.appendingPathComponent("keybag-\(attempt).log")
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/K48NAND/K48NANDImage.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/K48NAND/K48NANDImage.swift
 @@ -153,7 +153,7 @@
@@ -2052,7 +2065,13 @@
              if v.exists(sbPrefs) { owners.append((user.uid, sbPrefs)) }
              if let l = try SystemEdits.seedLanguage(
                  v,
-@@ -369,6 +373,7 @@
+@@ -364,11 +368,13 @@
+                 formats: SystemEdits.regionFormats(v)
+             ) {
+                 derived["language"] = "\(l.language), region \(l.locale), keyboards \(l.keyboards)"
++                owners.append((0, "private/var/" + SystemEdits.timeZoneLink))
+             }
+             let (report, record, owned) = try Self.bake(
                  v,
                  helpers: c.o.guestTools,
                  gles: recipe.options["gles_shim"] ?? true,
@@ -2060,7 +2079,7 @@
                  fit: c.fit,
                  log: c.log
              )
-@@ -381,6 +386,13 @@
+@@ -381,6 +387,13 @@
                  jb.lines.forEach(c.log)
                  derived["jailbreak"] = jb.lines
                  owners += jb.root.map { (0, $0) }
@@ -2074,7 +2093,7 @@
              }
              c.guestPackage = record
              owners += owned.map { (0, $0) }
-@@ -392,6 +404,7 @@
+@@ -392,6 +405,7 @@
          for (uid, paths) in Dictionary(grouping: owners, by: \.0) {
              c.log("\(uid):\(uid) patched \(try hfs.setOwner(paths.map(\.1), uid: uid, gid: uid)) catalog record(s)")
          }
@@ -2082,7 +2101,7 @@
          c.log("\(try hfs.normalize(after: newest, to: newest)) catalog records dated as of the IPSW's newest file")
      }
  
-@@ -423,10 +436,11 @@
+@@ -423,10 +437,11 @@
          _ v: any VolumeFiles,
          helpers: URL,
          gles: Bool,
@@ -2095,7 +2114,7 @@
      {
          var front = false
          var report: [String: Any] = [:]
-@@ -440,15 +454,17 @@
+@@ -440,15 +455,17 @@
          } else {
              report["gles"] = "gles off; software LayerKit"
          }
@@ -2351,7 +2370,15 @@
          ]
      }
  
-@@ -482,6 +496,18 @@
+@@ -464,6 +478,7 @@
+             formats: SystemEdits.regionFormats(v)
+         ) {
+             report["language"] = "\(l.language), region \(l.locale), keyboards \(l.keyboards)"
++            owners.append((0, "private/var/" + SystemEdits.timeZoneLink))
+         }
+         let media = "private/var/mobile/Media"
+         if tools {
+@@ -482,6 +497,18 @@
              report["cydia"] = jb.cydia
              report["cydia_modes"] = jb.modes
              owners += jb.root.map { (0, $0) } + jb.mobile.map { (501, $0) }
@@ -2370,7 +2397,7 @@
          }
          if opt["appsync"] == true {  // patch-appsync-dylib.sh
              let (line, job) = try SystemEdits.installAppSync(
-@@ -504,6 +530,7 @@
+@@ -504,6 +531,7 @@
          } else {  // Older incompatible helper inputs: bake its keys into mobile’s SpringBoard preferences
              report["prefs"] = try Self.bakePrefs(v, dir: Self.prefs)
          }
@@ -2378,11 +2405,17 @@
          // install_web_proxy: the PAC, and the Wi-Fi service on the system volume's /private/var
          if opt["web_proxy"] ?? true {
              try c.fit.check(FitCheck.webProxy(fw), required: false, outcome: "kept: the PAC is unused")
-@@ -511,10 +538,27 @@
+@@ -511,10 +539,33 @@
              owners += try SystemEdits.installPAC(v, dirs: [sc]).map { (UInt32(0), $0) }
              try SystemEdits.seedPlist(v, sc + "/preferences.plist", SystemEdits.wifiProxyPrefs)
              owners.append((0, sc + "/preferences.plist"))
 +            try SystemEdits.seedPlist(v, sc + "/com.apple.wifi.plist", SystemEdits.knownWiFi)
++            if iPhone {  // its Wi-Fi chip's model has the 1.x name of the network
++                try SystemEdits.seedPlist(v, sc + "/com.apple.wifi.plist") {
++                    let networks = "List of known networks", known = $0[networks] as? [NSDictionary] ?? []
++                    $0[networks] = known + [N45Board.qemuNetwork as NSDictionary]
++                }
++            }
 +            owners.append((0, sc + "/com.apple.wifi.plist"))
              report["web_proxy"] = "PAC /\(SystemEdits.pacPath) on the en0 Wi-Fi service"
          }
@@ -2406,7 +2439,7 @@
          // mkpkg.seed: the loader and the seed package; it_boot loads the package's jobs (com.qemu.it-agent), so
          // the baked copies it provides are removed. Owners after it, for only what is left.
          // On 2.x and 3.0 the package carries only the GL front end's hook.
-@@ -548,6 +592,14 @@
+@@ -548,6 +599,14 @@
  
      /// One Fit for the iPod's baked guest tools: each proven with FitCheck.loads (sbdlicon only if the helpers have it).
      static func guestToolsFit(_ fw: FitCheck.Firmware, helpers: URL) throws -> FitCheck.Fit {
@@ -3080,6 +3113,40 @@
              }
              if major == 10 {
                  // 14G61's native BYBuddyIOSCurrentVersion is 10; its qualified
+@@ -269,6 +271,7 @@
+         let locale = deviceLocale(tag: tag)
+         let mac = catalog == nil ? [] : macKeyboards(keyboards)
+         let extra = tag == nil ? (macPreferences ?? macInternationalPreferences()) : [:]
++        try seedTimeZone(v, top)
+         var chosen: (language: String, locale: String, keyboards: [String])?
+         for path in [globalPreferences, "root/Library/Preferences/.GlobalPreferences.plist"] {
+             let rel = top.isEmpty ? path : top + "/" + path
+@@ -310,6 +313,25 @@
+         return chosen
+     }
+ 
++    /// Zones that these systems only have under the name of their time.
++    private static let oldZoneNames = [
++        "Europe/Kyiv": "Europe/Kiev", "Asia/Kolkata": "Asia/Calcutta", "Asia/Ho_Chi_Minh": "Asia/Saigon",
++        "Asia/Kathmandu": "Asia/Katmandu", "Asia/Yangon": "Asia/Rangoon", "America/Nuuk": "America/Godthab",
++        "America/Argentina/Buenos_Aires": "America/Buenos_Aires", "Atlantic/Faroe": "Atlantic/Faeroe"
++    ]
++
++    static let timeZoneLink = "db/timezone/localtime"
++
++    /// Sets the time zone of this device, where the firmware has Cupertino's: only a computer would tell it another.
++    static func seedTimeZone(_ v: any VolumeFiles, _ top: String, zone: String = TimeZone.current.identifier) throws {
++        let link = (top.isEmpty ? "" : top + "/") + timeZoneLink, all = "usr/share/zoneinfo"
++        let name = oldZoneNames[zone] ?? zone
++        guard zone.contains("/"), try v.item(at: link) != nil, !v.exists(all) || v.exists(all + "/" + name)
++        else { return }
++        try v.remove(link)
++        try v.makeSymlink(link, to: "/\(all)/\(name)")
++    }
++
+     /// Seeds `finishedSetup` into `top` (/private/var, or "" for the skeleton of it) on `v`, merged into the plists
+     /// already there, as Setup's walk in `language` and `locale` (seedLanguage's) leaves it.
+     static func seedFinishedSetup(
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Jailbreak1x.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Jailbreak1x.swift
 @@ -12,7 +12,9 @@

@@ -15,9 +15,23 @@ and the kernel uses more of the chip. With the units' keys table ("gid-blobs", a
 
 The Wi-Fi chip answers registers 0x80fc and 0x80fd, where the driver from 2.0 on looks up the length of a waiting packet.
 
+The modem and sleep, which iPhone OS 1 did not use like this:
+
+- the control messages of the 27.010 multiplexer had wrong codes, so that the request for power saving was refused, and
+  the phone app's daemon gave up on the modem ("No Service");
+- after it, the kernel waits for a break on the line, which the UART now reports through its interrupt for errors;
+- about a minute after the display went off, the kernel stores its state and has the power chip switch the processor off.
+  A button switches it on, and the machine does what the first boot loader does then: it maps the memory at 0 and jumps
+  there.
+
 --- a/hw/arm/ipod_touch_1g.c
 +++ b/hw/arm/ipod_touch_1g.c
-@@ -53,6 +53,7 @@
+@@ -49,10 +49,12 @@
+ #include "hw/arm/ipod_touch_i2s.h"
+ #include "hw/arm/ipod_touch_piezo.h"
+ #include "target/arm/cpregs.h"
++#include "target/arm/arm-powerctl.h"
+ #include "hw/arm/guest-services/general.h"
  #include "hw/arm/guest-services/gles.h"
  #include "hw/arm/ipod_touch_aes.h"
  #include "hw/arm/ipod_touch_sha1.h"
@@ -25,7 +39,7 @@ The Wi-Fi chip answers registers 0x80fc and 0x80fd, where the driver from 2.0 on
  #include "hw/arm/ipod_touch_buttons.h"
  #include "hw/arm/ipod_touch_pcf50633_pmu.h"
  #include "hw/arm/it_iboot.h"
-@@ -382,6 +383,33 @@
+@@ -382,6 +384,33 @@
  }
  
  /* Re-staged on every reset, so a warm reboot enters the same iBoot. */
@@ -59,7 +73,7 @@ The Wi-Fi chip answers registers 0x80fc and 0x80fd, where the driver from 2.0 on
  static void n45_stage_boot_chain(IPodTouch1GMachineState *s)
  {
      n45_stage(s, "bootrom", s->bootrom_path, N45_VROM_BASE, N45_VROM_SIZE);
-@@ -393,12 +421,17 @@
+@@ -393,12 +422,17 @@
       * staged image, as the 2G's direct-iboot does (it_iboot.c).
       */
      s->sysic->epoch = it_iboot_epoch(s->nsas, N45_IBOOT_BASE, iboot);
@@ -77,7 +91,69 @@ The Wi-Fi chip answers registers 0x80fc and 0x80fd, where the driver from 2.0 on
      /* Point the ROM's two 8900 jump-table slots at the LLB-window stubs. */
      n45_write32(s, N45_VROM_JT_8900_VERIFY, N45_LLB_BASE + 0x80);
      n45_write32(s, N45_VROM_JT_8900_DECRYPT, N45_LLB_BASE + 0x100);
-@@ -1014,11 +1047,21 @@
+@@ -455,10 +489,41 @@
+       .writefn = n45_qemu_call },
+ };
+ 
++/*
++ * The PMU's AP rail. 2.x and 3.x hibernate about a minute after the display went off, with nothing on the cable:
++ * the kernel marks its memory and gives the PMU the command. On a wake the first boot loader finds the marks, clears
++ * them, shows DRAM at address 0 and jumps there, into the kernel's own way back. This machine starts at iBoot, so it
++ * does that much itself. The peripherals keep the state that the loader would have to bring back.
++ */
++#define N45_SLEEP_MARKS (N45_RAM_BASE + 0x80)
++
++static void n45_ap_power(void *opaque, int n, int on)
++{
++    IPodTouch1GMachineState *s = opaque;
++    static const char marks[8] = { 'X', 'S', 'O', 'M', 'P', 'S', 'U', 'S' };
++    static const char none[8];
++    char found[8];
++    uint64_t cpu = arm_cpu_mp_affinity(s->cpu);
++
++    if (!on) {
++        arm_set_cpu_off(cpu);
++        return;
++    }
++    address_space_read(s->nsas, N45_SLEEP_MARKS, MEMTXATTRS_UNSPECIFIED, found, sizeof(found));
++    if (memcmp(found, marks, sizeof(marks))) {
++        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
++        return;
++    }
++    address_space_write(s->nsas, N45_SLEEP_MARKS, MEMTXATTRS_UNSPECIFIED, none, sizeof(none));
++    memory_region_set_enabled(&s->ram_at_zero, true);
++    arm_set_cpu_on(cpu, 0, 0, arm_feature(&s->cpu->env, ARM_FEATURE_EL3) ? 3 : 1, false);
++}
++
+ static void n45_cpu_reset(void *opaque)
+ {
+     IPodTouch1GMachineState *s = opaque;
+ 
++    memory_region_set_enabled(&s->ram_at_zero, false);
+     gles_host_set_debug(s->gles_debug);
+     gles_host_reset();
+     cpu_reset(CPU(s->cpu));
+@@ -536,6 +601,9 @@
+     /* The GPIO IC compares the pad with the polarity the driver programmed
+      * (1.x flips it after each interrupt to catch press and release). */
+     ipod_touch_sysic_set_pad(s->sysic, gpio_irq, gpio_is_on(pads, gpio));
++    if (down && s->pmu) {
++        pcf50633_wake(s->pmu);
++    }
+ }
+ 
+ /* The app bridge's buttons (qemu_ios_ui_button), on the chords' pads; the 1G has no volume buttons. */
+@@ -800,6 +868,9 @@
+     memory_region_add_subregion(sysmem, N45_RAM_BASE + 0x80000000u, &alias[0]);
+     memory_region_init_alias(&alias[1], NULL, "iboot-uncached", iboot_ram, 0, N45_IBOOT_SIZE);
+     memory_region_add_subregion(sysmem, N45_IBOOT_BASE + 0x80000000u, &alias[1]);
++    memory_region_init_alias(&s->ram_at_zero, NULL, "ram-at-zero", ram, 0, 0x20000);
++    memory_region_set_enabled(&s->ram_at_zero, false);
++    memory_region_add_subregion_overlap(sysmem, 0, &s->ram_at_zero, 1);
+     allocate_ram(sysmem, "llb-stubs", N45_LLB_BASE, 0x1000);
+     allocate_ram(sysmem, "edgeic", N45_EDGEIC_BASE, 0x1000);
+     /* Register windows the 1.x kernel touches but nothing models yet (debt). */
+@@ -1014,11 +1085,21 @@
      /* AES, SHA1 */
      dev = qdev_new("ipodtouch.aes");
      qdev_prop_set_uint32(dev, "addr-offset", 0x80000000);
@@ -101,7 +177,17 @@ The Wi-Fi chip answers registers 0x80fc and 0x80fd, where the driver from 2.0 on
      sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
  
      /* 8900 engine hook */
-@@ -1194,8 +1237,13 @@
+@@ -1133,6 +1214,9 @@
+         PCF50633(pmu)->usb_cable = s->usb_attached;
+         i2c_slave_realize_and_unref(pmu, i2c[s->board->pmu_i2c], &error_fatal);
+         qdev_connect_gpio_out(DEVICE(pmu), 0, qdev_get_gpio_in(DEVICE(s->sysic), 0x55));
++        if (s->gid_blobs) {
++            qdev_connect_gpio_out_named(DEVICE(pmu), "ap-power", 0, qemu_allocate_irq(n45_ap_power, s, 0));
++        }
+     }
+     /*
+      * WM8758 codec at 0x1A beside it (the DT's audio0@1A), master of its port's frame clock from a 9.0036 MHz
+@@ -1194,8 +1278,13 @@
  
      /* chip id: revision 2 */
      dev = qdev_new("ipodtouch.chipid");
@@ -116,7 +202,7 @@ The Wi-Fi chip answers registers 0x80fc and 0x80fd, where the driver from 2.0 on
      memory_region_add_subregion(sysmem, N45_CHIPID_BASE, &IPOD_TOUCH_CHIPID(dev)->iomem);
      sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
  
-@@ -1246,6 +1294,63 @@
+@@ -1246,6 +1335,63 @@
  N45_STR_PROP(usb_tcp_addr)
  N45_STR_PROP(wifi_mac)
  
@@ -180,7 +266,7 @@ The Wi-Fi chip answers registers 0x80fc and 0x80fd, where the driver from 2.0 on
  static void n45_get_usb_wrangler_quirk(Object *obj, Visitor *v, const char *name,
                                         void *opaque, Error **errp)
  {
-@@ -1411,6 +1516,15 @@
+@@ -1411,6 +1557,15 @@
      object_class_property_set_description(klass, "bootrom", "S5L8900 bootrom (64 KiB, staged at 0x20000000)");
      object_class_property_add_str(klass, "iboot", n45_get_iboot_path, n45_set_iboot_path);
      object_class_property_set_description(klass, "iboot", "decrypted iBoot-204 (entered at 0x18000000)");
@@ -250,6 +336,37 @@ The Wi-Fi chip answers registers 0x80fc and 0x80fd, where the driver from 2.0 on
  };
  
  static void ipod_touch_aes_class_init(ObjectClass *klass, const void *data)
+--- a/hw/arm/ipod_touch_pcf50633_pmu.c
++++ b/hw/arm/ipod_touch_pcf50633_pmu.c
+@@ -80,8 +80,11 @@
+         return;
+     }
+     s->ap_off = !on;
+-    s->ap_waking = on;
+-    if (on) {
++    s->ap_waking = on && !s->rtc_bcd;
++    if (on && s->rtc_bcd) {
++        /* What the S5L8900's first boot loader does with its sleep flag (machine: n45_ap_power, without a reset). */
++        s->regs[PMU_BCD_SLEEP_FLAG] &= 0x3f;
++    } else if (on) {
+         /* EVENT_B bit 7 says the AP came up out of hibernate. 7E18's LLB reads
+          * EVENT_B first; with the bit set it keeps 0x6f's suspend marker and
+          * resumes, without it it clears the marker and boots (LLB 0x22000f32). */
+@@ -425,6 +428,14 @@
+     return res;
+ }
+ 
++/* A button that powers the AP on, whatever the masks say. */
++void pcf50633_wake(Pcf50633State *s)
++{
++    if (s->ap_off) {
++        pmu_set_ap_power(s, true);
++    }
++}
++
+ void pcf50633_latch_wake_event(Pcf50633State *s, uint8_t bits)
+ {
+     // Latch the wake-button interrupt in its event byte ("wake-event-reg"; the
 --- a/hw/arm/it_iboot.c
 +++ b/hw/arm/it_iboot.c
 @@ -208,8 +208,10 @@
@@ -288,6 +405,111 @@ The Wi-Fi chip answers registers 0x80fc and 0x80fd, where the driver from 2.0 on
      default:
          return 0;
      }
+--- a/hw/char/exynos4210_uart.c
++++ b/hw/char/exynos4210_uart.c
+@@ -779,6 +779,9 @@
+          * fifo */
+         fifo_store(&s->rx, '\0');
+         s->reg[I_(UERSTAT)] |= UERSTAT_BREAK;
++        if (s->s5l8720_irq) {
++            s->reg[I_(UINTSP)] |= UINTSP_ERROR;
++        }
+         exynos4210_uart_update_irq(s);
+     }
+ }
+--- a/hw/misc/ios_baseband.c
++++ b/hw/misc/ios_baseband.c
+@@ -246,6 +246,11 @@
+         iosbb_srdy_update(s);
+     } else {
+         iosbb_flush(s);
++        if (s->bb.sleep_due_ms && now >= s->bb.sleep_due_ms) {
++            /* The kernel's multiplexer waits for the break after the power-saving exchange. */
++            s->bb.sleep_due_ms = 0;
++            qemu_chr_be_event(s->chr, CHR_EVENT_BREAK);
++        }
+     }
+ 
+     due = ios_bb_next_due(&s->bb);
+@@ -273,6 +278,9 @@
+     IosBasebandState *s = IOS_BB_CHARDEV(chr)->dev;
+ 
+     s->bb.now_ms = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
++    if (s->bb.sleep_due_ms) {
++        s->bb.sleep_due_ms = s->bb.now_ms + 40;
++    }
+     ios_bb_input(&s->bb, buf, len);
+     /* Replies come from the timer (see the file comment). */
+     iosbb_arm(s, s->bb.now_ms + IOS_BB_LATENCY_MS);
+--- a/hw/misc/ios_baseband_core.c
++++ b/hw/misc/ios_baseband_core.c
+@@ -414,15 +414,18 @@
+     return fcs;
+ }
+ 
+-/* Control channel command type bytes (bit 1 = C/R of the control message). */
++/* Control channel command type bytes, 27.010 5.4.6.3 (bit 1 = C/R of the control message). */
+ #define MX_CMD_MSC     0xe3
+-#define MX_CMD_NSC     0x0b
+-#define MX_CMD_TEST    0x13
+-#define MX_CMD_PSC     0x23
+-#define MX_CMD_RLS     0x2b
+-#define MX_CMD_FCOFF   0x33
+-#define MX_CMD_FCON    0x53
+-#define MX_CMD_CLD     0x63
++#define MX_CMD_NSC     0x13
++#define MX_CMD_TEST    0x23
++#define MX_CMD_PSC     0x43
++#define MX_CMD_RLS     0x53
++#define MX_CMD_FCOFF   0x63
++#define MX_CMD_FCON    0xa3
++#define MX_CMD_CLD     0xc3
++
++/* From the last byte of the power-saving exchange to the break that says the modem sleeps. */
++#define SLEEP_QUIET_MS 40
+ 
+ static void h5_stream(IosBbCore *bb, const uint8_t *data, unsigned len);
+ 
+@@ -533,16 +536,17 @@
+ 
+     switch (type) {
+     case MX_CMD_PSC:
+-        resp[rn++] = 0x21;                 /* PSC response */
++        resp[rn++] = MX_CMD_PSC & ~MX_CR;
++        bb->sleep_due_ms = bb->now_ms + SLEEP_QUIET_MS;
+         resp[rn++] = MX_EA;                /* length 0 */
+         break;
+     case MX_CMD_CLD:
+-        resp[rn++] = 0x61;                 /* CLD response */
++        resp[rn++] = MX_CMD_CLD & ~MX_CR;
+         resp[rn++] = MX_EA;
+         bb->mux_leave = true;               /* after this frame, AT-only again */
+         break;
+     case MX_CMD_TEST:
+-        resp[rn++] = 0x11;
++        resp[rn++] = MX_CMD_TEST & ~MX_CR;
+         if (dlen > sizeof(resp) - 2) {
+             dlen = sizeof(resp) - 2;
+         }
+@@ -564,7 +568,7 @@
+         rn += dlen;
+         break;
+     default:
+-        resp[rn++] = 0x09;                 /* NSC */
++        resp[rn++] = MX_CMD_NSC & ~MX_CR;
+         resp[rn++] = (1 << 1) | MX_EA;
+         resp[rn++] = type;
+         break;
+@@ -3563,6 +3567,9 @@
+     if (bb->temp_due_ms && (!due || bb->temp_due_ms < due)) {
+         due = bb->temp_due_ms;
+     }
++    if (bb->sleep_due_ms && (!due || bb->sleep_due_ms < due)) {
++        due = bb->sleep_due_ms;
++    }
+     if (bb->xsim_due_ms && (!due || bb->xsim_due_ms < due)) {
+         due = bb->xsim_due_ms;
+     }
 --- a/include/hw/arm/ipod_touch_1g.h
 +++ b/include/hw/arm/ipod_touch_1g.h
 @@ -50,6 +50,8 @@
@@ -307,12 +529,13 @@ The Wi-Fi chip answers registers 0x80fc and 0x80fd, where the driver from 2.0 on
  #define N45_CLOCK0_BASE       0x38100000
  #define N45_DMAC0_BASE        0x38200000
  #define N45_USBOTG_BASE       0x38400000
-@@ -209,6 +212,9 @@
+@@ -209,6 +212,10 @@
  
      /* guest services: the GL bridge (QC_GLES*) and guest-package delivery, on the QEMU_CALL cp15 register */
      GuestPackage pkg;
 +    char *boot_args;                 /* "boot-args": iPhone OS 2 and later */
 +    uint32_t epoch;                  /* "epoch"; 0 = read off iBoot */
++    MemoryRegion ram_at_zero;        /* DRAM at address 0, for the way back from hibernation */
 +    char *gid_blobs;                 /* "gid-blobs": the IMG3 key blobs of iPhone OS 2 and later; unset = 1.x */
      bool gles_debug;
      bool wifi;                       /* the Marvell 88W8686 on the SDIO bus (default on) */
@@ -335,6 +558,24 @@ The Wi-Fi chip answers registers 0x80fc and 0x80fd, where the driver from 2.0 on
  	uint32_t compat_keylen_writes;
  	uint32_t compat_op;
  	uint32_t status;
+--- a/include/hw/arm/ipod_touch_pcf50633_pmu.h
++++ b/include/hw/arm/ipod_touch_pcf50633_pmu.h
+@@ -62,6 +62,7 @@
+  */
+ #define PMU_RTC_COUNTER 0x5C   // .. 0x5F, 32-bit LE seconds, read-only
+ #define PMU_RTC_OFFSET  0x64   // .. 0x67, 32-bit LE, written by the guest
++#define PMU_BCD_SLEEP_FLAG 0x76  // a memory byte of the PCF50635: 0x80 while the AP hibernates
+ #define PMU_BCD_RTC     0x59   // .. 0x5F, the PCF50633's BCD calendar ("rtc-bcd", 1.x)
+ 
+ typedef struct Pcf50633State {
+@@ -157,6 +158,7 @@
+ void pcf50633_set_stat(Pcf50633State *s, uint8_t bits, bool on);
+ // Latch a wake-button interrupt in EVENT_C (reg 0x03); cleared when iOS reads it.
+ void pcf50633_latch_wake_event(Pcf50633State *s, uint8_t bits);
++void pcf50633_wake(Pcf50633State *s);
+ // Host-thread-safe evidence that the guest reached the final PMU power-off.
+ bool pcf50633_guest_shutdown_confirmed(void);
+ 
 --- a/include/hw/arm/mrvl8686.h
 +++ b/include/hw/arm/mrvl8686.h
 @@ -30,6 +30,12 @@
@@ -349,4 +590,14 @@ The Wi-Fi chip answers registers 0x80fc and 0x80fd, where the driver from 2.0 on
 +#define MRVL_RX_UNIT         4
  
  #define MRVL_IOPORT             0x10000
+ 
+--- a/include/hw/misc/ios_baseband_core.h
++++ b/include/hw/misc/ios_baseband_core.h
+@@ -158,6 +158,7 @@
+     bool mux;
+     bool mux_leave;            /* CLD acknowledged: back to AT after this frame */
+     IosBbMuxRx muxrx;
++    int64_t sleep_due_ms;      /* PSC acknowledged: the line goes quiet then, and breaks */
+ 
+     IosBbAtChan ch[IOS_BB_MAX_CH];
  

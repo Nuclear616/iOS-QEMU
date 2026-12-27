@@ -52,7 +52,7 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +#endif
 --- a/net/guest-tls.c
 +++ b/net/guest-tls.c
-@@ -0,0 +1,1252 @@
+@@ -0,0 +1,1380 @@
 +/*
 + * Secure connections for old guests
 + *
@@ -76,6 +76,7 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +#include "qemu/bswap.h"
 +#include "qemu/cutils.h"
 +#include "qemu/error-report.h"
++#include "qemu/lockable.h"
 +#include "qemu/main-loop.h"
 +#include "qemu/sockets.h"
 +#include "qemu/thread.h"
@@ -206,6 +207,8 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +    Slirp *slirp;
 +    char **direct;           /* The guest connects to the names that end like these itself */
 +    bool lan;
++    QemuMutex lock;
++    GHashTable *refused;     /* see remember_refusal */
 +};
 +
 +typedef struct Connection {
@@ -215,9 +218,12 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +    uint32_t address;
 +    uint16_t port;
 +    bool lan, secure, gone;
++    bool is_own;             /* Its security is between the program in the guest and the server */
 +    int guest, server;
 +    mbedtls_ssl_context guest_tls;
 +    ModernTLSConnection *server_tls;
++    GByteArray *hello;       /* what has been read of the guest's first message and not used yet */
++    uint32_t library;        /* tells the program or library that sent it from others */
 +    GByteArray *request;     /* what there is of one that could be for a page */
 +    bool promised;           /* The guest knows that the server is trusted, before that is known */
 +} Connection;
@@ -368,16 +374,25 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +
 +static int send_bytes(void *opaque, const unsigned char *data, size_t size)
 +{
-+    ssize_t n = send(*(int *)opaque, data, size, 0);
++    Connection *c = opaque;
++    ssize_t n = send(c->guest, data, size, 0);
 +
 +    return n >= 0 ? n : errno == EINTR ? MBEDTLS_ERR_SSL_WANT_WRITE : -1;
 +}
 +
 +static int receive_bytes(void *opaque, unsigned char *data, size_t size, uint32_t timeout)
 +{
-+    struct pollfd fd = { .fd = *(int *)opaque, .events = POLLIN };
-+    ssize_t n = poll(&fd, 1, timeout ? timeout : -1);
++    Connection *c = opaque;
++    struct pollfd fd = { .fd = c->guest, .events = POLLIN };
++    ssize_t n;
 +
++    if (c->hello->len) {
++        n = MIN(size, c->hello->len);
++        memcpy(data, c->hello->data, n);
++        g_byte_array_remove_range(c->hello, 0, n);
++        return n;
++    }
++    n = poll(&fd, 1, timeout ? timeout : -1);
 +    if (n == 0) {
 +        return MBEDTLS_ERR_SSL_TIMEOUT;
 +    }
@@ -387,7 +402,7 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +    return n >= 0 ? n : errno == EINTR ? MBEDTLS_ERR_SSL_WANT_READ : -1;
 +}
 +
-+static bool handshake(mbedtls_ssl_context *ssl)
++static int handshake(mbedtls_ssl_context *ssl)
 +{
 +    int ret;
 +
@@ -397,7 +412,7 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +    if (ret) {
 +        info_report("guest-tls: the guest did not finish the start of a connection (-0x%04x)", -ret);
 +    }
-+    return ret == 0;
++    return ret;
 +}
 +
 +static int connect_to_server(uint32_t address, uint16_t port, bool lan)
@@ -437,15 +452,109 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +    return fd;
 +}
 +
-+/* Whether the guest knows TLS 1.2, which it says at the start of its first message */
-+static bool guest_is_new(int fd)
++/* Reads until there are that many bytes of the guest's first message */
++static bool read_hello(Connection *c, size_t size)
 +{
-+    struct pollfd wait = { .fd = fd, .events = POLLIN };
-+    uint8_t hello[11];
++    while (c->hello->len < size) {
++        uint8_t buffer[1024];
++        struct pollfd wait = { .fd = c->guest, .events = POLLIN };
++        ssize_t n = poll(&wait, 1, HANDSHAKE_TIMEOUT);
 +
-+    return poll(&wait, 1, HANDSHAKE_TIMEOUT) == 1 &&
-+           recv(fd, hello, sizeof(hello), MSG_PEEK | MSG_WAITALL) == sizeof(hello) &&
-+           hello[0] == 22 && hello[5] == 1 && lduw_be_p(hello + 9) >= 0x0303;
++        if (n > 0) {
++            n = recv(c->guest, buffer, MIN(sizeof(buffer), size - c->hello->len), 0);
++        }
++        if (n == 0 || (n < 0 && errno != EINTR)) {
++            return false;
++        }
++        g_byte_array_append(c->hello, buffer, MAX(n, 0));
++    }
++    return true;
++}
++
++static uint32_t add_to_hash(uint32_t hash, const uint8_t *data, size_t size)
++{
++    while (size--) {
++        hash = (hash ^ *data++) * 16777619;
++    }
++    return hash;
++}
++
++/*
++ * What the guest's first message says: whether it knows TLS 1.2, and whether the program brings a
++ * TLS library of its own. Such a program also has certificates of its own, and refuses the one that
++ * it would get here. No version of the system that runs in this emulator offers TLS 1.3 or has the
++ * extension with number 22, but today's libraries for programs do.
++ */
++static void read_guest_hello(Connection *c, bool *new, bool *own_library)
++{
++    const uint8_t *at, *end;
++    size_t size;
++
++    *new = *own_library = false;
++    /* The first versions can start with a message of SSL 2. */
++    if (!read_hello(c, 5) || c->hello->data[0] != 22 ||
++        !read_hello(c, 5 + lduw_be_p(c->hello->data + 3))) {
++        return;
++    }
++    at = c->hello->data + 5;
++    end = c->hello->data + c->hello->len;
++    /* type, size, version, random and the size of the session's number */
++    if (end - at < 39 || at[0] != 1) {
++        return;
++    }
++    *new = lduw_be_p(at + 4) >= 0x0303;
++    at += 39 + at[38];
++    /* ciphers */
++    if (end - at < 2 || end - at - 2 < (size = lduw_be_p(at))) {
++        return;
++    }
++    c->library = add_to_hash(2166136261u, at, size + 2);
++    at += 2 + size;
++    /* compression, and the size of the extensions */
++    if (end - at < 1 || end - at < 1 + at[0] + 2) {
++        return;
++    }
++    at += 1 + at[0] + 2;
++    while (end - at >= 4 && end - at - 4 >= (size = lduw_be_p(at + 2))) {
++        uint16_t type = lduw_be_p(at);
++
++        c->library = add_to_hash(c->library, at, 2);
++        if (type == 22) {
++            *own_library = true;
++        } else if (type == 43 && size) {
++            for (unsigned i = 1; i + 1 < size && i < at[4]; i += 2) {
++                *own_library |= lduw_be_p(at + 4 + i) == 0x0304;
++            }
++        }
++        at += 4 + size;
++    }
++}
++
++/*
++ * Programs with certificates of their own that are not found out like that refuse the one for a
++ * server that is trusted. From then on, they get that server itself, but others do not.
++ */
++static bool has_refused(Connection *c)
++{
++    g_autofree char *key = g_strdup_printf("%08x %s", c->library, c->name);
++    QEMU_LOCK_GUARD(&c->tls->lock);
++
++    return g_hash_table_contains(c->tls->refused, key);
++}
++
++static void remember_refusal(Connection *c)
++{
++    QEMU_LOCK_GUARD(&c->tls->lock);
++    g_hash_table_add(c->tls->refused, g_strdup_printf("%08x %s", c->library, c->name));
++}
++
++static bool is_refusal(mbedtls_ssl_context *ssl, int error)
++{
++    int alert = ssl->in_msg ? ssl->in_msg[1] : 0;
++
++    return error == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE &&
++           ((alert >= MBEDTLS_SSL_ALERT_MSG_BAD_CERT && alert <= MBEDTLS_SSL_ALERT_MSG_CERT_UNKNOWN) ||
++            alert == MBEDTLS_SSL_ALERT_MSG_UNKNOWN_CA);
 +}
 +
 +/* These two return the size of what has arrived, 0 if there is nothing yet, or -1 at the end */
@@ -686,7 +795,7 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +        if (size <= 0) {
 +            return size == 0;
 +        }
-+        if (!page_opener || (c->port != WEB_PORT && c->port != SECURE_WEB_PORT)) {
++        if (c->is_own || !page_opener || (c->port != WEB_PORT && c->port != SECURE_WEB_PORT)) {
 +            if (!write_server(c, buffer, size)) {
 +                return false;
 +            }
@@ -780,17 +889,30 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +    mbedtls_x509_crt certificate;
 +    mbedtls_pk_context key;
 +    uint8_t der[2048];
-+    bool new, trusted = false;
-+    int size;
++    bool new, own_library, trusted = false;
++    int size, ret;
 +
 +    mbedtls_ssl_init(&c->guest_tls);
 +    mbedtls_ssl_config_init(&config);
 +    mbedtls_x509_crt_init(&certificate);
 +    mbedtls_pk_init(&key);
 +    c->request = g_byte_array_new();
++    c->hello = g_byte_array_new();
++    c->server = -1;
++
++    if (c->secure) {
++        read_guest_hello(c, &new, &own_library);
++        if (own_library || has_refused(c)) {
++            c->is_own = true;
++            c->secure = false;
++            if (reach_server(c) && write_server(c, c->hello->data, c->hello->len)) {
++                goto forward;
++            }
++            goto out;
++        }
++    }
 +
 +    /* As requests can be for the app, the server only gets a connection once there is one for it */
-+    c->server = -1;
 +    if (page_opener && c->port == SECURE_WEB_PORT && qatomic_read(&c->known->checked) &&
 +        g_get_monotonic_time() / G_USEC_PER_SEC - qatomic_read(&c->known->checked) < CHECKED_TIME) {
 +        c->promised = qatomic_read(&c->known->trusted);
@@ -805,7 +927,6 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +        goto forward;
 +    }
 +
-+    new = guest_is_new(c->guest);
 +    size = write_certificate(tls, c->name, trusted, false,
 +                             new ? MBEDTLS_MD_SHA256 : MBEDTLS_MD_SHA1, der, sizeof(der));
 +    if (size <= 0 || mbedtls_x509_crt_parse_der(&certificate, der, size) ||
@@ -823,8 +944,12 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +    if (mbedtls_ssl_setup(&c->guest_tls, &config)) {
 +        goto out;
 +    }
-+    mbedtls_ssl_set_bio(&c->guest_tls, &c->guest, send_bytes, NULL, receive_bytes);
-+    if (!handshake(&c->guest_tls)) {
++    mbedtls_ssl_set_bio(&c->guest_tls, c, send_bytes, NULL, receive_bytes);
++    ret = handshake(&c->guest_tls);
++    if (ret) {
++        if (trusted && is_refusal(&c->guest_tls, ret)) {
++            remember_refusal(c);
++        }
 +        goto out;
 +    }
 +
@@ -869,6 +994,7 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +    mbedtls_x509_crt_free(&certificate);
 +    mbedtls_pk_free(&key);
 +    g_byte_array_free(c->request, true);
++    g_byte_array_free(c->hello, true);
 +    if (c->server >= 0) {
 +        close(c->server);
 +    }
@@ -1286,6 +1412,8 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +    tls->names = g_ptr_array_new();
 +    tls->listeners = g_ptr_array_new();
 +    tls->by_name = g_hash_table_new(g_str_hash, g_str_equal);
++    tls->refused = g_hash_table_new(g_str_hash, g_str_equal);
++    qemu_mutex_init(&tls->lock);
 +    tls->flows[0] = g_new0(Flow, 65536);
 +    tls->flows[1] = g_new0(Flow, 65536);
 +
