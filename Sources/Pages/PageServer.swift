@@ -83,9 +83,12 @@ actor PageServer {
         /// The device gets what the server of the website has, as without this.
         case pass
         case html(String), jpeg(Data), text(String), redirect(String), missing
+        /// range: the part that the device wants of it, as in its request
+        case file(Data, type: String, range: String?)
     }
 
     private let script: String
+    private let youTube: YouTube?
     private let makePage: @Sendable () async -> OpenPage
     private var pages: [Page] = []
     private var count = 0
@@ -94,8 +97,9 @@ actor PageServer {
     /// The websites that the user wants to see without this
     private var originals: Set<String> = []
 
-    init(script: String, width: Int = 320, screen: Int = 480, makePage: @escaping @Sendable () async -> OpenPage) {
-        (self.script, self.width, self.screen, self.makePage) = (script, width, screen, makePage)
+    init(script: String, youTube: YouTube? = nil, width: Int = 320, screen: Int = 480,
+         makePage: @escaping @Sendable () async -> OpenPage) {
+        (self.script, self.youTube, self.width, self.screen, self.makePage) = (script, youTube, width, screen, makePage)
     }
 
     func close() async {
@@ -106,6 +110,7 @@ actor PageServer {
     // MARK: Requests
 
     func answer(_ request: Request) async -> Answer {
+        if let youTube, YouTube.wants(request) { return await youTube.answer(request) }
         guard request.target.hasPrefix(Self.path) else {
             return request.method == "GET" ? await open(request) : .pass
         }
@@ -460,8 +465,22 @@ extension PageServer {
         case .redirect(let address):
             let safe = address.filter { !$0.isNewline }
             return with("302 Found", "text/html", Data(), "Location: \(safe)\r\nCache-Control: no-store\r\n")
+        case .file(let data, let type, let range):
+            guard let range, let part = Self.part(range, of: data.count) else {
+                return with("200 OK", type, data, "Accept-Ranges: bytes\r\n")
+            }
+            return with("206 Partial Content", type, data.subdata(in: part),
+                        "Accept-Ranges: bytes\r\nContent-Range: bytes \(part.lowerBound)-\(part.upperBound - 1)/\(data.count)\r\n")
         case .missing: return with("404 Not Found", "text/html", Data("<p>This page is not open any more.</p>".utf8))
         }
+    }
+
+    /// bytes=0-1
+    private static func part(_ range: String, of size: Int) -> Range<Int>? {
+        let ends = (range.split(separator: "=").last ?? "").split(separator: "-", omittingEmptySubsequences: false)
+        guard range.hasPrefix("bytes="), ends.count == 2, let first = Int(ends[0]), first < size else { return nil }
+        let last = min(Int(ends[1]) ?? size - 1, size - 1)
+        return first <= last ? first..<last + 1 : nil
     }
 
     static func read(_ socket: Int32) -> Request? {

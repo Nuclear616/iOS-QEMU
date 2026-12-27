@@ -13,13 +13,14 @@ final class WebPage: NSObject, OpenPage, WKNavigationDelegate, WKUIDelegate {
     private var hasPage = false
     private var refusedURL: URL?
 
-    /// scale: how many pixels the device has for a point. quality: that of the pictures, up to 1
-    init(size: CGSize, scale: CGFloat, quality: Double) {
+    /// scale: how many pixels the device has for a point. quality: that of the pictures, up to 1. plays: whether videos
+    /// may start by themselves
+    init(size: CGSize, scale: CGFloat, quality: Double, plays: Bool = false) {
         let configuration = WKWebViewConfiguration()
         configuration.applicationNameForUserAgent = Self.applicationName
         configuration.defaultWebpagePreferences.preferredContentMode = .mobile
         configuration.allowsInlineMediaPlayback = true
-        configuration.mediaTypesRequiringUserActionForPlayback = .all
+        configuration.mediaTypesRequiringUserActionForPlayback = plays ? [] : .all
         self.scale = scale
         self.size = size
         self.quality = quality

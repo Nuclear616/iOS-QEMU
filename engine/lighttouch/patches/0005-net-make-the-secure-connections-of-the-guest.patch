@@ -52,7 +52,7 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +#endif
 --- a/net/guest-tls.c
 +++ b/net/guest-tls.c
-@@ -0,0 +1,1159 @@
+@@ -0,0 +1,1252 @@
 +/*
 + * Secure connections for old guests
 + *
@@ -144,6 +144,22 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +/* The app gives the parts of its own pages names in here, on the server of the actual page */
 +#define APP_PATH             "/.ios-qemu/"
 +
++/*
++ * These servers are gone, and the app answers for them: that of the YouTube app of iPhone OS 1 to
++ * iOS 5, and the one which it goes through on iPhone OS 1. They may not have an address any more, so
++ * the guest's question for it becomes one for another name with the same length.
++ */
++static const struct {
++    const char *name, *known;
++} app_servers[] = {
++    { "gdata.youtube.com", "music.youtube.com" },
++    { "iphone-wu.apple.com", "developer.apple.com" },
++};
++/* The YouTube app signs in here. */
++#define ACCOUNT_SERVER       "www.google.com"
++#define ACCOUNT_REQUEST      "POST /youtube/accounts/"
++#define MAX_RENAMED          32
++
 +typedef struct Name {
 +    char *name;
 +    uint32_t address;        /* the actual one */
@@ -168,6 +184,12 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +    uint16_t port;
 +} Flow;
 +
++/* A question for the address of another name, see app_servers */
++typedef struct Renamed {
++    const char *name;
++    uint16_t port, id;
++} Renamed;
++
 +struct GuestTLS {
 +    mbedtls_entropy_context entropy;
 +    mbedtls_ctr_drbg_context random;
@@ -179,6 +201,8 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +    GPtrArray *listeners;
 +    unsigned next_listener;  /* to use again once there are too many */
 +    Flow *flows[2];
++    Renamed renamed[MAX_RENAMED];
++    unsigned next_renamed;
 +    Slirp *slirp;
 +    char **direct;           /* The guest connects to the names that end like these itself */
 +    bool lan;
@@ -493,6 +517,18 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +    page_opener = opener;
 +}
 +
++static bool is_app_server(const char *name)
++{
++    int i;
++
++    for (i = 0; i < ARRAY_SIZE(app_servers); i++) {
++        if (!strcmp(name, app_servers[i].name)) {
++            return true;
++        }
++    }
++    return false;
++}
++
 +/*
 + * The browser says that it is one, and that it takes text/html, for a page or a frame. For the
 + * parts of a page and for scripts it does not.
@@ -641,6 +677,7 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +/* Pass on what has arrived. False if this is the end. */
 +static bool forward_to_server(Connection *c)
 +{
++    bool only_app = is_app_server(c->name), signs_in = !strcmp(c->name, ACCOUNT_SERVER);
 +    uint8_t buffer[4096];
 +
 +    do {
@@ -657,13 +694,15 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +        }
 +        g_byte_array_append(c->request, buffer, size);
 +        if (c->request->len < MAX_REQUEST &&
-+            (starts_like(c->request, "GET ") || starts_like(c->request, "POST " APP_PATH))) {
++            (only_app || starts_like(c->request, "GET ") || starts_like(c->request, "POST " APP_PATH) ||
++             (signs_in && starts_like(c->request, ACCOUNT_REQUEST)))) {
 +            g_autofree char *text = g_strndup((char *)c->request->data, c->request->len);
 +
 +            if (!strstr(text, "\r\n\r\n")) {
 +                continue;
 +            }
-+            if (is_for_page(text) && open_page(c)) {
++            if ((only_app || is_for_page(text) || g_str_has_prefix(text, ACCOUNT_REQUEST)) &&
++                open_page(c)) {
 +                /* What the guest wants next can be for the server again */
 +                g_byte_array_set_size(c->request, 0);
 +                if (c->gone) {
@@ -672,7 +711,7 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +                continue;
 +            }
 +        }
-+        if (!send_request(c)) {
++        if (only_app || !send_request(c)) {
 +            return false;
 +        }
 +    } while (c->secure && mbedtls_ssl_check_pending(&c->guest_tls));
@@ -983,44 +1022,6 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +    return *ip + header;
 +}
 +
-+void guest_tls_outgoing(GuestTLS *tls, uint8_t *frame, size_t size)
-+{
-+    uint8_t *ip, *transport;
-+    uint32_t to, index;
-+    size_t length;
-+    Flow *flow;
-+
-+    transport = find_transport(frame, size, &ip, &length);
-+    if (!transport) {
-+        return;
-+    }
-+    to = ldl_be_p(ip + 16);
-+    index = to - FIRST_NAME_ADDRESS;
-+    flow = &tls->flows[ip[9] == PROTOCOL_UDP][lduw_be_p(transport)];
-+    if (index >= tls->names->len) {
-+        flow->name_address = 0;
-+        return;
-+    }
-+    if (flow->name_address != to || flow->name_port != lduw_be_p(transport + 2) ||
-+        (ip[9] == PROTOCOL_TCP && (transport[13] & (TCP_SYN | TCP_ACK)) == TCP_SYN)) {
-+        Name *name = g_ptr_array_index(tls->names, index);
-+        uint16_t port = 0;
-+
-+        flow->name_address = to;
-+        flow->name_port = lduw_be_p(transport + 2);
-+        flow->address = name->address;
-+        flow->port = flow->name_port;
-+        if (ip[9] == PROTOCOL_TCP) {
-+            port = listen_for(tls, name, flow->port);
-+        }
-+        if (port) {
-+            flow->address = TLS_ADDRESS;
-+            flow->port = port;
-+        }
-+    }
-+    replace_endpoint(ip, transport, false, flow->address, flow->port);
-+}
-+
 +/* Reads a name in a DNS message. Returns where it ends, or 0. */
 +static size_t read_name(const uint8_t *dns, size_t size, size_t offset, GString *name)
 +{
@@ -1063,6 +1064,92 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +    return 0;
 +}
 +
++/* Writes a name over another one with the same length in a question. */
++static void rename_question(uint8_t *udp, const char *name)
++{
++    uint8_t *text = udp + 8 + 12 + 1;
++
++    for (; *name; name++, text++) {
++        if (*name != '.') {
++            *text = *name;
++        }
++    }
++    /* This means that there is no checksum */
++    stw_be_p(udp + 6, 0);
++}
++
++/* Reads the question of a DNS message if there is just one. Returns where it ends, or 0. */
++static size_t read_question(const uint8_t *udp, size_t size, bool answered, GString *name)
++{
++    const uint8_t *dns = udp + 8;
++    size_t end;
++
++    if (size < 8 + 12 || !!(dns[2] & 0x80) != answered || lduw_be_p(dns + 4) != 1) {
++        return 0;
++    }
++    end = read_name(dns, size - 8, 12, name);
++    return end && name->len && name->len <= 253 ? end : 0;
++}
++
++static void rename_app_server(GuestTLS *tls, uint8_t *udp, size_t size)
++{
++    g_autoptr(GString) name = g_string_new(NULL);
++    int i;
++
++    if (!page_opener || !read_question(udp, size, false, name)) {
++        return;
++    }
++    for (i = 0; i < ARRAY_SIZE(app_servers); i++) {
++        if (!strcmp(name->str, app_servers[i].name)) {
++            tls->renamed[tls->next_renamed++ % MAX_RENAMED] = (Renamed) {
++                .name = app_servers[i].name, .port = lduw_be_p(udp), .id = lduw_be_p(udp + 8),
++            };
++            rename_question(udp, app_servers[i].known);
++        }
++    }
++}
++
++void guest_tls_outgoing(GuestTLS *tls, uint8_t *frame, size_t size)
++{
++    uint8_t *ip, *transport;
++    uint32_t to, index;
++    size_t length;
++    Flow *flow;
++
++    transport = find_transport(frame, size, &ip, &length);
++    if (!transport) {
++        return;
++    }
++    to = ldl_be_p(ip + 16);
++    index = to - FIRST_NAME_ADDRESS;
++    flow = &tls->flows[ip[9] == PROTOCOL_UDP][lduw_be_p(transport)];
++    if (index >= tls->names->len) {
++        if (ip[9] == PROTOCOL_UDP && lduw_be_p(transport + 2) == DNS_PORT) {
++            rename_app_server(tls, transport, length);
++        }
++        flow->name_address = 0;
++        return;
++    }
++    if (flow->name_address != to || flow->name_port != lduw_be_p(transport + 2) ||
++        (ip[9] == PROTOCOL_TCP && (transport[13] & (TCP_SYN | TCP_ACK)) == TCP_SYN)) {
++        Name *name = g_ptr_array_index(tls->names, index);
++        uint16_t port = 0;
++
++        flow->name_address = to;
++        flow->name_port = lduw_be_p(transport + 2);
++        flow->address = name->address;
++        flow->port = flow->name_port;
++        if (ip[9] == PROTOCOL_TCP) {
++            port = listen_for(tls, name, flow->port);
++        }
++        if (port) {
++            flow->address = TLS_ADDRESS;
++            flow->port = port;
++        }
++    }
++    replace_endpoint(ip, transport, false, flow->address, flow->port);
++}
++
 +static uint32_t address_for_name(GuestTLS *tls, const char *text, uint32_t address)
 +{
 +    unsigned index = GPOINTER_TO_UINT(g_hash_table_lookup(tls->by_name, text));
@@ -1089,19 +1176,25 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +{
 +    g_autoptr(GString) name = g_string_new(NULL), other = g_string_new(NULL);
 +    uint8_t *dns = udp + 8;
-+    size_t offset = 12;
++    size_t offset = read_question(udp, size, true, name);
 +    uint32_t address = 0;
-+    unsigned answers;
++    unsigned answers, i;
 +
++    if (!offset) {
++        return;
++    }
++    for (i = 0; i < MAX_RENAMED; i++) {
++        Renamed *renamed = &tls->renamed[i];
++
++        if (renamed->name && renamed->port == lduw_be_p(udp + 2) && renamed->id == lduw_be_p(dns) &&
++            strlen(renamed->name) == name->len) {
++            rename_question(udp, renamed->name);
++            g_string_assign(name, renamed->name);
++            renamed->name = NULL;
++        }
++    }
 +    size -= 8;
-+    if (size < 12 || !(dns[2] & 0x80) || lduw_be_p(dns + 4) != 1) {
-+        return;
-+    }
 +    answers = lduw_be_p(dns + 6);
-+    offset = read_name(dns, size, offset, name);
-+    if (!offset || !name->len || name->len > 253) {
-+        return;
-+    }
 +    offset += 4;
 +    while (answers--) {
 +        unsigned length;

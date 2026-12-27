@@ -33,6 +33,8 @@ private struct Problem: Error, CustomStringConvertible {
 
 /// address is one of a page. After a +, there is what to search for with the first field of the page.
 private func visit(_ address: String, _ file: URL) throws {
+    if address == "youtube" { return try watch(file) }
+    if address.hasPrefix("youtube:") { return list(String(address.dropFirst(8))) }
     let parts = address.components(separatedBy: "+"), start = Date()
     guard let url = URL(string: parts[0]) else { throw Problem("no address") }
     var (page, html) = try open(url)
@@ -69,6 +71,57 @@ private func visit(_ address: String, _ file: URL) throws {
     }
     try all.write(to: file.appendingPathExtension("png"))
     try html.write(to: file.appendingPathExtension("html"), atomically: true, encoding: .utf8)
+}
+
+/// What the YouTube app of a device does
+private func watch(_ file: URL) throws {
+    let server = URL(string: "http://gdata.youtube.com/")!
+    func feed(_ target: String) throws -> [Substring] {
+        let start = Date(), answer = text(try ask(server, target))
+        guard XMLParser(data: Data(answer.utf8)).parse() else { throw Problem("\(target) is no XML") }
+        let videos = answer.components(separatedBy: "<entry").dropFirst().map { $0[...] }
+        print("PAGES_TEST \(target): \(videos.count) videos in " + String(format: "%.1f s", Date().timeIntervalSince(start)))
+        for video in videos.prefix(4) {
+            print("PAGES_TEST    " + ["<title type='text'>[^<]*", "<name>[^<]*", "seconds='[0-9]*", "viewCount='[0-9]*", "<published>[^<]*"].map {
+                video.range(of: $0, options: .regularExpression).map { String(video[$0].split(whereSeparator: { ">'".contains($0) }).last ?? "") } ?? "-"
+            }.joined(separator: " | "))
+        }
+        guard !videos.isEmpty else { throw Problem("\(target) has no videos") }
+        return videos
+    }
+    _ = try feed("/feeds/standardfeeds/most_viewed?start-index=1&max-results=25")
+    _ = try feed("/feeds/standardfeeds/top_rated?start-index=1&max-results=25")
+    _ = try feed("/feeds/api/standardfeeds/US/recently_featured?start-index=1&max-results=25")
+    let found = try feed("/feeds/videos?vq=me+at+the+zoo&start-index=1&max-results=25")
+    guard let place = found[0].range(of: "ios-qemu/[^.]*", options: .regularExpression),
+          let name = found[0].range(of: "<name>[^<]*", options: .regularExpression),
+          let author = found[0][name].dropFirst(6).addingPercentEncoding(withAllowedCharacters: .alphanumerics)
+    else { throw Problem("the video has no name") }
+    let id = found[0][place].dropFirst(9)
+    _ = try feed("/feeds/videos/\(id)/related?max-results=10")
+    _ = try feed("/feeds/users/\(author)/uploads?max-results=10")
+    let picture = try ask(server, "/ios-qemu/\(id).jpg").body
+    guard UIImage(data: picture)?.size == CGSize(width: 360, height: 270) else { throw Problem("the picture is wrong") }
+    try picture.write(to: file.appendingPathExtension("jpg"))
+    guard try ask(server, "/ios-qemu/\(id).mp4").body.count > 1000 else { throw Problem("no clip") }
+    // pages.sh takes pictures now.
+    print("PAGES_TEST plays \(id)")
+    sleep(30)
+}
+
+/// The videos on a page of YouTube
+private func list(_ address: String) {
+    let done = DispatchSemaphore(value: 0)
+    Task {
+        let script = try! String(contentsOf: Bundle.main.url(forResource: "YouTube", withExtension: "js")!, encoding: .utf8)
+        let page = { @Sendable (_: Bool) async -> OpenPage in
+            await WebPage(size: CGSize(width: 390, height: 700), scale: 1, quality: 0.5)
+        }
+        let videos = await YouTube(script: script, clip: Data(), getPicture: { _ in nil }, makePage: page).read(URL(string: address)!)
+        print("PAGES_TEST \(address): \(videos.count) videos, " + videos.prefix(5).map(\.title).joined(separator: " | "))
+        done.signal()
+    }
+    done.wait()
 }
 
 private func pictures(in html: String) -> [String] {

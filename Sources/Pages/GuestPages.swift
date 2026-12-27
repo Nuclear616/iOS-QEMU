@@ -20,7 +20,15 @@ enum GuestPages {
         let width = Int(min(pixels.width, pixels.height)) / factor
         // Without the bars of Safari
         let height = Int(max(pixels.width, pixels.height)) / factor * 5 / 6
-        let server = PageServer(script: text, width: width, screen: height) {
+        var youTube: YouTube?
+        if let search = Bundle.main.url(forResource: "YouTube", withExtension: "js"),
+           let search = try? String(contentsOf: search, encoding: .utf8),
+           let clip = Bundle.main.url(forResource: "YouTube", withExtension: "mp4"), let clip = try? Data(contentsOf: clip) {
+            youTube = YouTube(script: search, clip: clip, getPicture: oldPicture) { forVideo in
+                await WebPage(size: CGSize(width: 390, height: 700), scale: 1, quality: 0.5, plays: forVideo)
+            }
+        }
+        let server = PageServer(script: text, youTube: youTube, width: width, screen: height) {
             await WebPage(size: CGSize(width: width, height: height), scale: CGFloat(factor), quality: quality)
         }
         lock.lock()
@@ -30,6 +38,18 @@ enum GuestPages {
             guard let server = GuestPages.current else { return false }
             server.serve(socket)
             return true
+        }
+    }
+
+    /// The pictures of videos are 480 x 360, with black above and below most of them.
+    private static func oldPicture(_ url: URL) async -> Data? {
+        guard let (data, _) = try? await URLSession.shared.data(from: url), let picture = UIImage(data: data) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        (format.scale, format.opaque) = (1, true)
+        let size = CGSize(width: 360, height: 270)
+        let place = CGPoint(x: (size.width - picture.size.width) / 2, y: (size.height - picture.size.height) / 2)
+        return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.8) { _ in
+            picture.draw(at: place)
         }
     }
 
