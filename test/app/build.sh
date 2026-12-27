@@ -31,12 +31,14 @@ stub CoreFoundation $frameworks/CoreFoundation.framework/CoreFoundation _CFStrin
 for GUEST_ARCH in armv6 armv7; do
   export GUEST_ARCH
   . "$CONTRIB/armv6-toolchain/armv6.sh"
+  # The dyld of version 2 can't bind lazy pointers of a program like this, and only long calls go without them.
+  eval "$(declare -f cc6 | sed 's/-fno-builtin/-fno-builtin -mlong-calls/')"
   cc6 "$HERE/hello.c" "$WORK/$GUEST_ARCH.o" -isystem "$(xcrun clang -print-resource-dir)/include"
-  link6 -execute "$WORK/$GUEST_ARCH" "$WORK/$GUEST_ARCH.o" -bind_at_load -lobjc -lUIKit -lFoundation -lCoreFoundation
+  link6 -execute "$WORK/$GUEST_ARCH" "$WORK/$GUEST_ARCH.o" -lobjc -lUIKit -lFoundation -lCoreFoundation
 done
 xcrun lipo -create "$WORK/armv6" "$WORK/armv7" -output "$APP/Hello"
 chmod 755 "$APP/Hello"
-ldid -S "$APP/Hello"
+ldid -S -Icom.nuclear616.hello "$APP/Hello"
 file "$APP/Hello"
 cat > "$APP/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
