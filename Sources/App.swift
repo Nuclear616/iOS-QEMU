@@ -63,8 +63,8 @@ struct ClassicRootView: View {
     private func tab(_ index: Int, @ViewBuilder content: () -> some View) -> some View {
         NavigationStack { content() }
             .environment(\.returnsToFirstPage, returns[index])
+            .environment(\.isTabShown, selectedTab == index)
             .opacity(selectedTab == index ? 1 : 0)
             .allowsHitTesting(selectedTab == index)
-            .accessibilityHidden(selectedTab != index)
     }
 }

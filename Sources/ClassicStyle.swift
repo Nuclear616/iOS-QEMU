@@ -49,6 +49,9 @@ struct ClassicBackground: View {
 extension EnvironmentValues {
     /// The pages that were opened close when it changes.
     @Entry var returnsToFirstPage = 0
+    /// The pages of the others are there too, but VoiceOver must not find them. Hiding a NavigationStack from it
+    /// doesn't count for its pages.
+    @Entry var isTabShown = true
 }
 
 /// A page with the bar at the top. The page that it was opened from has the title back.
@@ -59,6 +62,7 @@ struct ClassicPage<Content: View>: View {
     @ViewBuilder let content: Content
     @Environment(\.dismiss) private var dismiss
     @Environment(\.returnsToFirstPage) private var returns
+    @Environment(\.isTabShown) private var isTabShown
 
     var body: some View {
         VStack(spacing: 0) {
@@ -72,6 +76,7 @@ struct ClassicPage<Content: View>: View {
         .background { ClassicBackground().ignoresSafeArea() }
         .toolbar(.hidden, for: .navigationBar)
         .onChange(of: returns) { if back != nil { dismiss() } }
+        .accessibilityHidden(!isTabShown)
     }
 
     private var bar: some View {
