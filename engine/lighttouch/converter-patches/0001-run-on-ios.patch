@@ -1199,6 +1199,15 @@
          let (activation, removed) = try await Self.withJournaledRoot(
              volume,
              at: c.work.appendingPathComponent("mnt"),
+@@ -335,7 +336,7 @@
+                 at: ark,
+                 mode: 0o600
+             )
+-            owners.append((0, ark))
++            owners += try DeviceIdentity.seed(v, in: Self.rootLibrary + "/Lockdown").map { (0, $0) }
+             // Wi-Fi as a device that has joined the emulator's network before: the en0 AirPort service in the current
+             // set (configd's auto-join skips an interface with none: "AirPort interface en0 not active"), carrying the
+             // web proxy's PAC as on the 2G, and Wi-Fi on with qemu-ios among the known networks.
 @@ -354,6 +355,7 @@
              let prefs = try N72Board.bakePrefs(v, dir: user.library + "/Preferences")
              derived["prefs"] =
@@ -1400,7 +1409,7 @@
          // install_web_proxy: the PAC, and the Wi-Fi service on the system volume's /private/var
          if opt["web_proxy"] ?? true {
              try c.fit.check(FitCheck.webProxy(fw), required: false, outcome: "kept: the PAC is unused")
-@@ -511,10 +525,23 @@
+@@ -511,10 +525,24 @@
              owners += try SystemEdits.installPAC(v, dirs: [sc]).map { (UInt32(0), $0) }
              try SystemEdits.seedPlist(v, sc + "/preferences.plist", SystemEdits.wifiProxyPrefs)
              owners.append((0, sc + "/preferences.plist"))
@@ -1421,10 +1430,11 @@
 +            }
 +            owners.append((0, ark))
 +        }
++        owners += try DeviceIdentity.seed(v, in: "private/var/root/Library/Lockdown").map { (0, $0) }
          // mkpkg.seed: the loader and the seed package; it_boot loads the package's jobs (com.qemu.it-agent), so
          // the baked copies it provides are removed. Owners after it, for only what is left.
          // On 2.x and 3.0 the package carries only the GL front end's hook.
-@@ -548,6 +575,9 @@
+@@ -548,6 +576,9 @@
  
      /// One Fit for the iPod's baked guest tools: each proven with FitCheck.loads (sbdlicon only if the helpers have it).
      static func guestToolsFit(_ fw: FitCheck.Firmware, helpers: URL) throws -> FitCheck.Fit {
@@ -1987,6 +1997,91 @@
 -    }
 +    #endif
  }
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/DeviceIdentity.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/DeviceIdentity.swift
+@@ -0,0 +1,82 @@
++import Foundation
++
++/// The certificate that Apple gave a device when it got activated, and its key. The YouTube app signs in with it, and
++/// doesn't ask for any video without. Nothing trusts this one and only the app that runs the device sees what gets
++/// signed with it, so it is the same for everybody.
++enum DeviceIdentity {
++    /// Puts it to lockdownd's files in the folder, and gives the changed ones.
++    static func seed(_ v: any VolumeFiles, in lockdown: String) throws -> [String] {
++        let ark = lockdown + "/data_ark.plist"
++        try SystemEdits.seedPlist(v, ark) {
++            $0["-DeviceCertificate"] = Data(certificate.utf8)
++            $0["-DevicePrivateKey"] = Data(key.utf8)
++            $0["-DevicePublicKey"] = Data(publicKey.utf8)
++        }
++        let files = [("private", key), ("public", publicKey)].map { (lockdown + "/device_\($0.0)_key.pem", $0.1) }
++        for (path, text) in files { try v.put(Data(text.utf8), at: path, mode: 0o600) }
++        return [ark] + files.map(\.0)
++    }
++
++    /// lockdownd of iOS 5 forgets it with each start, so a job of launchd tells it again. Gives the files, which have
++    /// to belong to root.
++    static func installHelper(_ v: any VolumeFiles, helpers: URL, arch: String) throws -> [String] {
++        let program = "usr/libexec/it_identity", file = "usr/local/share/qemu/device-certificate.pem"
++        let jobFile = SystemEdits.daemons + "/com.qemu.it-identity.plist"
++        let helper = helpers.appendingPathComponent(SystemEdits.Helpers.name("it_identity", arch))
++        guard FileManager.default.fileExists(atPath: helper.path) else { return [] }
++        try v.put(Data(contentsOf: helper), at: program, mode: 0o755)
++        try v.makeDirectory("usr/local/share/qemu")
++        try v.put(Data(certificate.utf8), at: file, mode: 0o644)
++        let job: [String: Any] = [
++            "Label": "com.qemu.it-identity", "ProgramArguments": ["/" + program], "RunAtLoad": true,
++            "StandardOutPath": "/dev/console"
++        ]
++        try v.put(
++            PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0),
++            at: jobFile, mode: 0o644)
++        return [program, file, jobFile]
++    }
++
++    static let certificate = """
++        -----BEGIN CERTIFICATE-----
++        MIICAjCCAWugAwIBAgIUaURRNVC8FX8oIN0vZhzlFldyovwwDQYJKoZIhvcNAQEF
++        BQAwEzERMA8GA1UEAwwIaU9TIFFFTVUwHhcNMjYxMjI3MDU1MzAwWhcNMzYxMjI0
++        MDU1MzAwWjATMREwDwYDVQQDDAhpT1MgUUVNVTCBnzANBgkqhkiG9w0BAQEFAAOB
++        jQAwgYkCgYEAte0mfmlIZpbfY4nStLOGaOOwQT4NlzDPfi03Z8g7MW8S67/0qPXe
++        sdXmr+fRBQ7iILvuaFTLy6EeZ4KnsH3cnD8V3G+qJSbk3yKasGsebTdusIJkeUBl
++        5ZjvwO/r+h7KOkXfcnPMbWNIHNmbrdYuklx4Ut2O+jZqY44E4UsYnhMCAwEAAaNT
++        MFEwHQYDVR0OBBYEFBwjBCGmh7y6EKkJcu/w4X54DC7AMB8GA1UdIwQYMBaAFBwj
++        BCGmh7y6EKkJcu/w4X54DC7AMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQEF
++        BQADgYEAS70zAlFIrKWuNjEY5OjRFq9mav9SswzTqh9S8ENPj1in+xDCf709mv8E
++        fNdkkophrdtFYfLCPrTunK+/LIZLqQMiuFlwvF7+JXqeIoMFOtsnJQMIuuId0eBF
++        kyqeBVnz8s9+xWDUQ6ATj/s1q/D7DSuWRG3pD7X8gFFXjXmS77Y=
++        -----END CERTIFICATE-----
++
++        """
++    static let key = """
++        -----BEGIN RSA PRIVATE KEY-----
++        MIICXgIBAAKBgQC17SZ+aUhmlt9jidK0s4Zo47BBPg2XMM9+LTdnyDsxbxLrv/So
++        9d6x1eav59EFDuIgu+5oVMvLoR5ngqewfdycPxXcb6olJuTfIpqwax5tN26wgmR5
++        QGXlmO/A7+v6Hso6Rd9yc8xtY0gc2Zut1i6SXHhS3Y76NmpjjgThSxieEwIDAQAB
++        AoGBAKua/pOBRj0XFbLz36B6M1AfbjOsj+9MqHzRtBCeTE+uAYAFeogiHKVNKqRF
++        G+IUjvLnstQRIId8/IwRL5KItp3Ii0jKioj6mFBCFz+i8PuaudgMhNiYRTcovSWP
++        poLXBTlAPgXNvZxJnaucG5Nk0QzliiOtWS8BK+1Zkzk8QuIpAkEA3gRB6l4cmlQy
++        7Sdzn/F6Y6Jm+vYVyvkLRvgIlDP77sZfKrIuTSWVsXPHUTpBCmXvIpBZg5sSCKK3
++        FPFpoc2K1QJBANHF88M41DAt/Hl3SeMYpYFppHqed2oN8d71i3k3M7ans88i6+eX
++        2PG/cPO3uVBlrav7QiI6+9O066oVdtfvKUcCQQCYaRfPCnhcQb0MLO8lN6KrT0ue
++        sNzZEAp7174b72vdyPR/3P4IG+sdfLuxuWn4920oryukOwowP3OrvuajGvVZAkAT
++        SPiNBQd02nVwkUfoqdZlXFnzr+fYhymqTrag0TNe4nIEY/h+FRaruubecRCHVKGv
++        wuykivmlz+cufsSrO2B3AkEAgUAtLRWz7CMOmYUioUQysEtRy30AFG4c2AsPWjPz
++        8rz1iVhcvSB/zrZ2pkiGVaIyvkyXmI07a2HBh4kmzqhvSQ==
++        -----END RSA PRIVATE KEY-----
++
++        """
++    static let publicKey = """
++        -----BEGIN RSA PUBLIC KEY-----
++        MIGJAoGBALXtJn5pSGaW32OJ0rSzhmjjsEE+DZcwz34tN2fIOzFvEuu/9Kj13rHV
++        5q/n0QUO4iC77mhUy8uhHmeCp7B93Jw/FdxvqiUm5N8imrBrHm03brCCZHlAZeWY
++        78Dv6/oeyjpF33JzzG1jSBzZm63WLpJceFLdjvo2amOOBOFLGJ4TAgMBAAE=
++        -----END RSA PUBLIC KEY-----
++
++        """
++}
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/FinishedSetup.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/FinishedSetup.swift
 @@ -106,7 +106,9 @@
@@ -2146,7 +2241,15 @@
          var mobileOwned: [String] = []
          var productMajor = 0
          var productVersion: String?
-@@ -368,12 +371,20 @@
+@@ -318,6 +321,7 @@
+                 v.plist(at: "System/Library/CoreServices/SystemVersion.plist")?["ProductVersion"] as? String
+             // 7.x's launchd cannot remount / rw (mount_hfs: Operation not permitted) and reboots; keep its stock ro root
+             try v.put(Data((productMajor >= 7 ? fstabRO : fstabRW).utf8), at: fstab)
++            if productMajor < 6 { rootOwned += try DeviceIdentity.installHelper(v, helpers: helpers, arch: firmwareArch) }
+             if o.webProxy {
+                 try fit.check(
+                     FitCheck.webProxy(FitCheck.Firmware(volume: v, arch: firmwareArch)),
+@@ -368,12 +372,20 @@
              }
              if o.jailbreak {
                  guard let bootstrap = o.cydia else { throw FirmwareError(.internal, "jailbreak: no Cydia bootstrap") }
@@ -2173,7 +2276,7 @@
              }
              for j in jobs { try v.put(contentsOf: try helper(j), at: daemons + "/" + j, mode: 0o644) }  // host file
              for (job, label) in quietJobs {
-@@ -391,11 +402,11 @@
+@@ -391,11 +403,11 @@
                  let build =
                      v.plist(at: "System/Library/CoreServices/SystemVersion.plist")?["ProductBuildVersion"] as? String
                  let daemon =
@@ -2187,7 +2290,7 @@
                  {
                      result.activation = plan
                      log("Activation requires native MobileGestalt cache initialization before normal boot")
-@@ -431,12 +442,21 @@
+@@ -431,12 +443,21 @@
                  ["usr/local", "usr/local/bin", "usr/local/lib"].filter { v.exists($0) }
                  + jobs.map { daemons + "/" + $0 } + tools.map(\.path)
  
@@ -2209,7 +2312,7 @@
          let owners = try sys.owners(under: "private/var")
          let dated = try sys.normalize(after: newest, to: newest)
          log("system volume: \(n) catalog records set to root, \(dated) dated as of the IPSW's newest file")
-@@ -824,12 +844,10 @@
+@@ -824,12 +845,10 @@
      }
  
      /// preferences.plist: the AirPort service on en0 (the unit's own shape) carrying the proxy PAC, first.
@@ -2225,7 +2328,7 @@
      }
      /// What the /private/var skeleton gets before it becomes the data volume: the web proxy, the language, Setup finished, the data
      /// ark. Nothing for timed, dated or not: a dated machine's network answers NTP in the device's own time (qemu-ios
-@@ -848,6 +866,7 @@
+@@ -848,6 +867,7 @@
      ) throws {
          let sc = skeleton.appendingPathComponent("preferences/SystemConfiguration")
          if o.webProxy { try seedPlist(sc.appendingPathComponent("preferences.plist"), wifiProxyPrefs) }
@@ -2233,7 +2336,7 @@
          let language = try seedLanguage(
              MountedVolume(root: skeleton),
              "",
-@@ -866,6 +885,12 @@
+@@ -866,6 +886,12 @@
                  productVersion: productVersion, locationServicesEnabled: o.locationServicesEnabled,
                  a6: a6, now: o.setupFinished ?? Date())
              log("Setup Assistant: seeded as finished (iOS \(productMajor))")
@@ -2246,7 +2349,16 @@
          }
          if let dataArk {
              // 7.0 beta 1's lockdownd turns the brick state on for an ark without one and lifts it only for a valid
-@@ -929,6 +954,33 @@
+@@ -873,6 +899,8 @@
+             // build says unbricked, as lockdownd's own "factoryactivation unbricks by default".
+             try seedActivationArk(MountedVolume(root: skeleton), dataArk: dataArk, dated: o.dated)
+         }
++        // iOS 6 has no YouTube app any more.
++        if productMajor < 6 { _ = try DeviceIdentity.seed(MountedVolume(root: skeleton), in: "root/Library/Lockdown") }
+     }
+ 
+     static func seedActivationArk(_ v: any VolumeFiles, dataArk: [String: String], dated: Bool) throws {
+@@ -929,6 +957,33 @@
          return result
      }
  
@@ -2280,7 +2392,7 @@
      static func wifiProxyPrefs(_ d: NSMutableDictionary) {
          let svc = dict(
              dict(d, "NetworkServices"),
-@@ -1003,6 +1055,10 @@
+@@ -1003,6 +1058,10 @@
      static func mkdirs(_ url: URL) throws { try DevicePath.mkdirs(url) }
      static func permissions(_ url: URL) throws -> mode_t { try DevicePath.permissions(url) }
  
@@ -2291,7 +2403,7 @@
      /// The volume's iOS major version (SystemVersion.plist), 0 when unknown.
      static func majorVersion(_ v: any VolumeFiles) -> Int {
          let plist = v.plist(at: "System/Library/CoreServices/SystemVersion.plist")
-@@ -1047,7 +1103,7 @@
+@@ -1047,7 +1106,7 @@
      /// `keepingExisting` (tar -k): whatever is at a name already, a link included, stays as it is; only into a folder
      /// that is there does the copy go on.
      static func copyTree(_ src: URL, _ dst: URL, keepingExisting: Bool = false) throws {
@@ -2300,7 +2412,7 @@
              guard let st = try DevicePath.status(src) else { throw DevicePath.failure("copy", src, ENOENT) }
              if keepingExisting, let there = try DevicePath.kind(dst) {
                  guard there == S_IFDIR, st.st_mode & S_IFMT == S_IFDIR else { return }
-@@ -1075,7 +1131,7 @@
+@@ -1075,7 +1134,7 @@
                  try put(DevicePath.read(src), dst)
              }
              try DevicePath.setPermissions(dst, st.st_mode & 0o7777)
