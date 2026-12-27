@@ -8,7 +8,7 @@ func uiTestPages(_: UnsafeMutableRawPointer?) {
     Task { @MainActor in
         // Once the app has its window
         try? await Task.sleep(nanoseconds: 3_000_000_000)
-        GuestPages.prepare(enabled: true, pixels: CGSize(width: 640, height: 960), scale: 2)
+        GuestPages.prepare(enabled: true, pixels: CGSize(width: 640, height: 960), scale: 2, quality: 0.7)
         Task.detached {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var failures = 0

@@ -70,7 +70,8 @@ final class GuestScreenView: UIView {
         } else if displayLink == nil {
             // The proxy keeps the display link from retaining this view.
             let link = CADisplayLink(target: DisplayLinkProxy(self), selector: #selector(DisplayLinkProxy.tick))
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+            let rate = Float(Speed.current.refreshRate)
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: min(rate, 30), maximum: rate, preferred: rate)
             link.add(to: .main, forMode: .common)
             displayLink = link
         }

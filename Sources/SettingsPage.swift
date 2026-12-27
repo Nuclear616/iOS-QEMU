@@ -3,65 +3,121 @@ import UniformTypeIdentifiers
 
 struct SettingsPage: View {
     @EnvironmentObject private var fileStore: QEMUFileStore
+    /// Can be shown with the launch argument -settings speed, for test/ui.
+    @State private var showsSpeed = UserDefaults.standard.string(forKey: "settings") == "speed"
+
+    var body: some View {
+        ClassicPage(title: "Settings") {
+            ClassicGroup {
+                Button { showsSpeed = true } label: {
+                    ClassicLabel(icon: .speed, title: "Performance", value: fileStore.speed.title, leads: true)
+                }
+                .buttonStyle(ClassicRowStyle())
+                ClassicLink(icon: .internet, title: "Internet") { InternetPage() }
+            }
+            ClassicGroup(footer: "Every version gets Cydia while it is set up. For one that you have already, delete it and get it again.") {
+                ClassicToggle(icon: .cydia, title: "Install Cydia", isOn: $fileStore.installsCydia)
+                ClassicLink(title: "About Cydia") { CydiaPage() }
+            }
+            ClassicGroup(footer: "iOS 5 and later then begin with Apple’s setup assistant, as a new iPhone does. This counts for versions that you get from now on.") {
+                ClassicToggle(icon: .setup, title: "Start with “Hello”", isOn: $fileStore.showsSetupAssistant)
+            }
+            ClassicGroup {
+                ClassicLink(icon: .storage, title: "Storage", value: fileStore.availableStorage) { StoragePage() }
+                ClassicLink(icon: .about, title: "About", value: AboutPage.version) { AboutPage() }
+            }
+        }
+        .navigationDestination(isPresented: $showsSpeed) { SpeedPage() }
+        .onAppear { fileStore.refreshAvailableStorage() }
+    }
+}
+
+private struct SpeedPage: View {
+    @EnvironmentObject private var fileStore: QEMUFileStore
+
+    var body: some View {
+        ClassicPage(title: "Performance", back: "Settings") {
+            ClassicGroup(footer: "It counts from the next start of a device.") {
+                ForEach(Speed.allCases, id: \.self) { speed in
+                    ClassicChoice(title: speed.title, detail: speed.explanation, isChosen: fileStore.speed == speed) {
+                        fileStore.speed = speed
+                    }
+                }
+            }
+            ClassicNote(text: "iOS 8 to 10 are slow for some minutes after the first start, while they put their files in order.")
+        }
+    }
+}
+
+private struct InternetPage: View {
+    @EnvironmentObject private var fileStore: QEMUFileStore
+
+    var body: some View {
+        ClassicPage(title: "Internet", back: "Settings") {
+            ClassicGroup(footer: "Old versions of Safari can’t read the web of today, and Google turns them away. So the app opens the pages with the browser engine of this \(BuiltInJIT.device), and Safari there shows them as pictures. You can tap, type and search in them. Videos do not play.\n\nIt counts from the next start of a device.") {
+                ClassicToggle(icon: ClassicIcon(symbol: "safari.fill", colors: [0x67B2F7, 0x155FC2]), title: "Modern Web Pages", isOn: $fileStore.showsModernPages)
+            }
+            ClassicGroup(header: "At the End of Each Page") {
+                ClassicLabel(title: "Use it directly", detail: "Opens the page in front of the emulator, for example to sign in, or if a website asks whether you are a robot.").classicRow()
+                ClassicLabel(title: "Original page", detail: "Shows the website as Safari there does it.").classicRow()
+            }
+            ClassicGroup(header: "Wi-Fi", footer: "The devices use the connection of this one, and join the network by themselves. Only on iPhone OS 2.1.1, choose it in the Wi-Fi settings there once.") {
+                ClassicLabel(title: "Network", value: "QEMU").classicRow()
+                ClassicLabel(title: "Security", value: "Up to TLS 1.3").classicRow()
+            }
+        }
+    }
+}
+
+private struct CydiaPage: View {
+    var body: some View {
+        ClassicPage(title: "About Cydia", back: "Settings") {
+            ClassicGroup {
+                ClassicLabel(title: "iPhone OS 1 to iOS 7", detail: "Cydia installs packages as on a real device.").classicRow()
+                ClassicLabel(title: "iPhone OS 2.1.1", detail: "Cydia is added the next time that it starts, so there is no need to get it again.").classicRow()
+                ClassicLabel(title: "iOS 8 to 10", detail: "Cydia downloads the packages, and the app installs them the next time that you start the device. Tweaks do not work there.").classicRow()
+            }
+        }
+    }
+}
+
+private struct StoragePage: View {
+    @EnvironmentObject private var fileStore: QEMUFileStore
     @State private var showsImages = false
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                pageHeader("Settings", subtitle: "FOR ALL IOS VERSIONS")
-                VStack(alignment: .leading, spacing: 12) {
-                    panelTitle("INTERNET", icon: "wifi")
-                    note("The devices use the connection of this one. They join their Wi-Fi network “QEMU” by themselves. Only on iPhone OS 2.1.1, choose it in the Wi-Fi settings there once."
-                        + "\n\nThe app makes the secure connections for them, with TLS 1.3 and the certificates of today.")
-                    Toggle(isOn: $fileStore.showsModernPages) {
-                        Text("Modern web pages in Safari").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
-                    }
-                    note("Old versions of Safari can’t read the web of today, and Google turns them away. So the app opens the pages with the browser engine of this iPhone, and Safari there shows them as pictures. You can tap, type and search in them. Videos do not play."
-                        + "\n\nAt the end of each page, “Use it directly” opens it in front of the emulator, for example to sign in. “Original page” is for websites that you want to see as Safari there does it. The switch counts from the next start of a device.")
-                }.padding(16).background(ClassicPanel())
-
-                VStack(alignment: .leading, spacing: 12) {
-                    panelTitle("JAILBREAK", icon: "shippingbox.fill")
-                    Toggle(isOn: $fileStore.installsCydia) {
-                        Text("Install Cydia").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
-                    }
-                    note("Every version gets Cydia while it is set up. For a version that you have already, delete it and get it again."
-                        + "\n\nOn iPhone OS 2.1.1, Cydia is added the next time that it starts."
-                        + "\n\nOn iOS 8 to 10, Cydia downloads packages, and the app installs them the next time that you start the device. Tweaks do not work there.")
-                }.padding(16).background(ClassicPanel())
-
-                VStack(alignment: .leading, spacing: 12) {
-                    panelTitle("SETUP ASSISTANT", icon: "hand.wave.fill")
-                    Toggle(isOn: $fileStore.showsSetupAssistant) {
-                        Text("Start with “Hello”").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
-                    }
-                    note("iOS 5 and later then begin with Apple’s setup assistant, as a new iPhone does. Otherwise they go straight to the Home screen. This counts for versions that you get from now on.")
-                }.padding(16).background(ClassicPanel())
-
-                VStack(alignment: .leading, spacing: 12) {
-                    panelTitle("STORAGE", icon: "internaldrive.fill")
-                    settingsRow("Free space", value: fileStore.availableStorage)
-                    note("Most iOS versions take up 0.5 to 2 GB, iOS 8 to 10 about 6 GB, and more as you use them. To delete one, tap the trash next to it.")
-                    Button("Use my own images of iPhone OS 2.1.1") { showsImages = true }
-                        .font(.system(size: 13, weight: .semibold)).buttonStyle(.bordered)
-                }.padding(16).background(ClassicPanel())
-
-                VStack(alignment: .leading, spacing: 12) {
-                    panelTitle("ABOUT", icon: "info.circle.fill")
-                    settingsRow("iOS QEMU", value: version)
-                    settingsRow("Emulator and setup", value: "Light Touch by Sam Henri Gold")
-                    settingsRow("iPhone OS 2.1.1", value: "qemu-ios by Martijn de Vos")
-                    settingsRow("JIT", value: "StikJIT by StikDebug, idevice by Jackson Coxson")
-                    note("Both emulators are versions of QEMU, under the GNU General Public License. The source of this app is on GitHub, in Nuclear616/iPod2G-qemu-ipa.")
-                }.padding(16).background(ClassicPanel())
-            }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 24)
+        ClassicPage(title: "Storage", back: "Settings") {
+            ClassicGroup(footer: "Most iOS versions take up 0.5 to 2 GB, iOS 8 to 10 about 6 GB, and more as you use them. To delete one, tap the trash next to it.") {
+                ClassicLabel(title: "Available", value: fileStore.availableStorage).classicRow()
+            }
+            ClassicGroup(footer: "In place of those that the app downloads.") {
+                Button { showsImages = true } label: { ClassicLabel(title: "My Images of iPhone OS 2.1.1", leads: true) }
+                    .buttonStyle(ClassicRowStyle())
+            }
         }
         .onAppear { fileStore.refreshAvailableStorage() }
         .sheet(isPresented: $showsImages) { ImagesPage() }
     }
+}
 
-    private var version: String {
+private struct AboutPage: View {
+    static var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }
+
+    var body: some View {
+        ClassicPage(title: "About", back: "Settings") {
+            ClassicGroup {
+                ClassicLabel(title: "Version", value: Self.version).classicRow()
+            }
+            ClassicGroup(header: "Made With", footer: "Both emulators are versions of QEMU, under the GNU General Public License. The source of this app is on GitHub, in Nuclear616/iOS-QEMU.") {
+                ClassicLabel(title: "Light Touch", detail: "Sam Henri Gold: the emulator, and setting devices up").classicRow()
+                ClassicLabel(title: "qemu-ios", detail: "Martijn de Vos: iPhone OS 2.1.1").classicRow()
+                ClassicLabel(title: "StikJIT", detail: "StikDebug").classicRow()
+                ClassicLabel(title: "idevice", detail: "Jackson Coxson").classicRow()
+                ClassicLabel(title: "Mbed TLS", detail: "Secure connections").classicRow()
+            }
+        }
     }
 }
 
@@ -73,55 +129,45 @@ struct ImagesPage: View {
     @State private var isAddingFolder = false
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                pageHeader("My Images", subtitle: "IPHONE OS 2.1.1 FOR THE IPOD TOUCH 2G")
-                VStack(alignment: .leading, spacing: 11) {
-                    panelTitle("NEEDED", icon: "checklist")
-                    ForEach(fileStore.bootAssetStatus, id: \.name) { item in
-                        HStack {
-                            Text(item.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
-                            Spacer()
-                            Image(systemName: item.found ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(item.found ? .green : .white.opacity(0.35))
-                        }
-                    }
-                    note("The app copies what you add. What the device saves stays separate, so your images do not change.")
-                }.padding(16).background(ClassicPanel())
-
-                VStack(alignment: .leading, spacing: 13) {
-                    panelTitle("FILES", icon: "folder.fill")
-                    if fileStore.files.isEmpty { note("No files yet") }
-                    ForEach(Array(fileStore.files.enumerated()), id: \.element) { index, file in
-                        HStack(spacing: 10) {
-                            Text(file.lastPathComponent).font(.system(size: 13)).foregroundStyle(.white).lineLimit(1)
-                            Spacer()
-                            Button { fileStore.removeFile(at: index) } label: {
-                                Image(systemName: "trash").font(.system(size: 14)).foregroundStyle(.white.opacity(0.6))
-                                    .frame(width: 34, height: 30).contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain).accessibilityLabel("Delete \(file.lastPathComponent)")
-                        }
-                    }
-                    if let progress = fileStore.importProgress { ProgressView(value: progress).tint(.orange) }
-                    if !fileStore.status.isEmpty { note(fileStore.status) }
+        ClassicPage(title: "My Images", done: { dismiss() }) {
+            ClassicGroup(header: "Needed", footer: "These are for iPhone OS 2.1.1 on the iPod touch 2G. The app copies what you add. What the device saves stays separate, so your images do not change.") {
+                ForEach(fileStore.bootAssetStatus, id: \.name) { item in
                     HStack {
-                        // Each on its own view, since a view can only have one of them.
-                        Button("Add files") { isAddingFiles = true }
-                            .fileImporter(isPresented: $isAddingFiles, allowedContentTypes: [.data, .item],
-                                          allowsMultipleSelection: true, onCompletion: add)
-                        Button("Add NAND folder") { isAddingFolder = true }
-                            .fileImporter(isPresented: $isAddingFolder, allowedContentTypes: [.folder],
-                                          allowsMultipleSelection: false, onCompletion: add)
+                        ClassicLabel(title: item.name)
+                        Image(systemName: item.found ? "checkmark" : "minus").font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(item.found ? Classic.detail : Color(white: 0.7))
+                            .accessibilityLabel(item.found ? "There" : "Missing")
                     }
-                    .font(.system(size: 13, weight: .semibold)).buttonStyle(.bordered)
-                    .disabled(fileStore.importProgress != nil)
-                }.padding(16).background(ClassicPanel())
-
-                GlossyButton(title: "Done", icon: "checkmark") { dismiss() }
-            }.padding(16)
+                    .classicRow()
+                }
+            }
+            ClassicGroup(header: "Files", footer: fileStore.status.isEmpty ? nil : fileStore.status) {
+                if fileStore.files.isEmpty { note("No files yet").classicRow() }
+                ForEach(Array(fileStore.files.enumerated()), id: \.element) { index, file in
+                    HStack(spacing: 10) {
+                        Text(file.lastPathComponent).font(Classic.font(15)).foregroundStyle(.black).lineLimit(1)
+                        Spacer()
+                        Button { fileStore.removeFile(at: index) } label: {
+                            Image(systemName: "trash.fill").font(.system(size: 16)).foregroundStyle(Color(white: 0.55))
+                                .frame(width: 34, height: 30).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("Delete \(file.lastPathComponent)")
+                    }
+                    .classicRow()
+                }
+                if let progress = fileStore.importProgress { ClassicProgress(value: progress).classicRow() }
+            }
+            HStack(spacing: 10) {
+                // Each on its own view, since a view can only have one of them.
+                Button("Add Files") { isAddingFiles = true }
+                    .fileImporter(isPresented: $isAddingFiles, allowedContentTypes: [.data, .item],
+                                  allowsMultipleSelection: true, onCompletion: add)
+                Button("Add NAND Folder") { isAddingFolder = true }
+                    .fileImporter(isPresented: $isAddingFolder, allowedContentTypes: [.folder],
+                                  allowsMultipleSelection: false, onCompletion: add)
+            }
+            .buttonStyle(ClassicButtonStyle(tint: .blue, isBig: true)).disabled(fileStore.importProgress != nil)
         }
-        .background(ClassicBackground().ignoresSafeArea())
         .preferredColorScheme(.dark)
     }
 

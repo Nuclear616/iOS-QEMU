@@ -65,6 +65,7 @@ jobs:
           restore-keys: ui-release-${{ github.event.repository.name }}-
 
       - name: Build for the simulator
+        id: build
         shell: bash
         run: |
           set -euo pipefail
@@ -99,23 +100,23 @@ jobs:
           grep -aq "HELPER_TEST passed" build/helper.log || { tail -n 60 build/helper.log; exit 1; }
 
       - name: Open web pages for a device
-        if: always()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           bash test/ui/pages.sh build/DerivedData/Build/Products/Release-iphonesimulator/UITest.app build/pictures/pages \
             https://en.m.wikipedia.org/wiki/IPod_Touch https://pypi.org/+numpy https://github.com/ \
             "https://www.google.com/search?q=ipod"
 
       - name: Take the pictures
-        if: always()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash test/ui/pictures.sh build/DerivedData/Build/Products/Release-iphonesimulator/UITest.app build/pictures
 
       - name: Record a tour of the app
-        if: always()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash test/ui/tour.sh record build/DerivedData build/pictures
 
       # Only up to where a device would have to start, so none from version 4 on.
       - name: Set devices up
-        if: always()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           python3 guest/make-catalog.py upstream-lighttouchmac/LightTouchMac/Resources/firmware-catalog.json build/catalog.json
           bash test/ui/setup.sh build/DerivedData/Build/Products/Release-iphonesimulator/UITest.app build/catalog.json \

@@ -10,7 +10,10 @@ device="$(xcrun simctl create PagesTest "iPhone 16")"
 xcrun simctl bootstatus "$device" -b > /dev/null
 xcrun simctl install "$device" "$APP"
 SIMCTL_CHILD_UI_TEST_PAGES="$*" xcrun simctl launch --console-pty --terminate-running-process "$device" test.ui \
-    > build/pages.log 2>&1 || true
+    > build/pages.log 2>&1 &
+launch=$!
+for _ in $(seq 240); do kill -0 "$launch" 2> /dev/null || break; sleep 1; done
+kill "$launch" 2> /dev/null || true
 cp "$(xcrun simctl get_app_container "$device" test.ui data)"/Documents/Pages/* "$OUT/" || true
 xcrun simctl delete "$device"
 grep -a "PAGES_TEST" build/pages.log || true

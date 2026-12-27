@@ -17,20 +17,18 @@ struct ReleaseRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 if place == .home {
-                    Image(systemName: release.device.icon)
-                        .font(.system(size: 24)).foregroundStyle(Color(red: 0.77, green: 0.65, blue: 0.39))
-                        .frame(width: 28)
+                    ClassicIcon(symbol: release.device.icon, colors: [0x8C949E, 0x3C434B])
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 7) {
                         Text(release.version.name)
-                            .font(.system(size: place == .home ? 16 : 14, weight: .bold)).foregroundStyle(.white)
+                            .font(Classic.font(17, bold: true)).foregroundStyle(.black).lineLimit(1).minimumScaleFactor(0.7)
                         if place != .home { Badge(of: release).label }
                         if release.isBuiltIn || release.version.id.map(library.jailbroken.contains) == true {
                             Badge.cydia.label
                         }
                     }
-                    Text(details).font(.system(size: 11)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                    Text(details).font(Classic.font(13)).foregroundStyle(Color(white: 0.45)).lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
                 Spacer(minLength: 4)
@@ -38,16 +36,15 @@ struct ReleaseRow: View {
             }
             if let progress = library.progress(of: release, store: fileStore) {
                 HStack(spacing: 10) {
-                    ProgressView(value: progress.fraction).tint(.orange)
-                    Text("\(Int(progress.fraction * 100))%").font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.7))
+                    ClassicProgress(value: progress.fraction)
+                    Text("\(Int(progress.fraction * 100))%").font(Classic.font(13).monospacedDigit()).foregroundStyle(Classic.detail)
                 }
                 note(progress.step)
             } else if let message = library.message(for: release, store: fileStore) {
-                Text(message).font(.system(size: 12)).foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
+                warning(message)
             }
         }
+        .classicRow()
         .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.data]) { result in
             if case let .success(file) = result {
                 library.setUp(release.version, from: file, store: fileStore)
@@ -67,12 +64,12 @@ struct ReleaseRow: View {
     @ViewBuilder
     private var buttons: some View {
         if library.progress(of: release, store: fileStore) != nil {
-            button("Cancel", color: .gray) {
+            button("Cancel", tint: .gray) {
                 if release.isBuiltIn { fileStore.cancelDownload() } else { library.cancel() }
             }
         } else if library.has(release, store: fileStore) {
             Button { isDeleting = true } label: {
-                Image(systemName: "trash").font(.system(size: 15)).foregroundStyle(.white.opacity(0.6))
+                Image(systemName: "trash.fill").font(.system(size: 16)).foregroundStyle(Color(white: 0.55))
                     .frame(width: 34, height: 34).contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityLabel("Delete or erase \(release.version.name)")
@@ -85,7 +82,7 @@ struct ReleaseRow: View {
                 }
             }
             .disabled(isBusy)
-            button("Start", color: .green) {
+            button("Start", tint: .green) {
                 if release.isBuiltIn {
                     fileStore.startBoot()
                 } else if let id = release.version.id {
@@ -94,11 +91,11 @@ struct ReleaseRow: View {
             }
             .disabled(isBusy || !canRun)
         } else if !canRun {
-            Text("iPad only").font(.system(size: 11)).foregroundStyle(.white.opacity(0.5))
+            Text("iPad only").font(Classic.font(13)).foregroundStyle(Classic.detail)
         } else if release.isBuiltIn {
-            button("Get", color: .blue) { fileStore.downloadFiles() }.disabled(isBusy)
+            button("Get", tint: .blue) { fileStore.downloadFiles() }.disabled(isBusy)
         } else if let setup = release.version.setup {
-            button(setup == .download ? "Get" : "Open…", color: .blue) {
+            button(setup == .download ? "Get" : "Open…", tint: .blue) {
                 if setup == .download {
                     library.setUp(release.version, from: nil, store: fileStore)
                 } else {
@@ -107,17 +104,15 @@ struct ReleaseRow: View {
             }
             .disabled(isBusy)
         } else if release.version.status != .planned {
-            Text("Not in this app yet").font(.system(size: 11)).foregroundStyle(.white.opacity(0.5))
+            Text("Not in this app yet").font(Classic.font(13)).foregroundStyle(Classic.detail)
         }
     }
 
     private var isBusy: Bool { library.job != nil || fileStore.importProgress != nil }
     private var canRun: Bool { DeviceLibrary.canRun(board: release.device.board) }
 
-    private func button(_ title: String, color: Color, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .font(.system(size: 13, weight: .bold))
-            .buttonStyle(.borderedProminent).controlSize(.small).tint(color)
+    private func button(_ title: String, tint: ClassicButtonStyle.Tint, action: @escaping () -> Void) -> some View {
+        Button(title, action: action).buttonStyle(ClassicButtonStyle(tint: tint))
             .accessibilityLabel("\(title) \(release.version.name), \(release.device.name)")
     }
 
@@ -149,17 +144,18 @@ struct ReleaseRow: View {
 
         private var color: Color {
             switch self {
-            case .tested: .green
-            case .new: .orange
-            case .cydia: Color(red: 0.85, green: 0.68, blue: 0.42)
-            case .untested, .planned: .white.opacity(0.6)
+            case .tested: Classic.color(0x3B8412)
+            case .new: Classic.color(0xC46200)
+            case .cydia: Classic.color(0x7A4F26)
+            case .untested, .planned: Color(white: 0.45)
             }
         }
 
         var label: some View {
-            Text(title).font(.system(size: 9, weight: .heavy)).foregroundStyle(color)
-                .padding(.horizontal, 5).padding(.vertical, 2)
-                .background(color.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
+            Text(title).font(.custom("HelveticaNeue-Bold", fixedSize: 9)).foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.35), radius: 0, y: -0.5).lineLimit(1).fixedSize()
+                .padding(.horizontal, 6).padding(.vertical, 2.5)
+                .background { Capsule().fill(color).overlay { Capsule().fill(Classic.gloss) }.clipShape(Capsule()) }
         }
     }
 }

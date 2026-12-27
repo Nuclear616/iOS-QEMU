@@ -30,6 +30,9 @@ final class QEMUFileStore: ObservableObject {
     @Published var showsSetupAssistant = UserDefaults.standard.bool(forKey: "showsSetupAssistant") {
         didSet { UserDefaults.standard.set(showsSetupAssistant, forKey: "showsSetupAssistant") }
     }
+    @Published var speed = Speed(rawValue: UserDefaults.standard.string(forKey: "speed") ?? "") ?? .balanced {
+        didSet { UserDefaults.standard.set(speed.rawValue, forKey: "speed") }
+    }
     /// Whether the app shows today's web pages to Safari, see PageServer
     @Published var showsModernPages = UserDefaults.standard.object(forKey: "showsModernPages") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showsModernPages, forKey: "showsModernPages") }
@@ -206,7 +209,7 @@ final class QEMUFileStore: ObservableObject {
         let paths: [UnsafePointer<CChar>?] = arguments.map { UnsafePointer(strdup($0)) }
         defer { paths.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
         var message = [CChar](repeating: 0, count: 512)
-        GuestPages.prepare(enabled: showsModernPages, pixels: BuiltInEngine.panel, scale: 1)
+        GuestPages.prepare(enabled: showsModernPages, pixels: BuiltInEngine.panel, scale: 1, quality: speed.pictureQuality)
         guard qemu_ios_start(
             qemu_ios_paths(bootrom: paths[0], nand: paths[1], nor: paths[2], changes: paths[3], log: paths[4],
                            install: paths[5], roots: paths[6], authority: paths[7]),

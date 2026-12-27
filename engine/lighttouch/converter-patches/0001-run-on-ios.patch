@@ -257,7 +257,7 @@
 +}
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6Preparation.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6Preparation.swift
-@@ -7,10 +7,13 @@
+@@ -7,11 +7,14 @@
      /// setting already used by its restore path and earlier normal profiles.
      public static let defaultBootArgs = KBoot.defaultBootArgs + " amfi_get_out_of_my_way=1"
  
@@ -268,11 +268,13 @@
          ipsw: URL, decrypted: URL, helpers: URL, out: URL,
          language: String? = nil, keyboards: [String]? = nil, fit: FitCheck.Log = FitCheck.Log(),
 -        seed: String? = nil, setupFinished: Date? = nil,
+-        log: (String) -> Void = { _ in }
 +        seed: String? = nil, setupFinished: Date? = nil, skipSetup: Bool = true, cydia: URL? = nil,
-         log: (String) -> Void = { _ in }
++        authority: Data? = nil, log: (String) -> Void = { _ in }
      ) async throws -> SystemEdits.Result {
          let fm = FileManager.default
-@@ -25,9 +28,11 @@
+         guard !fm.fileExists(atPath: out.path) else {
+@@ -25,9 +28,12 @@
          options.appsync = false
          options.guestTools = false
          options.seal = false
@@ -282,10 +284,11 @@
          options.locationServicesEnabled = true
 +        options.jailbreak = cydia != nil
 +        options.cydia = cydia
++        options.authority = authority
          options.language = language
          options.keyboards = keyboards
          options.setupFinished = setupFinished
-@@ -37,6 +42,10 @@
+@@ -37,6 +43,10 @@
              options: options, helpers: helpers, firmwareArch: "armv7s",
              kernel: Data(contentsOf: decrypted.appendingPathComponent("kernelcache.mach")), fit: fit, log: log)
          let writer = try HFSPlusWriter(result.system)
@@ -296,7 +299,7 @@
          writer.owner = (0, 0)
          do {
              let build =
-@@ -56,6 +65,9 @@
+@@ -56,6 +66,9 @@
              throw error
          }
          try SideloadTools.install(system: result.system, helpers: helpers)
@@ -769,16 +772,17 @@
          guard missing.isEmpty else {
              throw FirmwareError(
                  .internal, "--guest-tools \(c.o.guestTools.path) lacks \(missing.joined(separator: ", "))")
-@@ -108,6 +117,8 @@
+@@ -108,6 +117,9 @@
              // the same seed and build, the same files: Setup finished on the build's release day
              seed: c.seed,
              setupFinished: c.e.released.flatMap { ISO8601DateFormatter().date(from: $0 + "T12:00:00Z") },
 +            skipSetup: skipsSetup,
 +            cydia: hasCydia ? c.cydia : nil,
++            authority: c.o.authority,
              log: c.log
          )
          let fm = FileManager.default
-@@ -142,18 +153,29 @@
+@@ -142,18 +154,29 @@
          inputs.seedBaseSystem = vols.system
          let plan = try records.filled("the volume records").appendingPathComponent("activation-plan.plist")
          inputs.activationPlan = fm.fileExists(atPath: plan.path) ? plan : nil
@@ -814,7 +818,7 @@
          try? fm.removeItem(at: vols.system)
          try? fm.removeItem(at: vols.data)
  
-@@ -218,6 +240,13 @@
+@@ -218,6 +241,13 @@
      /// SpringBoard is up, then the guest's own shutdown (the machine's powerdown, through the agent's halt), so the
      /// store keeps the migration done and a clean FTL. Fails unless the guest halted by itself after SpringBoard.
      func seal(_ c: Recipe.Context) throws {
@@ -828,7 +832,7 @@
          let serial = c.work.appendingPathComponent("seal.log")
          var options = machineOptions
          var phone = BootRecipe.IPad(
-@@ -246,17 +275,20 @@
+@@ -246,17 +276,20 @@
              serial: serial,
              stop: nil,
              powerdown: (Self.firstBootDone, 30),
@@ -852,7 +856,7 @@
      }
  
      func lock(_ c: Recipe.Context) throws -> [String: Any] {
-@@ -269,7 +301,7 @@
+@@ -269,7 +302,7 @@
                  "restore_ramdisk": restoreRamdisk.map { $0 as Any } ?? NSNull()
              ],
              "outputs": ["nand": ["files": c.nandHashes], "kboot": try Recipe.fileRecord(c, "kboot.bin")],

@@ -72,8 +72,16 @@ enum LightTouchDevices {
         (Int(entry.version.prefix { $0 != "." }) ?? 0) >= 5
     }
 
-    /// The converter does not make it trust the authority of the engine. Its iOS can do without: it knows TLS 1.2.
     private static func isPhone5(_ board: String?) -> Bool { board == "n42ap" }
+
+    /// The certificate of the authority that an iPhone 5 trusts since it was set up. Those from before version 0.14 of the
+    /// app have none, and make their secure connections themselves, as they know TLS 1.2.
+    private static let authorityFile = "authority.der"
+
+    /// Apple's apps only talk to servers with Apple's own certificates. The versions for the iPhone 5 can do that.
+    private static let appleNames = [
+        "apple.com", "icloud.com", "itunes.com", "mzstatic.com", "me.com", "mac.com", "cdn-apple.com", "apple-cloudkit.com"
+    ]
 
     static func siblingID(of entry: FirmwareEntry) -> String? { entry.recipe?.keybagRamdiskFrom }
 
@@ -170,6 +178,9 @@ enum LightTouchDevices {
             try await Preparer.create(options) { tracker.handle($0) }
         }
         try Task.checkCancellation()
+        if isPhone5(entry.board), let authority = options.authority {
+            try authority.write(to: options.out.appendingPathComponent(authorityFile))
+        }
         try manager.moveItem(at: options.out, to: destination)
     }
 
@@ -233,7 +244,8 @@ enum LightTouchDevices {
     /// changes, so without that one the device is as new. With https, the engine makes the secure connections for the
     /// guest: roots has the certificates of today's authorities, and authority is the file of the engine's own one.
     static func arguments(
-        base: URL, changes: URL, bootroms: URL, serial: URL, https: (roots: URL, authority: URL)? = nil
+        base: URL, changes: URL, bootroms: URL, serial: URL, https: (roots: URL, authority: URL)? = nil,
+        refreshRate: Int = 60
     ) throws -> [String] {
         guard let lock = try DeviceLock.read(base: base), let board = lock.board.flatMap(Board.init(rawValue:)) else {
             throw Failure("The files of this device are incomplete. Delete it and set it up again.")
@@ -242,7 +254,9 @@ enum LightTouchDevices {
         // order, and iPhone OS 1.0 damages it in the attempt, so that is done here first. If that fails, they still try.
         _ = try? N45FTL.repair(nand: changes.appendingPathComponent("nand", isDirectory: true))
         let hasNOR = FileManager.default.fileExists(atPath: base.appendingPathComponent("nor.bin").path)
-        let https = isPhone5(lock.board) ? nil : https
+        let trustsAuthority = !isPhone5(lock.board)
+            || FileManager.default.fileExists(atPath: base.appendingPathComponent(authorityFile).path)
+        let direct = isPhone5(lock.board) ? ",tls-direct=" + appleNames.joined(separator: ":") : ""
         let boot = try PreparedDeviceBoot.prepare(
             board: board, base: base, overlay: changes,
             writableNOR: hasNOR ? changes.appendingPathComponent("nor.bin") : nil, storageKey: nil,
@@ -252,9 +266,15 @@ enum LightTouchDevices {
             usbAddress: nil, wifi: true, guestPackage: nil, serial: "file:" + serial.path,
             audio: ["-audio", "driver=none"],
             netdev: BootRecipe.wifiNetdev(guestForward: "", restricted: false)
-                + (https.map { ",tls-roots=\(escaped($0.roots)),tls-authority=\(escaped($0.authority))" } ?? ""),
+                + (https.map {
+                    trustsAuthority ? ",tls-roots=\(escaped($0.roots)),tls-authority=\(escaped($0.authority))" + direct : ""
+                } ?? ""),
             carrier: CarrierSettings())
-        let argv = arguments(configuration.argv)
+        var argv = arguments(configuration.argv)
+        // Each device only has one of these displays, and the engine ignores what is said about the other.
+        if refreshRate != 60 {
+            for display in ["ipodtouch.lcd", "s5l8930.display"] { argv += ["-global", "\(display).refresh-hz=\(refreshRate)"] }
+        }
         // Before a device with these starts again, the packages that Cydia left are installed. So it must not restart by
         // itself.
         let hasPackages = FileManager.default.fileExists(atPath: base.appendingPathComponent(A6Packages.file).path)

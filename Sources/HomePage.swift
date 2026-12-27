@@ -17,73 +17,52 @@ struct HomePage: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                pageHeader("iOS QEMU", subtitle: "RUN CLASSIC IOS VERSIONS")
-                jit
-
-                VStack(alignment: .leading, spacing: 16) {
-                    panelTitle("MY IOS VERSIONS", icon: "square.stack.3d.up.fill")
-                    if releases.isEmpty {
-                        VStack(spacing: 8) {
-                            Image(systemName: "iphone.gen1").font(.system(size: 38)).foregroundStyle(.white.opacity(0.35))
-                            Text("No iOS versions yet").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
-                            Text("Choose one, and the app downloads it and sets it up.")
-                                .font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).multilineTextAlignment(.center)
-                        }.frame(maxWidth: .infinity).padding(.vertical, 8)
-                    }
-                    ForEach(releases) { ReleaseRow(release: $0, place: .home) }
-                    GlossyButton(title: releases.isEmpty ? "Choose an iOS version" : "Add an iOS version",
-                                 icon: "plus.circle.fill", action: browse)
-                }.padding(16).background(ClassicPanel())
-
-                VStack(alignment: .leading, spacing: 10) {
-                    panelTitle("HOW IT WORKS", icon: "questionmark.circle.fill")
-                    step(1, "Get an iOS version. It becomes a device of its own, with its own apps and settings.")
-                    step(2, "Enable JIT. It stays on until you close the app.")
-                    step(3, "Tap Start. For another version, stop this one with ✕ at the top and start the other.")
-                }.padding(16).background(ClassicPanel())
-            }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 24)
-        }
-    }
-
-    private var jit: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            panelTitle("JIT", icon: "bolt.fill")
-            HStack(spacing: 10) {
-                Image(systemName: fileStore.jitAvailable ? "checkmark.circle.fill" : "bolt.slash.circle")
-                    .font(.system(size: 24)).foregroundStyle(fileStore.jitAvailable ? .green : .orange)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(fileStore.jitAvailable ? "Ready to start" : "Needed to start a device")
-                        .font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
-                    note(jitDescription)
-                }
-                Spacer(minLength: 4)
-                if !fileStore.jitAvailable {
-                    if builtInJIT.stage == nil {
-                        Button("Enable", action: enableJIT)
-                            .font(.system(size: 13, weight: .bold))
-                            .buttonStyle(.borderedProminent).controlSize(.small).tint(.orange)
-                    } else {
-                        ProgressView()
-                    }
-                }
+        ClassicPage(title: "iOS QEMU") {
+            ClassicGroup(footer: jitDescription) {
                 Button { showsJIT = true } label: {
-                    Image(systemName: "gearshape.fill").font(.system(size: 17)).foregroundStyle(.white.opacity(0.6))
-                        .frame(width: 30, height: 30).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("JIT settings")
+                    ClassicLabel(icon: .jit, title: "JIT", value: jitValue, leads: true)
+                }
+                .buttonStyle(ClassicRowStyle())
+                if !fileStore.jitAvailable && builtInJIT.stage == nil {
+                    Button("Enable JIT", action: enableJIT).buttonStyle(ClassicButtonStyle(tint: .blue, isBig: true))
+                        .classicRow()
+                }
             }
-        }.padding(16).background(ClassicPanel())
+
+            ClassicGroup(header: "My iOS Versions", footer: releases.isEmpty ? "Choose one, and the app downloads it and sets it up." : nil) {
+                if releases.isEmpty {
+                    ClassicLabel(icon: .device, title: "No iOS versions yet").classicRow()
+                }
+                ForEach(releases) { ReleaseRow(release: $0, place: .home) }
+                Button(action: browse) {
+                    ClassicLabel(icon: .add, title: releases.isEmpty ? "Choose an iOS Version" : "Add an iOS Version", leads: true)
+                }
+                .buttonStyle(ClassicRowStyle())
+            }
+
+            ClassicGroup(header: "How It Works") {
+                step(1, "Get an iOS version. It becomes a device of its own, with its own apps and settings.").classicRow()
+                step(2, "Enable JIT. It stays on until you close the app.").classicRow()
+                step(3, "Tap Start. For another version, stop this one with ✕ at the top and start the other.").classicRow()
+            }
+        }
         .sheet(isPresented: $showsJIT) { JITPage() }
     }
 
+    private var jitValue: String {
+        fileStore.jitAvailable ? "On" : builtInJIT.stage == nil ? "Off" : "Wait…"
+    }
+
     private var jitDescription: String {
-        if fileStore.jitAvailable && builtInJIT.canLeaveAirplaneMode { return "You can turn Airplane Mode off again" }
+        if fileStore.jitAvailable {
+            return builtInJIT.canLeaveAirplaneMode ? "You can turn Airplane Mode off again." : "Your devices can start."
+        }
         if fileStore.jitStatus != QEMU_IOS_JIT_NOT_ENABLED || builtInJIT.method == .stikDebug {
             return fileStore.jitDescription
         }
         return builtInJIT.stage?.text ?? builtInJIT.problem
-            ?? (builtInJIT.isPaired ? "Turn LocalDevVPN on, then tap Enable" : "Tap Enable to set it up")
+            ?? (builtInJIT.isPaired ? "It is needed to start a device. Turn LocalDevVPN on, then tap Enable JIT."
+                : "It is needed to start a device. Tap Enable JIT to set it up.")
     }
 
     private func enableJIT() {
@@ -95,4 +74,16 @@ struct HomePage: View {
             showsJIT = true
         }
     }
+}
+
+extension ClassicIcon {
+    static let jit = ClassicIcon(symbol: "bolt.fill", colors: [0xFFC64A, 0xE07A00])
+    static let device = ClassicIcon(symbol: "iphone", colors: [0x8C949E, 0x3C434B])
+    static let add = ClassicIcon(symbol: "plus", colors: [0x8ED35A, 0x3B9112])
+    static let speed = ClassicIcon(symbol: "speedometer", colors: [0xF27A62, 0xB31E12])
+    static let internet = ClassicIcon(symbol: "wifi", colors: [0x67B2F7, 0x155FC2])
+    static let cydia = ClassicIcon(symbol: "shippingbox.fill", colors: [0xC39A6B, 0x6C4521])
+    static let setup = ClassicIcon(symbol: "hand.wave.fill", colors: [0xB58CE8, 0x5B2FA3])
+    static let storage = ClassicIcon(symbol: "internaldrive.fill", colors: [0xA3ABB5, 0x5A626D])
+    static let about = ClassicIcon(symbol: "info", colors: [0x7F8D9E, 0x3E4B5C])
 }

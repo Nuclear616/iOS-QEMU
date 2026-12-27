@@ -12,8 +12,7 @@ enum GuestPages {
     }
 
     /// Before a device starts. pixels is the size of its screen, and scale how many of them make a point.
-    @MainActor
-    static func prepare(enabled: Bool, pixels: CGSize, scale: Int) {
+    static func prepare(enabled: Bool, pixels: CGSize, scale: Int, quality: Double) {
         close()
         guard enabled, let script = Bundle.main.url(forResource: "PageMap", withExtension: "js"),
               let text = try? String(contentsOf: script, encoding: .utf8) else { return }
@@ -22,7 +21,7 @@ enum GuestPages {
         // Without the bars of Safari
         let height = Int(max(pixels.width, pixels.height)) / factor * 5 / 6
         let server = PageServer(script: text, width: width, screen: height) {
-            await WebPage(size: CGSize(width: width, height: height), scale: CGFloat(factor))
+            await WebPage(size: CGSize(width: width, height: height), scale: CGFloat(factor), quality: quality)
         }
         lock.lock()
         self.server = server

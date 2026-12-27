@@ -6,15 +6,15 @@ final class WebPage: NSObject, OpenPage, WKNavigationDelegate, WKUIDelegate {
     private static let longest = 20.0
 
     private let view: WKWebView
-    private let size: CGSize, scale: CGFloat
+    private let size: CGSize, scale: CGFloat, quality: Double
     private var isLoading = false
     private var isUsable = true
     /// Whether a page has begun to arrive since the last time that one was asked for
     private var hasPage = false
     private var refusedURL: URL?
 
-    /// scale: how many pixels the device has for a point
-    init(size: CGSize, scale: CGFloat) {
+    /// scale: how many pixels the device has for a point. quality: that of the pictures, up to 1
+    init(size: CGSize, scale: CGFloat, quality: Double) {
         let configuration = WKWebViewConfiguration()
         configuration.applicationNameForUserAgent = Self.applicationName
         configuration.defaultWebpagePreferences.preferredContentMode = .mobile
@@ -22,6 +22,7 @@ final class WebPage: NSObject, OpenPage, WKNavigationDelegate, WKUIDelegate {
         configuration.mediaTypesRequiringUserActionForPlayback = .all
         self.scale = scale
         self.size = size
+        self.quality = quality
         view = WKWebView(frame: CGRect(origin: .zero, size: size), configuration: configuration)
         super.init()
         view.navigationDelegate = self
@@ -100,8 +101,7 @@ final class WebPage: NSObject, OpenPage, WKNavigationDelegate, WKUIDelegate {
         let screen = view.window?.screen.scale ?? view.traitCollection.displayScale
         configuration.snapshotWidth = NSNumber(value: Double(view.bounds.width * scale / max(screen, 1)))
         guard let image = try? await view.takeSnapshot(configuration: configuration) else { return nil }
-        let quality = scale > 1 ? 0.7 : 0.8
-        return await Task.detached(priority: .userInitiated) { image.jpegData(compressionQuality: quality) }.value
+        return await Task.detached(priority: .userInitiated) { [quality] in image.jpegData(compressionQuality: quality) }.value
     }
 
     func close() async {
