@@ -227,12 +227,12 @@ actor YouTube {
 
     private static func entry(_ video: Video, isAlone: Bool) -> String {
         let title = PageServer.escaped(video.title), author = PageServer.escaped(name(of: video))
-        let seconds = seconds(video.length), date = date(published(video.age))
+        // iPhone OS 1 makes one up without it, and for 0.
+        let seconds = max(seconds(video.length), 1), date = date(published(video.age))
         let here = "http://\(server)/feeds/videos/\(video.id)", there = "http://www.youtube.com/watch?v=\(video.id)"
-        let length = seconds > 0 ? " duration='\(seconds)'" : ""
         func content(_ format: Int, _ kind: String, _ more: String) -> String {
             "<media:content url='http://\(server)/ios-qemu/\(video.id).mp4' type='\(kind)' medium='video'\(more)"
-                + " expression='full'\(length) yt:format='\(format)'/>"
+                + " expression='full' duration='\(seconds)' yt:format='\(format)'/>"
         }
         return "<entry\(isAlone ? " " + spaces : "")><id>\(here)</id><published>\(date)</published><updated>\(date)</updated>"
             + "<category scheme='http://schemas.google.com/g/2005#kind' term='http://gdata.youtube.com/schemas/2007#video'/>"
@@ -240,7 +240,7 @@ actor YouTube {
             + "<link rel='alternate' type='text/html' href='\(there)'/><link rel='self' type='application/atom+xml' href='\(here)'/>"
             + "<author><name>\(author)</name></author><media:group>"
             + "<media:credit role='uploader' scheme='urn:youtube'>\(author)</media:credit><media:title type='plain'>\(title)</media:title><media:description type='plain'></media:description>"
-            + "<media:keywords></media:keywords>" + (seconds > 0 ? "<yt:duration seconds='\(seconds)'/>" : "")
+            + "<media:keywords></media:keywords><yt:duration seconds='\(seconds)'/>"
             + content(3, "video/mp4", " isDefault='true'") + content(2, "video/3gpp", "") + content(8, "video/mp4", "")
             + "<media:thumbnail url='http://\(server)/ios-qemu/\(video.id).jpg' height='270' width='360' time='00:00:01'/>"
             + "<media:player url='\(there)'/></media:group>"
@@ -249,7 +249,8 @@ actor YouTube {
 
     /// The app puts it into addresses. The website's lists of Shorts don't say whose they are.
     private static func name(of video: Video) -> String {
-        video.isShort == true && video.author.isEmpty ? shorts : video.author.replacingOccurrences(of: "/", with: " ").replacingOccurrences(of: "?", with: " ")
+        guard !video.isShort || !video.author.isEmpty else { return shorts }
+        return video.author.replacingOccurrences(of: "/", with: " ").replacingOccurrences(of: "?", with: " ")
     }
 
     /// 1:02:03

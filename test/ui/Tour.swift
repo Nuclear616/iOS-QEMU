@@ -96,12 +96,13 @@ final class Tour: XCTestCase {
         let version = "iPhone OS 1.0, iPhone"
         app.buttons["iOS Versions"].firstMatch.tap()
         show("iPhone OS 1")
-        // VoiceOver only finds what is on the screen, not the pages of the others.
+        // Only what is on the screen can be tapped, not the pages of the others. They are still in the list of elements,
+        // which even has those that are hidden from VoiceOver.
         app.buttons["Settings"].firstMatch.tap()
         app.buttons["Performance, Balanced"].firstMatch.tap()
         sleep(1)
-        if app.buttons.matching(identifier: "Back").count != 1 { print(app.debugDescription) }
-        XCTAssertEqual(app.buttons.matching(identifier: "Back").count, 1, "The page of iPhone OS 1 is still there.")
+        let back = app.buttons.matching(identifier: "Back").allElementsBoundByIndex.filter(\.isHittable)
+        XCTAssertEqual(back.map(\.label), ["Settings"], "The page of iPhone OS 1 is still there.")
         app.buttons["iOS Versions"].firstMatch.tap()
         app.buttons["Get " + version].tap()
         turn(.landscapeRight)

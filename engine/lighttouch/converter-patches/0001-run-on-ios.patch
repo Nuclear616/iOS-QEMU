@@ -2439,7 +2439,7 @@
                  throw FirmwareError(.internal, "copy \(src.path): missing")
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/YouTubeTabs.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/YouTubeTabs.swift
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,47 @@
 +import Foundation
 +
 +/// The YouTube app of iPhone OS 1 to iOS 5 gets the tabs of today: Home, Shorts and Create for Featured, Most Viewed
@@ -2458,18 +2458,21 @@
 +        guard v.isDirectory(app) else { return }
 +        var count = 0
 +        for folder in try v.contentsOfDirectory(at: app) where folder.hasSuffix(".lproj") {
-+            let path = "\(app)/\(folder)/Localizable.strings"
-+            guard v.isFile(path),
-+                let texts = try? PropertyListSerialization.propertyList(from: v.contents(at: path), format: nil)
-+                    as? [String: Any]
-+            else { continue }
 +            let language = String(folder.dropLast(6)), own = names.first { $0.folders.contains(language) }
 +            let new = ["Featured": own?.home ?? "Home", "Most Viewed": "Shorts", "Most Recent": own?.create ?? "Create"]
-+            try v.put(
-+                PropertyListSerialization.data(
-+                    fromPropertyList: texts.merging(new) { $1 }, format: .binary, options: 0),
-+                at: path, mode: nil)
-+            count += 1
++            // iOS 5 has them for each kind of device, and the iPad only for its own.
++            for ending in ["", "~iphone", "~ipad"] {
++                let path = "\(app)/\(folder)/Localizable\(ending).strings"
++                guard v.isFile(path),
++                    let texts = try? PropertyListSerialization.propertyList(from: v.contents(at: path), format: nil)
++                        as? [String: Any]
++                else { continue }
++                try v.put(
++                    PropertyListSerialization.data(
++                        fromPropertyList: texts.merging(new) { $1 }, format: .binary, options: 0),
++                    at: path, mode: nil)
++                count += 1
++            }
 +        }
 +        log("YouTube: Home, Shorts and Create in \(count) languages")
 +    }
