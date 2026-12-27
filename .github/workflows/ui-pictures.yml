@@ -12,6 +12,10 @@ on:
       - "test/ui/**"
       - ".github/workflows/ui-pictures.yml"
   workflow_dispatch:
+    inputs:
+      parts:
+        description: Which tests to run
+        default: helper pages pictures pad tour setups
 
 concurrency:
   group: ui-pictures-${{ github.ref }}
@@ -89,6 +93,7 @@ jobs:
           key: ${{ steps.compiled.outputs.cache-primary-key }}
 
       - name: Start the JIT helper
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (!inputs.parts || contains(inputs.parts, 'helper')) }}
         run: |
           device="$(xcrun simctl create HelperTest "iPhone 16")"
           xcrun simctl bootstatus "$device" -b > /dev/null
@@ -100,27 +105,27 @@ jobs:
           grep -aq "HELPER_TEST passed" build/helper.log || { tail -n 60 build/helper.log; exit 1; }
 
       - name: Open web pages for a device
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (!inputs.parts || contains(inputs.parts, 'pages')) }}
         run: |
           bash test/ui/pages.sh build/DerivedData/Build/Products/Release-iphonesimulator/UITest.app build/pictures/pages \
-            https://en.m.wikipedia.org/wiki/IPod_Touch https://en.m.wikipedia.org/+iPhone https://pypi.org/ https://github.com/ \
+            https://en.m.wikipedia.org/wiki/IPod_Touch https://www.wikipedia.org/+iPhone https://pypi.org/ https://github.com/ \
             "https://www.google.com/search?q=ipod"
 
       - name: Take the pictures
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (!inputs.parts || contains(inputs.parts, 'pictures')) }}
         run: bash test/ui/pictures.sh build/DerivedData/Build/Products/Release-iphonesimulator/UITest.app build/pictures
 
       - name: Turn an iPad while the app runs
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (!inputs.parts || contains(inputs.parts, 'pad')) }}
         run: bash test/ui/tour.sh pad build/DerivedData build/pictures
 
       - name: Record a tour of the app
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (!inputs.parts || contains(inputs.parts, 'tour')) }}
         run: bash test/ui/tour.sh record build/DerivedData build/pictures
 
       # Only up to where a device would have to start, so none from version 4 on.
       - name: Set devices up
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (!inputs.parts || contains(inputs.parts, 'setups')) }}
         run: |
           python3 guest/make-catalog.py upstream-lighttouchmac/LightTouchMac/Resources/firmware-catalog.json build/catalog.json
           bash test/ui/setup.sh build/DerivedData/Build/Products/Release-iphonesimulator/UITest.app build/catalog.json \

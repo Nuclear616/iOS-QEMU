@@ -23,6 +23,8 @@ struct ClassicRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// Pages can be chosen with the launch argument -page, for test/ui.
     @State private var selectedTab = UserDefaults.standard.integer(forKey: "page")
+    /// How often each one was chosen while it was shown already, which leads back to its first page
+    @State private var returns = [0, 0, 0]
 
     var body: some View {
         Group {
@@ -51,13 +53,16 @@ struct ClassicRootView: View {
                 tab(1) { VersionsPage() }
                 tab(2) { SettingsPage() }
             }
-            ClassicTabBar(selection: $selectedTab)
+            ClassicTabBar(selection: Binding { selectedTab } set: { tab in
+                if tab == selectedTab { returns[tab] += 1 } else { selectedTab = tab }
+            })
         }
         .tint(Classic.detail)
     }
 
     private func tab(_ index: Int, @ViewBuilder content: () -> some View) -> some View {
         NavigationStack { content() }
+            .environment(\.returnsToFirstPage, returns[index])
             .opacity(selectedTab == index ? 1 : 0)
             .allowsHitTesting(selectedTab == index)
             .accessibilityHidden(selectedTab != index)

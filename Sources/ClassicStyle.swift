@@ -46,6 +46,11 @@ struct ClassicBackground: View {
 
 // MARK: - Pages
 
+extension EnvironmentValues {
+    /// The pages that were opened close when it changes.
+    @Entry var returnsToFirstPage = 0
+}
+
 /// A page with the bar at the top. The page that it was opened from has the title back.
 struct ClassicPage<Content: View>: View {
     let title: String
@@ -53,6 +58,7 @@ struct ClassicPage<Content: View>: View {
     var done: (() -> Void)?
     @ViewBuilder let content: Content
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.returnsToFirstPage) private var returns
 
     var body: some View {
         VStack(spacing: 0) {
@@ -65,6 +71,7 @@ struct ClassicPage<Content: View>: View {
         }
         .background { ClassicBackground().ignoresSafeArea() }
         .toolbar(.hidden, for: .navigationBar)
+        .onChange(of: returns) { if back != nil { dismiss() } }
     }
 
     private var bar: some View {
@@ -79,6 +86,7 @@ struct ClassicPage<Content: View>: View {
                     Button { dismiss() } label: { barText(back).padding(.leading, 16).padding(.trailing, 9) }
                         .buttonStyle(BarButtonStyle(shape: BackArrow(), colors: [0x8FA3BE, 0x5C7698, 0x4A6487]))
                         .frame(maxWidth: 100, alignment: .leading).padding(.leading, 6)
+                        .accessibilityIdentifier("Back")
                 }
             }
             .overlay(alignment: .trailing) {

@@ -33,10 +33,15 @@ if [ "$1" = pad ]; then
     device="$(xcrun simctl create Pad "$type")"
     xcrun simctl bootstatus "$device" -b > /dev/null
     echo "PAD $type"
+    xcrun simctl io "$device" recordVideo --codec h264 --force "$OUT/pad.mov" 2> build/pad-recorder.log &
+    recorder=$!
     result=0
     TEST_RUNNER_PAD_PICTURES="$(cd "$OUT" && pwd)" xcodebuild test-without-building -project test/ui/UITest.xcodeproj \
         -scheme Tour -configuration Release -derivedDataPath "$DATA" -destination "id=$device" \
         -only-testing:Tour/Tour/testPad > build/pad.log 2>&1 || result=$?
+    kill -INT "$recorder"
+    wait "$recorder" || true
+    cp build/pad.log "$OUT/pad.log"
     cp "$(xcrun simctl get_app_container "$device" test.ui data)"/Documents/Devices/*/emulator.log "$OUT/pad-engine.txt" || true
     find ~/Library/Logs/DiagnosticReports -name "UITest*" -newer "$0" -exec cp {} "$OUT/" \; || true
     grep -aE "PAD_TEST|error:|failed" build/pad.log | cut -c1-300 | head -n 20 || true

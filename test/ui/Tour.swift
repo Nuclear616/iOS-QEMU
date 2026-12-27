@@ -15,7 +15,7 @@ final class Tour: XCTestCase {
         look("All versions, without the betas", 3)
         show("iOS 8")
         look("iOS 8.2 and 8.4.1", 3)
-        app.buttons["iOS Versions"].firstMatch.tap()
+        app.buttons["Back"].tap()
         look("Back", 1)
 
         show("iPhone OS 1")
@@ -30,7 +30,7 @@ final class Tour: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Performance, '")).firstMatch.tap()
         look("Performance", 3)
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Balanced, '")).firstMatch.tap()
-        app.buttons["Settings"].firstMatch.tap()
+        app.buttons["Back"].tap()
         look("Settings again", 1)
         XCTAssertEqual(app.switches["Install Cydia"].value as? String, "1")
         look("Setup assistant", 1)
@@ -70,16 +70,19 @@ final class Tour: XCTestCase {
         for side in sides {
             app.buttons["Performance, Balanced"].firstMatch.tap()
             XCUIDevice.shared.orientation = side
-            XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["Back"].waitForExistence(timeout: 5))
             sleep(1)
             if side == .landscapeLeft { picture("Performance turned") }
-            if side.isLandscape {
-                app.buttons["Settings"].firstMatch.tap()
+            if side == .landscapeLeft {
+                app.buttons["Back"].tap()
+            } else if side == .landscapeRight {
+                // Its button at the bottom leads back too.
+                app.buttons.matching(NSPredicate(format: "label == 'Settings' AND identifier != 'Back'")).firstMatch.tap()
             } else {
                 let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.001, dy: 0.5))
                 edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)))
             }
-            XCTAssertTrue(app.buttons["Performance, Balanced"].firstMatch.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["Performance, Balanced"].firstMatch.waitForExistence(timeout: 5), "Not back, side \(side.rawValue)")
             sleep(1)
             checkPage("Settings")
         }
@@ -134,7 +137,8 @@ final class Tour: XCTestCase {
     private func turn(_ side: UIDeviceOrientation) {
         XCUIDevice.shared.orientation = side
         sleep(1)
-        let size = app.windows.firstMatch.frame.size
+        let window = app.windows.firstMatch.frame, size = window.size
+        print("PAD \(Date().timeIntervalSince1970) side \(side.rawValue), window \(window)")
         XCTAssertEqual(size.width > size.height, side.isLandscape, "The app has not turned.")
     }
 
@@ -151,12 +155,19 @@ final class Tour: XCTestCase {
     private func picture(_ name: String) {
         guard let folder = ProcessInfo.processInfo.environment["PAD_PICTURES"] else { return }
         let file = URL(fileURLWithPath: folder).appendingPathComponent("pad-\(name.lowercased().replacingOccurrences(of: " ", with: "-")).png")
-        XCTAssertNoThrow(try app.screenshot().pngRepresentation.write(to: file))
+        // As somebody sees it who turns the iPad. A PNG of the picture itself has it on its side.
+        let screen = XCUIScreen.main.screenshot().image
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = screen.scale
+        let data = UIGraphicsImageRenderer(size: screen.size, format: format).pngData { _ in screen.draw(at: .zero) }
+        XCTAssertNoThrow(try data.write(to: file))
     }
 
     /// Opens or closes the versions with this title.
     private func show(_ title: String) {
         let group = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title + ", ")).firstMatch
+        // They may be further up or down.
+        if !group.waitForExistence(timeout: 3) || !group.isHittable { for _ in 0..<3 { app.swipeDown() } }
         for _ in 0..<6 where !group.isHittable { app.swipeUp(velocity: .slow) }
         group.tap()
     }
