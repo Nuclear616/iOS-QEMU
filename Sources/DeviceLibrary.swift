@@ -172,7 +172,12 @@ final class DeviceLibrary: ObservableObject {
                 message = nil
             } else {
                 let keepsDownload = FileManager.default.fileExists(atPath: Self.download(of: id).path)
-                message = (id, Self.describe(error) + (keepsDownload ? " The next try does not need to download it again." : ""))
+                var text = Self.describe(error)
+                if keepsDownload {
+                    // The converter's messages come without a period.
+                    text += (text.hasSuffix(".") ? "" : ".") + " The next try does not need to download it again."
+                }
+                message = (id, text)
             }
         }
     }
