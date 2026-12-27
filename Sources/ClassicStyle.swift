@@ -49,8 +49,7 @@ struct ClassicBackground: View {
 extension EnvironmentValues {
     /// The pages that were opened close when it changes.
     @Entry var returnsToFirstPage = 0
-    /// The pages of the others are there too, but VoiceOver must not find them. Hiding a NavigationStack from it
-    /// doesn't count for its pages.
+    /// The pages of the others are there too, but VoiceOver must not find them.
     @Entry var isTabShown = true
 }
 
@@ -76,7 +75,7 @@ struct ClassicPage<Content: View>: View {
         .background { ClassicBackground().ignoresSafeArea() }
         .toolbar(.hidden, for: .navigationBar)
         .onChange(of: returns) { if back != nil { dismiss() } }
-        .accessibilityHidden(!isTabShown)
+        .background { PagesForVoiceOver(isHidden: !isTabShown) }
     }
 
     private var bar: some View {
@@ -118,6 +117,34 @@ struct ClassicPage<Content: View>: View {
         Text(text).font(.custom("HelveticaNeue-Bold", fixedSize: 12)).foregroundStyle(.white)
             .shadow(color: .black.opacity(0.5), radius: 0, y: -1).lineLimit(1).truncationMode(.tail)
     }
+}
+
+/// Hides all pages of a NavigationStack from VoiceOver, which SwiftUI doesn't do for one.
+private struct PagesForVoiceOver: UIViewRepresentable {
+    let isHidden: Bool
+
+    final class Finder: UIView {
+        var hidesPages = false { didSet { update() } }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            update()
+        }
+
+        private func update() {
+            var next: UIResponder? = self
+            while let responder = next, !(responder is UINavigationController) { next = responder.next }
+            (next as? UINavigationController)?.view.accessibilityElementsHidden = hidesPages
+        }
+    }
+
+    func makeUIView(context: Context) -> Finder {
+        let view = Finder()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: Finder, context: Context) { view.hidesPages = isHidden }
 }
 
 private struct BackArrow: InsettableShape {

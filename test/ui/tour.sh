@@ -13,6 +13,7 @@ if [ "$1" = prepare ]; then
     python3 guest/make-cydia.py --version-1 build/cydia-packages build/tour/cydia-1.tar.gz
     # That version runs none of the programs.
     echo '{}' > build/tour/guest-tools.json
+    cp /etc/ssl/cert.pem build/tour/cacert.pem
     # An authority in the format of the engine: the sizes of the key and of the certificate, and then both
     openssl req -x509 -newkey rsa:2048 -nodes -subj "/CN=Test" -days 30 -keyout build/authority.pem \
         -outform DER -out build/authority.der 2> /dev/null

@@ -15,7 +15,7 @@ final class Tour: XCTestCase {
         look("All versions, without the betas", 3)
         show("iOS 8")
         look("iOS 8.2 and 8.4.1", 3)
-        app.buttons["Back"].tap()
+        back()
         look("Back", 1)
 
         show("iPhone OS 1")
@@ -30,7 +30,7 @@ final class Tour: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Performance, '")).firstMatch.tap()
         look("Performance", 3)
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Balanced, '")).firstMatch.tap()
-        app.buttons["Back"].tap()
+        back()
         look("Settings again", 1)
         XCTAssertEqual(app.switches["Install Cydia"].value as? String, "1")
         look("Setup assistant", 1)
@@ -96,6 +96,12 @@ final class Tour: XCTestCase {
         let version = "iPhone OS 1.0, iPhone"
         app.buttons["iOS Versions"].firstMatch.tap()
         show("iPhone OS 1")
+        // VoiceOver only finds what is on the screen, not the pages of the others.
+        app.buttons["Settings"].firstMatch.tap()
+        app.buttons["Performance, Balanced"].firstMatch.tap()
+        sleep(1)
+        XCTAssertEqual(app.buttons.matching(identifier: "Back").count, 1, "The page of iPhone OS 1 is still there.")
+        app.buttons["iOS Versions"].firstMatch.tap()
         app.buttons["Get " + version].tap()
         turn(.landscapeRight)
         turn(.portrait)
@@ -170,6 +176,11 @@ final class Tour: XCTestCase {
         if !group.waitForExistence(timeout: 3) || !group.isHittable { for _ in 0..<3 { app.swipeDown() } }
         for _ in 0..<6 where !group.isHittable { app.swipeUp(velocity: .slow) }
         group.tap()
+    }
+
+    private func back() {
+        let buttons = app.buttons.matching(identifier: "Back").allElementsBoundByIndex
+        buttons.first { $0.isHittable }?.tap()
     }
 
     private func look(_ what: String, _ seconds: Double) {
