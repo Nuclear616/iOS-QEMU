@@ -24,6 +24,12 @@ jobs:
           submodules: false
       - run: brew install ldid
       - run: bash test/app/build.sh upstream-lighttouch build/Hello.ipa
+      - run: bash test/app/probe.sh upstream-lighttouch build/probe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe
+          path: build/probe
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: hello

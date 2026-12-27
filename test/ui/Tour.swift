@@ -49,6 +49,82 @@ final class Tour: XCTestCase {
         XCTAssertTrue(app.staticTexts["CYDIA"].exists)
     }
 
+    /// Changes files of an iPhone with iPhone OS 1.0, and looks for the changes when its disk is read again. See tour.sh.
+    func testFiles() throws {
+        continueAfterFailure = false
+        app.launchEnvironment["UI_TEST_JIT"] = "1"
+        app.launch()
+        let version = "iPhone OS 1.0, iPhone"
+        app.buttons["iOS Versions"].firstMatch.tap()
+        show("iPhone OS 1")
+        app.buttons["Get " + version].tap()
+        app.buttons["Home"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Start " + version].firstMatch.waitForExistence(timeout: 300))
+        picture("Files 0 Home")
+        visible("Apps and files of iPhone OS 1.0").tap()
+        XCTAssertTrue(app.staticTexts["All Files"].firstMatch.waitForExistence(timeout: 60))
+        picture("Files 1 Device")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'All Files'")).firstMatch.tap()
+        open("etc")
+        XCTAssertTrue(row("hosts").waitForExistence(timeout: 20), "A link to a folder")
+        picture("Files 2 Folder")
+        open("hosts")
+        XCTAssertTrue(app.buttons["Edit as Text"].firstMatch.waitForExistence(timeout: 20))
+        picture("Files 3 File")
+        app.buttons["Edit as Text"].firstMatch.tap()
+        let text = app.textViews.firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 20))
+        XCTAssertTrue((text.value as? String ?? "").contains("localhost"), "\(text.value ?? "")")
+        // At the end of the text
+        text.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+        text.typeText("\n10.1.2.3 test.example")
+        picture("Files 4 Text")
+        app.buttons["Apply"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Edit as Text"].firstMatch.waitForExistence(timeout: 20))
+        app.buttons["Back"].firstMatch.tap()
+        app.swipeUp(velocity: .fast)
+        visible("New Folder").tap()
+        let name = app.alerts.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        name.typeText("made")
+        app.alerts.buttons["Create"].tap()
+        sleep(1)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        for _ in 0..<4 where !app.buttons["Save Changes"].firstMatch.isHittable {
+            app.buttons["Back"].firstMatch.tap()
+            sleep(1)
+        }
+        picture("Files 5 Changed")
+        app.buttons["Save Changes"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Save Changes"].firstMatch.waitForNonExistence(timeout: 120))
+        XCTAssertTrue(app.staticTexts["All Files"].firstMatch.waitForExistence(timeout: 60))
+        picture("Files 6 Saved")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Start " + version].firstMatch.waitForExistence(timeout: 20))
+        // What was saved is there when the disk is read again.
+        visible("Apps and files of iPhone OS 1.0").tap()
+        XCTAssertTrue(app.staticTexts["All Files"].firstMatch.waitForExistence(timeout: 60))
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'All Files'")).firstMatch.tap()
+        open("etc")
+        XCTAssertTrue(row("made").waitForExistence(timeout: 20))
+        open("hosts")
+        app.buttons["Edit as Text"].firstMatch.tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 20))
+        XCTAssertTrue((text.value as? String ?? "").contains("10.1.2.3 test.example"), "\(text.value ?? "")")
+        print("FILES_TEST passed")
+    }
+
+    /// A file or folder in the list. Its button has the size in its name, too.
+    private func row(_ name: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", name, name + ", ")).firstMatch
+    }
+
+    private func open(_ name: String) {
+        XCTAssertTrue(row(name).waitForExistence(timeout: 20), "\(name) is not there.")
+        for _ in 0..<10 where !row(name).isHittable { app.swipeUp() }
+        row(name).tap()
+    }
+
     /// The iPad turns the app, also while a page moves in and while a device runs. What it shows goes to the folder in
     /// PAD_PICTURES. See tour.sh.
     func testPad() throws {

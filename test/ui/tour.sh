@@ -2,8 +2,10 @@
 # Usage: tour.sh prepare
 #        tour.sh record <DerivedData> <output folder>
 #        tour.sh pad <DerivedData> <output folder>
+#        tour.sh files <DerivedData> <output folder>
 # Records a video of the app in the simulator while Tour.swift goes through it. "prepare" makes what the app needs to
 # set an iPhone with iPhone OS 1 up, and comes before xcodegen. "pad" checks the app on an iPad which gets turned.
+# "files" changes the files of a device.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 if [ "$1" = prepare ]; then
@@ -48,6 +50,19 @@ if [ "$1" = pad ]; then
     grep -aE "PAD_TEST|error:|failed" build/pad.log | cut -c1-300 | head -n 20 || true
     grep -aq "PAD_TEST passed" build/pad.log || { tail -n 30 build/pad.log | cut -c1-300; result=1; }
     grep -c ENGINE "$OUT/pad-engine.txt" || true
+    xcrun simctl delete "$device"
+    exit "$result"
+fi
+if [ "$1" = files ]; then
+    device="$(xcrun simctl create Files "iPhone 16")"
+    xcrun simctl bootstatus "$device" -b > /dev/null
+    xcrun simctl status_bar "$device" override --time 9:41 || true
+    result=0
+    TEST_RUNNER_PAD_PICTURES="$(cd "$OUT" && pwd)" xcodebuild test-without-building -project test/ui/UITest.xcodeproj \
+        -scheme Tour -configuration Release -derivedDataPath "$DATA" -destination "id=$device" \
+        -only-testing:Tour/Tour/testFiles > "$OUT/files.log" 2>&1 || result=$?
+    grep -aE "FILES_TEST|error:|failed" "$OUT/files.log" | cut -c1-300 | head -n 20 || true
+    find ~/Library/Logs/DiagnosticReports -name "UITest*" -newer "$0" -exec cp {} "$OUT/" \; || true
     xcrun simctl delete "$device"
     exit "$result"
 fi

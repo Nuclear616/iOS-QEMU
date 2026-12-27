@@ -15,7 +15,7 @@ on:
     inputs:
       parts:
         description: Which tests to run
-        default: helper pages youtube pictures pad tour setups
+        default: helper pages youtube pictures files pad tour setups
       youtube:
         description: Pages of YouTube to look for videos on, each after "youtube:"
         default: ""
@@ -129,6 +129,10 @@ jobs:
       - name: Take the pictures
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (!inputs.parts || contains(inputs.parts, 'pictures')) }}
         run: bash test/ui/pictures.sh build/DerivedData/Build/Products/Release-iphonesimulator/UITest.app build/pictures
+
+      - name: Change files of a device
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (!inputs.parts || contains(inputs.parts, 'files')) }}
+        run: bash test/ui/tour.sh files build/DerivedData build/pictures
 
       - name: Turn an iPad while the app runs
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (!inputs.parts || contains(inputs.parts, 'pad')) }}
