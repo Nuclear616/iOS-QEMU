@@ -1325,7 +1325,7 @@ new file mode 100644
 index 0000000..c6fa6cc
 --- /dev/null
 +++ b/hw/arm/ipod_touch_tls.c
-@@ -0,0 +1,1217 @@
+@@ -0,0 +1,1266 @@
 +/*
 + * Secure connections for the iPod Touch
 + *
@@ -1797,6 +1797,9 @@ index 0000000..c6fa6cc
 +    do {
 +        ret = mbedtls_ssl_handshake(ssl);
 +    } while (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE);
++    if (ret) {
++        info_report("guest-tls: the guest did not finish the start of a connection (-0x%04x)", -ret);
++    }
 +    return ret == 0;
 +}
 +
@@ -2014,11 +2017,16 @@ index 0000000..c6fa6cc
 +        return true;
 +    }
 +    c->server = connect_to_server(c->address, c->port);
-+    if (c->server < 0 || !c->secure) {
-+        return c->server >= 0;
++    if (c->server < 0) {
++        info_report("guest-tls: a server could not be reached");
++        return false;
++    }
++    if (!c->secure) {
++        return true;
 +    }
 +    c->server_tls = modern_tls_connect(c->tls->servers, c->server, c->name, HANDSHAKE_TIMEOUT);
 +    if (!c->server_tls) {
++        info_report("guest-tls: a server did not finish the start of a connection");
 +        return false;
 +    }
 +    trusted = modern_tls_is_trusted(c->server_tls);
@@ -2103,12 +2111,50 @@ index 0000000..c6fa6cc
 +    return true;
 +}
 +
++static mbedtls_rsa_context *guest_key(void *opaque)
++{
++    return mbedtls_pk_rsa(((IPodTouchTLS *)opaque)->key);
++}
++
++/*
++ * If the message starts with a 0, iPhone OS 1 leaves that out, and has something else at the end. As its random numbers
++ * are the same ones after each start, that can happen to the first connection every time.
++ */
++static int decrypt_from_guest(void *opaque, int mode, size_t *size, const uint8_t *input, uint8_t *output,
++                              size_t output_size)
++{
++    IPodTouchTLS *tls = opaque;
++    mbedtls_rsa_context *key = guest_key(tls);
++    uint8_t complete[MBEDTLS_MPI_MAX_SIZE] = { 0 };
++    int ret = mbedtls_rsa_pkcs1_decrypt(key, mbedtls_ctr_drbg_random, &tls->random, mode, size,
++                                        input, output, output_size);
++
++    if (ret) {
++        memcpy(complete + 1, input, mbedtls_rsa_get_len(key) - 1);
++        ret = mbedtls_rsa_pkcs1_decrypt(key, mbedtls_ctr_drbg_random, &tls->random, mode, size,
++                                        complete, output, output_size);
++    }
++    return ret;
++}
++
++static int sign_for_guest(void *opaque, int (*random)(void *, uint8_t *, size_t), void *random_state, int mode,
++                          mbedtls_md_type_t type, unsigned size, const uint8_t *hash, uint8_t *signature)
++{
++    return mbedtls_rsa_pkcs1_sign(guest_key(opaque), random, random_state, mode, type, size, hash, signature);
++}
++
++static size_t guest_key_size(void *opaque)
++{
++    return mbedtls_rsa_get_len(guest_key(opaque));
++}
++
 +static void *run_connection(void *opaque)
 +{
 +    Connection *c = opaque;
 +    IPodTouchTLS *tls = c->tls;
 +    mbedtls_ssl_config config;
 +    mbedtls_x509_crt certificate;
++    mbedtls_pk_context key;
 +    uint8_t der[2048];
 +    bool new, trusted = false;
 +    int size;
@@ -2116,6 +2162,7 @@ index 0000000..c6fa6cc
 +    mbedtls_ssl_init(&c->guest_tls);
 +    mbedtls_ssl_config_init(&config);
 +    mbedtls_x509_crt_init(&certificate);
++    mbedtls_pk_init(&key);
 +    c->request = g_byte_array_new();
 +
 +    /* As requests can be for the app, the server only gets a connection once there is one for it */
@@ -2140,7 +2187,8 @@ index 0000000..c6fa6cc
 +    if (size <= 0 || mbedtls_x509_crt_parse_der(&certificate, der, size) ||
 +        mbedtls_ssl_config_defaults(&config, MBEDTLS_SSL_IS_SERVER,
 +                                    MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) ||
-+        mbedtls_ssl_conf_own_cert(&config, &certificate, &tls->key)) {
++        mbedtls_pk_setup_rsa_alt(&key, tls, decrypt_from_guest, sign_for_guest, guest_key_size) ||
++        mbedtls_ssl_conf_own_cert(&config, &certificate, &key)) {
 +        goto out;
 +    }
 +    mbedtls_ssl_conf_rng(&config, mbedtls_ctr_drbg_random, &tls->random);
@@ -2195,6 +2243,7 @@ index 0000000..c6fa6cc
 +    modern_tls_free(c->server_tls);
 +    mbedtls_ssl_config_free(&config);
 +    mbedtls_x509_crt_free(&certificate);
++    mbedtls_pk_free(&key);
 +    g_byte_array_free(c->request, true);
 +    if (c->server >= 0) {
 +        close(c->server);
