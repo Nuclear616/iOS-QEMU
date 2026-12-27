@@ -15,7 +15,7 @@ final class DeviceLibrary: ObservableObject {
 
     /// The ones that are set up
     @Published private(set) var installed: Set<String> = []
-    /// Those of them with Cydia, or Installer
+    /// Those of them with Cydia
     @Published private(set) var jailbroken: Set<String> = []
     @Published private(set) var job: Job?
     /// How the last thing that was done to a device ended
@@ -238,6 +238,7 @@ final class DeviceLibrary: ObservableObject {
             try await LightTouchDevices.setUp(
                 .init(catalog: catalog, id: entry.id, ipsw: firmware, sibling: sibling, bootroms: bootROMFolder,
                       guestTools: toolsFolder, jailbreak: installsCydia ? jailbreakFolder : nil,
+                      cydia1: Bundle.main.url(forResource: "cydia-1.tar", withExtension: "gz"),
                       showsSetupAssistant: showsSetupAssistant, authority: authority),
                 at: destination.appendingPathComponent("base", isDirectory: true), work: converter,
                 progress: { report($0, share + (1 - share) * $1) }, boot: boot)

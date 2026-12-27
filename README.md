@@ -64,19 +64,19 @@ The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touc
 | `engine/lighttouch/guest-tools.sh`, `guest` | Builds the small programs that run inside the devices |
 | `Sources/LightTouchDevices.swift` | Sets devices up and puts the arguments for the emulator together |
 | `engine/lighttouch/test` | Runs that same file on Linux |
-| `guest/make-catalog.py`, `guest/make-device-list.py` | Make the app's catalogs from Light Touch's, and `guest/more-firmware.json` for iOS 8 and 9 |
+| `guest/make-catalog.py`, `guest/make-device-list.py` | Make the app's catalogs from Light Touch's, and `guest/more-firmware.json` for iOS 8 to 10 |
 
 Versions marked **TESTED** were set up and started that way on Linux. Light Touch runs the others marked **NEW**, but nobody tried them with this app.
 
 ## Cydia
 
-**Settings → Install Cydia** is on by default. Light Touch's emulator gets it while a version is set up: Cydia 1.1.30 from iPhone OS 2 on, with Substrate from 3 to 6, and Nullriver's Installer on iPhone OS 1. The servers that Installer had its packages from are gone. The app downloads all this from the repositories of [Legacy iOS Kit](https://github.com/LukeZGD/Legacy-iOS-Kit) and Light Touch, and checks the SHA-1 hashes. On the iPod touch 2G, Substrate does not start again after a restart, because iOS 4.2.1 then hangs at the Apple logo.
+**Settings → Install Cydia** is on by default. Light Touch's emulator gets it while a version is set up: Cydia 1.1.30 from iPhone OS 2 on, with Substrate from 3 to 6, and Cydia 1.0.2473 on iPhone OS 1. The app downloads the first from the repository of [Legacy iOS Kit](https://github.com/LukeZGD/Legacy-iOS-Kit), and checks the SHA-1 hashes. The one for iPhone OS 1 is in the app: `guest/make-cydia.py --version-1` packs it from Saurik's packages with the hashes in `guest/cydia-1-packages.txt`, as he last made them for that version. His server still has 180 packages for it. On the iPod touch 2G, Substrate does not start again after a restart, because iOS 4.2.1 then hangs at the Apple logo.
 
-iOS 9 can't write to its system volume while it runs. There, a script takes the place of `dpkg` and keeps what Cydia asks for. The next time that you start the device, the app first starts it from Apple's restore disk, which can write to that volume, and lets the real `dpkg` finish (`engine/lighttouch/guest/it_packages.c`). There is no Substrate for it, so tweaks do not work.
+iOS 8 to 10 can't write to their system volume while they run. There, a script takes the place of `dpkg` and keeps what Cydia asks for. The next time that you start the device, the app first starts it from Apple's restore disk, which can write to that volume, and lets the real `dpkg` finish (`engine/lighttouch/guest/it_packages.c`). There is no Substrate for them, so tweaks do not work.
 
 The iPhone 5, the iPhone 4 and the iPod touch 4G use the cameras of the iPhone that the app runs on, while a camera app is open in them (`Sources/GuestCamera.swift`, `engine/lighttouch/patches/0010-cameras-show-what-the-host-sees.patch`). Without permission for the camera, they see a test picture. Photos were tried with both cameras of the iPhone 5 and the iPhone 4, videos were not. The small preview of the last photo stays black on the iPhone 4.
 
-**Settings → Start with “Hello”** shows Apple's setup assistant on devices with iOS 7 or later that you get from then on. It is off by default, and they start at the Home screen.
+**Settings → Start with “Hello”** shows Apple's setup assistant on devices with iOS 5 or later that you get from then on. It is off by default, and they start at the Home screen.
 
 The rest of this section is about iPhone OS 2.1.1. There, it puts Cydia 1.1.27 and what it needs on the iPod the next time that it starts. The home screen can restart once after that, while Cydia finishes installing itself. Unsigned programs run, since the images already turn off the signature checks of the kernel.
 
@@ -104,7 +104,7 @@ The **Build IPA with iOS QEMU Runtime** workflow compiles the two emulators and 
 - Devices from before version 0.7 of the app have to be set up again for Cydia and the current certificates, and those with iOS 9 from before 0.10.1 for the packages of Cydia.
 - iOS 7 is new and only 7.1.2 has been tested. Its first start takes a few minutes, and it reacts slowly for the first two or three minutes after every start, while it does its own work in the background. Its Bluetooth is off.
 - The status bar still says iPod or iPad instead of QEMU on iPhone OS 2.1.1, and on those devices from iOS 4.2.
-- The iPhone 5 has iOS 8.0, 9 and 10.3.4, and is experimental. Setting it up downloads 1.7 GB, or 2 GB for iOS 10, needs about 9 GB of free space, and starts it twice, which can take half an hour. It makes its secure connections itself. Of iOS 8, only 8.0 works. 9.3.5 is the last iOS 9 that Apple made for it. There is no Cydia for iOS 8 and 10.
+- The iPhone 5 has iOS 8.0, 8.2, 8.4.1, 9 and 10.3.4, and is experimental. Setting it up downloads 1.7 GB, or 2 GB for iOS 10, needs about 9 GB of free space, and starts it twice, which can take half an hour. It makes its secure connections itself. 9.3.5 is the last iOS 9 that Apple made for it.
 - The NAND target is 8 GiB raw capacity; usable guest space is lower after firmware and reserved blocks.
 
 Firmware and device dumps should be supplied by the user and handled in accordance with applicable law.

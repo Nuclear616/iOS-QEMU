@@ -30,7 +30,7 @@ struct VersionsPage: View {
                     .pickerStyle(.segmented)
                     note("“Get” downloads the version from Apple and sets it up. That takes a few minutes, so keep the app open. “Open…” asks for the firmware file, as Apple does not offer that version.")
                     Toggle(isOn: $showsAll) {
-                        Text("Show betas and untested versions")
+                        Text("Show untested versions")
                             .font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
                     }
                 }.padding(16).background(ClassicPanel())
@@ -51,7 +51,8 @@ struct VersionsPage: View {
 
     private var groups: [Group] {
         let releases = Release.all.filter { release in
-            showsAll || (release.version.status == .runs && release.version.prerelease == nil)
+            // Betas are only here if the user already has them.
+            (release.version.prerelease == nil && (showsAll || release.version.status == .runs))
                 || library.has(release, store: fileStore)
         }
         switch order {

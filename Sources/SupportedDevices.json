@@ -1210,6 +1210,24 @@
     "tried": true
    },
    {
+    "version": "8.2",
+    "build": "12D508",
+    "status": "runs",
+    "id": "n42ap-12D508",
+    "setup": "download",
+    "size": 1669868415,
+    "tried": true
+   },
+   {
+    "version": "8.4.1",
+    "build": "12H321",
+    "status": "runs",
+    "id": "n42ap-12H321",
+    "setup": "download",
+    "size": 1656563298,
+    "tried": true
+   },
+   {
     "version": "9.0",
     "build": "13A344",
     "status": "runs",
@@ -2228,7 +2246,8 @@
     "status": "runs",
     "id": "n81ap-9B206",
     "setup": "download",
-    "size": 786429365
+    "size": 786429365,
+    "tried": true
    },
    {
     "version": "6.0",

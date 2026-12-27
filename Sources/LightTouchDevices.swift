@@ -43,8 +43,10 @@ enum LightTouchDevices {
         var bootroms: URL
         /// Has it_keybag and it_keybag-armv6, and the OpenGLES and gles-names.h of iOS 7.
         var guestTools: URL
-        /// Has the jailbreakFiles(for:), to install Cydia, or Installer on version 1, which is older than Cydia.
+        /// Has the jailbreakFiles(for:), to install Cydia.
         var jailbreak: URL?
+        /// The Cydia for version 1, from guest/make-cydia.py. It is installed if there is a jailbreak.
+        var cydia1: URL?
         /// Whether the first start leads through Apple's setup assistant, for the versions of hasSetupAssistant(_:).
         var showsSetupAssistant = false
         /// Has the key and the certificate of the authority that the engine makes certificates with.
@@ -60,14 +62,14 @@ enum LightTouchDevices {
         FirmwareEntry.dataProtection(version: entry.version)
     }
 
-    /// Whether there is a Cydia, or an Installer, for this version. On the iPhone 5, the converter only has it for iOS 9.
+    /// Whether there is a Cydia for this version. The converter has the iPhone 5's for iOS 8 to 10.
     static func canInstallCydia(_ entry: FirmwareEntry) -> Bool {
-        !isPhone5(entry.board) || entry.version.hasPrefix("9.")
+        !isPhone5(entry.board) || (8...10).contains(Int(entry.version.prefix { $0 != "." }) ?? 0)
     }
 
     /// Whether the setup assistant of this version can be shown. It can be completed without Apple's servers.
     static func hasSetupAssistant(_ entry: FirmwareEntry) -> Bool {
-        (Int(entry.version.prefix { $0 != "." }) ?? 0) >= 7
+        (Int(entry.version.prefix { $0 != "." }) ?? 0) >= 5
     }
 
     /// The converter does not make it trust the authority of the engine. Its iOS can do without: it knows TLS 1.2.
@@ -81,18 +83,11 @@ enum LightTouchDevices {
         let sha1: String
     }
 
+    /// What to download for Cydia. The app has the one for version 1 with it.
     static func jailbreakFiles(for entry: FirmwareEntry) -> [JailbreakFile] {
-        guard isVersion1(entry) else {
-            return SystemEdits.Cydia.files.map {
-                JailbreakFile(name: $0.name, url: URL(string: SystemEdits.Cydia.source + $0.name)!, sha1: $0.sha1)
-            }
+        isVersion1(entry) ? [] : SystemEdits.Cydia.files.map {
+            JailbreakFile(name: $0.name, url: URL(string: SystemEdits.Cydia.source + $0.name)!, sha1: $0.sha1)
         }
-        let name = "Installer-2.63.zip"
-        return [JailbreakFile(
-            name: name,
-            url: URL(string: "https://raw.githubusercontent.com/samhenrigold/lighttouchmac/"
-                + "d3d53f39ebc7f15261319d8e7efac6bb5c189a50/build-support/jailbreak/\(name)")!,
-            sha1: "fc170f683dfacf658ac75aecc7ee19dbd59dadcd")]
     }
 
     private static func isVersion1(_ entry: FirmwareEntry) -> Bool { entry.version.hasPrefix("1.") }
@@ -157,20 +152,17 @@ enum LightTouchDevices {
         }
         try manager.createDirectory(at: options.out, withIntermediateDirectories: true)
 
-        // It looks for Installer next to the tools.
+        // It looks for the Cydia of version 1 next to the tools.
         try manager.createDirectory(at: options.guestTools, withIntermediateDirectories: true)
         for name in try manager.contentsOfDirectory(atPath: source.guestTools.path) {
             try manager.copyItem(
                 at: source.guestTools.appendingPathComponent(name), to: options.guestTools.appendingPathComponent(name))
         }
         options.cydia = jailbreak
-        if let jailbreak, isVersion1(entry) {
+        if jailbreak != nil, isVersion1(entry), let cydia = source.cydia1 {
             let folder = work.appendingPathComponent("guest/jailbreak", isDirectory: true)
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-            for file in jailbreakFiles(for: entry) {
-                try manager.copyItem(
-                    at: jailbreak.appendingPathComponent(file.name), to: folder.appendingPathComponent(file.name))
-            }
+            try manager.copyItem(at: cydia, to: folder.appendingPathComponent(SystemEdits.Cydia1x.pack))
         }
 
         let tracker = Tracker(progress)
@@ -224,7 +216,7 @@ enum LightTouchDevices {
         }
     }
 
-    /// Whether the device in the folder at base got Cydia or Installer
+    /// Whether the device in the folder at base got Cydia
     static func isJailbroken(base: URL) -> Bool { (try? DeviceLock.read(base: base))?.jailbroken ?? false }
 
     // MARK: Starting

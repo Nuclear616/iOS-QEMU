@@ -2,6 +2,7 @@
 """Packs Cydia and what it needs for the nand-install option of the emulator.
 
 Usage: make-cydia.py <directory> <output.tar> <repair.tar>
+       make-cydia.py --version-1 <directory> <output.tar.gz>
        make-cydia.py --pin <directory> <package>...   (print a list of packages)
 
 Downloads the packages in cydia-packages.txt to the directory, unless they already are
@@ -17,6 +18,9 @@ it would replace itself with a version without these changes in a complete upgra
 
 The second archive only has Cydia itself, to repair it where that already happened. It
 leaves the list of installed packages alone.
+
+With --version-1, it packs the last Cydia for iPhone OS 1, from cydia-1-packages.txt. The
+emulator of Light Touch gets that one while a device is set up. It is not changed.
 """
 import gzip
 import hashlib
@@ -29,7 +33,11 @@ import tarfile
 import urllib.request
 
 SERVER = "https://cache.saurik.com/"
-LIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cydia-packages.txt")
+FOLDER = os.path.dirname(os.path.abspath(__file__))
+LIST = os.path.join(FOLDER, "cydia-packages.txt")
+LIST_1 = os.path.join(FOLDER, "cydia-1-packages.txt")
+# Its packages came without the address of their server.
+SOURCES_1 = b"deb http://apt.saurik.com/ tangelo main\n"
 DATABASE = "var/lib/dpkg/"
 AUTO_INSTALL = "var/root/Media/Cydia/AutoInstall/"
 INSTALL_AGAIN = ("cydia", "uikittools")
@@ -183,11 +191,18 @@ def fetch(directory, name, digest):
 
 
 class Output:
-    def __init__(self, path):
-        self.tar = tarfile.open(path, "w", format=tarfile.USTAR_FORMAT)
+    def __init__(self, file, folder=""):
+        """The folder is the one that has /etc, /tmp and /var, for an output that spells it out."""
+        name, file = (None, file) if isinstance(file, io.BytesIO) else (file, None)
+        self.tar = tarfile.open(name, "w", file, format=tarfile.USTAR_FORMAT)
         self.folders = set()
+        self.folder = folder
+
+    def place(self, name):
+        return self.folder + name if name.split("/")[0] in ("etc", "tmp", "var") else name
 
     def add(self, member, name, data=b""):
+        name = self.place(name)
         if member.isdir():
             if name in self.folders:
                 return
@@ -195,11 +210,20 @@ class Output:
         info = tarfile.TarInfo(name)
         info.type, info.mode = member.type, member.mode
         info.uid, info.gid, info.mtime = member.uid, member.gid, member.mtime
-        info.linkname = clean(member.linkname) if member.islnk() else member.linkname
+        info.linkname = self.place(clean(member.linkname)) if member.islnk() else member.linkname
         info.size = len(data)
         self.tar.addfile(info, io.BytesIO(data))
 
+    def add_folder(self, name):
+        name = self.place(name)
+        if name not in self.folders:
+            self.folders.add(name)
+            info = tarfile.TarInfo(name)
+            info.type, info.mode = tarfile.DIRTYPE, 0o755
+            self.tar.addfile(info)
+
     def add_file(self, name, data, mode=0o644):
+        name = self.place(name)
         info = tarfile.TarInfo(name)
         info.mode, info.size = mode, len(data)
         self.tar.addfile(info, io.BytesIO(data))
@@ -225,15 +249,15 @@ def make_repair(contents, output_path):
     output.tar.close()
 
 
-def main(directory, output_path, repair_path):
+def pack(directory, output, list_path, repair_path=None):
+    """Adds the packages in the list, and what dpkg knows about them."""
     os.makedirs(directory, exist_ok=True)
-    output = Output(output_path)
     status = []
-    with open(LIST) as file:
+    with open(list_path) as file:
         packages = [line.split() for line in file if line.strip() and line[0] != "#"]
     for name, digest in packages:
         contents = fetch(directory, name, digest)
-        if os.path.basename(name).startswith("cydia_"):
+        if repair_path and os.path.basename(name).startswith("cydia_"):
             contents = patch_package(contents)
             make_repair(contents, repair_path)
         control, data = open_package(contents)
@@ -241,7 +265,7 @@ def main(directory, output_path, repair_path):
         text = about["control"][1].decode().strip("\n")
         package = text.split("Package:", 1)[1].split("\n", 1)[0].strip()
 
-        if package in INSTALL_AGAIN:
+        if repair_path and package in INSTALL_AGAIN:
             output.add_file(AUTO_INSTALL + package + ".deb", contents)
 
         paths = ["/."]
@@ -268,8 +292,28 @@ def main(directory, output_path, repair_path):
         status.append(entry)
     output.add_file(DATABASE + "status", ("\n\n".join(status) + "\n\n").encode())
     output.add_file(DATABASE + "available", b"")
+
+
+def main(directory, output_path, repair_path):
+    output = Output(output_path)
+    pack(directory, output, LIST, repair_path)
     add_settings(output)
     output.tar.close()
+
+
+def version_1(directory, output_path):
+    contents = io.BytesIO()
+    output = Output(contents, folder="private/")
+    pack(directory, output, LIST_1)
+    output.add_file("etc/apt/sources.list.d/saurik.list", SOURCES_1)
+    # The folders that its packages leave to the script which put them on a device
+    for path in ("etc/apt", "etc/apt/apt.conf.d", "etc/apt/preferences.d", "var/cache/apt/archives/partial",
+                 "var/lib/apt/lists/partial", "var/lib/apt/periodic", "var/lib/dpkg/updates", "var/lib/dpkg/parts",
+                 "var/lib/dpkg/triggers", "var/log/apt"):
+        output.add_folder(path)
+    output.tar.close()
+    with open(output_path, "wb") as file:
+        file.write(gzip.compress(contents.getvalue(), mtime=0))
 
 
 if __name__ == "__main__":
@@ -277,6 +321,8 @@ if __name__ == "__main__":
         for name in sys.argv[3:]:
             with open(os.path.join(sys.argv[2], name), "rb") as file:
                 print("debs/" + name, hashlib.sha256(file.read()).hexdigest())
+    elif len(sys.argv) == 4 and sys.argv[1] == "--version-1":
+        version_1(*sys.argv[2:])
     elif len(sys.argv) == 4:
         main(*sys.argv[1:])
     else:

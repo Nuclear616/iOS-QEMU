@@ -1,0 +1,48 @@
+#!/bin/bash
+# Usage: tour.sh prepare
+#        tour.sh record <DerivedData> <output folder>
+# Records a video of the app in the simulator while Tour.swift goes through it. "prepare" makes what the app needs to
+# set an iPhone with iPhone OS 1 up, and comes before xcodegen.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+if [ "$1" = prepare ]; then
+    mkdir -p build/tour
+    python3 guest/make-catalog.py upstream-lighttouchmac/LightTouchMac/Resources/firmware-catalog.json \
+        build/tour/firmware-catalog.json
+    python3 guest/make-cydia.py --version-1 build/cydia-packages build/tour/cydia-1.tar.gz
+    # That version runs none of the programs.
+    echo '{}' > build/tour/guest-tools.json
+    # An authority in the format of the engine: the sizes of the key and of the certificate, and then both
+    openssl req -x509 -newkey rsa:2048 -nodes -subj "/CN=Test" -days 30 -keyout build/authority.pem \
+        -outform DER -out build/authority.der 2> /dev/null
+    openssl rsa -in build/authority.pem -outform DER -out build/authority-key.der 2> /dev/null
+    python3 -c '
+import struct
+key, certificate = (open(f"build/authority{name}.der", "rb").read() for name in ("-key", ""))
+with open("build/tour/authority.key", "wb") as file:
+    file.write(struct.pack(">II", len(key), len(certificate)) + key + certificate)'
+    exit
+fi
+
+DATA="$2"
+OUT="$3"
+mkdir -p "$OUT"
+device="$(xcrun simctl create Tour "iPhone 16")"
+xcrun simctl bootstatus "$device" -b > /dev/null
+xcrun simctl status_bar "$device" override --time 9:41 || true
+xcrun simctl io "$device" recordVideo --codec h264 --force "$OUT/tour.mov" 2> build/tour-recorder.log &
+recorder=$!
+for _ in $(seq 60); do grep -q "Recording started" build/tour-recorder.log && break; sleep 1; done
+echo "TOUR $(python3 -c 'import time; print(time.time())') Recording" | tee "$OUT/tour.txt"
+result=0
+xcodebuild test-without-building -project test/ui/UITest.xcodeproj -scheme Tour -configuration Release \
+    -derivedDataPath "$DATA" -destination "id=$device" > build/tour.log 2>&1 || result=$?
+kill -INT "$recorder"
+wait "$recorder" || true
+grep -a "^TOUR" build/tour.log | tee -a "$OUT/tour.txt" || true
+if [ "$result" != 0 ]; then
+    grep -aE "error:|failed" build/tour.log | cut -c1-300 | head -n 20 || true
+    tail -n 20 build/tour.log | cut -c1-300
+fi
+xcrun simctl delete "$device"
+exit "$result"

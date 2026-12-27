@@ -118,6 +118,7 @@ struct ReleaseRow: View {
         Button(title, action: action)
             .font(.system(size: 13, weight: .bold))
             .buttonStyle(.borderedProminent).controlSize(.small).tint(color)
+            .accessibilityLabel("\(title) \(release.version.name), \(release.device.name)")
     }
 
     /// How sure it is that a version works

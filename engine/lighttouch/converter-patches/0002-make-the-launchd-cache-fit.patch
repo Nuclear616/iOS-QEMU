@@ -10,7 +10,7 @@
          guard payload.count >= 40, payload.count <= capacity else { throw invalid() }
          var table: UInt64 = 0
          for byte in payload.suffix(8) { table = (table << 8) | UInt64(byte) }
-@@ -43,16 +44,12 @@
+@@ -43,18 +44,15 @@
          return padded
      }
  
@@ -25,12 +25,17 @@
 -            0xa6, 0xef, 0x24, 0x94, 0xbc, 0x26, 0x81, 0x06
 -        ])
 -        guard original.count >= 112, original.subdata(in: 88..<104) == uuid,
+-            original[104] <= 1, original[105..<112].allSatisfy({ $0 == 0 })
+-        else { throw invalid() }
 +        func invalid() -> FirmwareError { FirmwareError(.unsupported, "unrecognized iOS 9 launchd shared cache") }
-+        guard original.count >= 112, original.starts(with: Data("dyld_v1".utf8)),
-             original[104] <= 1, original[105..<112].allSatisfy({ $0 == 0 })
-         else { throw invalid() }
++        guard original.count >= 112, original.starts(with: Data("dyld_v1".utf8)) else { throw invalid() }
++        /// The table of mappings follows the header, which says since iOS 9 of what type the cache is.
++        let hasType = original[16] >= 112
++        guard !hasType || original[104] <= 1 && original[105..<112].allSatisfy({ $0 == 0 }) else { throw invalid() }
          let cache = try DyldSharedCache(data: original)
-@@ -62,8 +59,7 @@
+         guard let image = cache.image("/" + path), image.headerOffset >= 0,
+             image.headerOffset <= original.count - 4096
+@@ -62,8 +60,7 @@
          let header = original.subdata(in: image.headerOffset..<(image.headerOffset + 4096))
          guard let section = try MachO(header).segments.flatMap(\.sections).first(where: { $0.name == "__xpcd_cache" }),
              let offset = cache.fileOffset(of: UInt64(section.addr)),
@@ -40,6 +45,15 @@
          else { throw invalid() }
          let range = offset..<(offset + Int(section.size))
          guard
+@@ -88,7 +85,7 @@
+         // The native dyld override gate requires the development cache type.
+         // Normal boot admits only this prepared cache's exact identity through
+         // A6GuestAssets; no signature verification policy is changed here.
+-        result.replaceSubrange(104..<112, with: Data(count: 8))
++        if hasType { result.replaceSubrange(104..<112, with: Data(count: 8)) }
+         return try DyldSharedCache(data: result).rehashingCodeSignature()
+     }
+ }
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/LaunchdCache+Compact.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/LaunchdCache+Compact.swift
 @@ -0,0 +1,118 @@

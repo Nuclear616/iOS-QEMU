@@ -52,8 +52,9 @@
                      condition: .when(platforms: [.macOS, .linux])),
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6Builds.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6Builds.swift
-@@ -0,0 +1,22 @@
-+/// What the builds of iOS 9 for the iPhone 5 have in them. A6RestoreCache and Activation know 13A344 themselves.
+@@ -0,0 +1,29 @@
++/// What the builds of iOS 8 and 9 for the iPhone 5 have in them. A6RestoreCache and Activation know 12A365 and 13A344
++/// themselves.
 +/// Both take a file only if it is the one that Apple shipped. Each value is a SHA-256 hash.
 +enum A6Builds {
 +    struct Files: Sendable {
@@ -63,7 +64,13 @@
 +        let activation: String
 +    }
 +
-+    static let ios9: [String: Files] = [
++    static let more: [String: Files] = [
++        "12D508": Files(  // 8.2
++            mobileGestalt: "f6966e5fa07875cd2948c8db23ffe3bee894badde3dc8c1fb9fbb6d80009a916",
++            activation: "57c42f7852ed86a9844e9d2f33eb4a1af702667bd04a7673d20e9355695a6bca"),
++        "12H321": Files(  // 8.4.1
++            mobileGestalt: "32b343a17044ee1fbf3c99b5c835e8059df8c1085471ec52f82e58b346a3a4ba",
++            activation: "066ac91b17cfa899021c09f8924e3857a9547ab403fdc95f277e0cc10c472d39"),
 +        "13B143": Files(  // 9.1
 +            mobileGestalt: "be837579206a3f47e069e1f750157f705b71c24e92de08b6cf76ebf0332cb57b",
 +            activation: "48072d63107b067db1138171a361c9e122a4d212c3c0f1474b83fb15a83f9855"),
@@ -467,7 +474,7 @@
          guard let p = try PropertyListSerialization.propertyList(from: plan, format: nil) as? [String: Any],
              let build = p["Build"] as? String,
 -            ["12A365", "13A344", "14G61"].contains(build),
-+            ["12A365", "13A344", "14G61"].contains(build) || A6Builds.ios9[build] != nil,
++            ["12A365", "13A344", "14G61"].contains(build) || A6Builds.more[build] != nil,
              let overrides = p["Overrides"] as? [String: Any], !overrides.isEmpty,
              overrides.count <= 32,
              overrides.values.allSatisfy({
@@ -476,11 +483,80 @@
              : build == "13A344"
                  ? ios9LibrarySHA256
 -                : "869ca5ca3830a9d67076ff45e593a06362d9e988e3d805ece2cd479944c4f3f2"
-+                : A6Builds.ios9[build]?.mobileGestalt
++                : A6Builds.more[build]?.mobileGestalt
 +                    ?? "869ca5ca3830a9d67076ff45e593a06362d9e988e3d805ece2cd479944c4f3f2"
          guard Preparer.sha256(originalLibrary) == expected else {
              throw invalid("unrecognized original MobileGestalt library")
          }
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6RestoreKernel.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6RestoreKernel.swift
+@@ -3,18 +3,32 @@
+ /// Compatibility needed only while formatting new N42 media in the original
+ /// restore environment. Normal boot continues to use the original kernel.
+ public enum A6RestoreKernel {
+-    static let originalSHA256 = "14b955200561e63d71cf67366668b54d1463fd2c42ce28c9cdb672947479850d"
++    /// The kernels whose IOFlashStorage asks for more random bytes at once than they give. It then never makes the
++    /// partitions of the boot blocks available, the effaceable storage's among them.
++    struct Build {
++        let sha256: String
++        /// IOFlashStorage's Mach-O header, its import of read_random, and what that holds
++        let header, slot, readRandom: UInt32
++    }
++    static let builds = [
++        "12A365": Build(
++            sha256: "14b955200561e63d71cf67366668b54d1463fd2c42ce28c9cdb672947479850d",
++            header: 0x8074_c000, slot: 0x8075_c0c0, readRandom: 0x8009_9cc9),
++        "12D508": Build(
++            sha256: "87419e0bee1a63494395ef598004362d7b6ff71ddb62db824c2b483559217dc1",
++            header: 0x8075_0000, slot: 0x8076_00c0, readRandom: 0x8009_c901)
++    ]
+ 
+     public static func prepare(
+         _ original: Data, build: String,
+         log: (String) -> Void = { _ in }
+     ) throws -> Data {
+-        guard build == "12A365" else { return original }
++        guard let known = builds[build] else { return original }
+         func invalid(_ reason: String) -> FirmwareError {
+             FirmwareError(.unsupported, "N42 restore PRNG compatibility: " + reason)
+         }
+-        guard Preparer.sha256(original) == originalSHA256 else {
+-            throw invalid("unrecognized 12A365 kernel")
++        guard Preparer.sha256(original) == known.sha256 else {
++            throw invalid("unrecognized \(build) kernel")
+         }
+         let image = try MachO(original)
+         func offset(_ address: UInt32, bytes: Int) throws -> Int {
+@@ -43,22 +57,23 @@
+             0x20, 0x46, 0x39, 0x46, 0xb0, 0x47, 0x3c, 0x44,
+             0xed, 0x1b, 0xf2, 0xe7, 0x01, 0xb0, 0xf0, 0xbd
+         ])
+-        let slot = try offset(0x8075_c0c0, bytes: 4)
+-        guard word(slot) == 0x8009_9cc9 else { throw invalid("read_random import changed") }
++        let slot = try offset(known.slot, bytes: 4)
++        guard word(slot) == known.readRandom else { throw invalid("read_random import changed") }
+         wrapper.append(original.subdata(in: slot..<(slot + 4)))
+-        let header = try offset(0x8074_c000, bytes: 24)
++        let header = try offset(known.header, bytes: 24)
+         guard word(header) == 0xfeed_face, word(header + 20) + 28 <= 0x600 else {
+             throw invalid("IOFlashStorage header occupies wrapper space")
+         }
+-        let cave = try offset(0x8074_c600, bytes: wrapper.count)
++        let caveAddress = known.header + 0x600
++        let cave = try offset(caveAddress, bytes: wrapper.count)
+         guard original.subdata(in: cave..<(cave + wrapper.count)) == Data(count: wrapper.count) else {
+             throw invalid("IOFlashStorage header padding is in use")
+         }
+         var result = original
+         result.replaceSubrange(cave..<(cave + wrapper.count), with: wrapper)
+         // Redirect only this kext's import, not the system PRNG entry point.
+-        result.replaceSubrange(slot..<(slot + 4), with: [0x01, 0xc6, 0x74, 0x80])
+-        log("12A365 temporary restore kernel: split IOFlashStorage random requests into native 512-byte calls")
++        result.replaceSubrange(slot..<(slot + 4), with: (0..<4).map { UInt8(truncatingIfNeeded: (caveAddress | 1) >> (8 * $0)) })
++        log("\(build) temporary restore kernel: split IOFlashStorage random requests into native 512-byte calls")
+         return result
+     }
+ }
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/Archive/Archive.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/Archive/Archive.swift
 @@ -66,7 +66,7 @@
@@ -1111,7 +1187,15 @@
      static var qemuNetwork: [String: Any] { knownNetwork(ssid: "qemu-ios") }
  
      let arch = "armv6"
-@@ -354,6 +354,7 @@
+@@ -300,6 +300,7 @@
+             newest = try v.newestDate()
+         }
+         var owners: [(UInt32, String)] = [(0, kcPath), (0, SystemEdits.lockdownd)]
++        var modes: [(path: String, mode: UInt16)] = []
+         let (activation, removed) = try await Self.withJournaledRoot(
+             volume,
+             at: c.work.appendingPathComponent("mnt"),
+@@ -354,6 +355,7 @@
              let prefs = try N72Board.bakePrefs(v, dir: user.library + "/Preferences")
              derived["prefs"] =
                  try Self.bakeNoIdleSleep(v, prefs: sbPrefs) ? prefs + "; SBDisableIdleSleep (no deep sleep)" : prefs
@@ -1119,7 +1203,7 @@
              if v.exists(sbPrefs) { owners.append((user.uid, sbPrefs)) }
              if let l = try SystemEdits.seedLanguage(
                  v,
-@@ -369,6 +370,7 @@
+@@ -369,6 +371,7 @@
                  v,
                  helpers: c.o.guestTools,
                  gles: recipe.options["gles_shim"] ?? true,
@@ -1127,20 +1211,29 @@
                  fit: c.fit,
                  log: c.log
              )
-@@ -382,6 +384,12 @@
+@@ -381,6 +384,13 @@
+                 jb.lines.forEach(c.log)
                  derived["jailbreak"] = jb.lines
                  owners += jb.root.map { (0, $0) }
-             }
++                modes += jb.modes
++            }
 +            if let authority = c.o.authority {
 +                let (path, uid) = try TrustStore1x.install(authority, v)
 +                c.log("certificate authority: /\(path), owner \(uid)")
 +                derived["authority"] = path
 +                owners.append((uid, path))
-+            }
+             }
              c.guestPackage = record
              owners += owned.map { (0, $0) }
-             return (try SystemEdits.activate(v, log: c.log), removed)
-@@ -423,10 +431,11 @@
+@@ -392,6 +402,7 @@
+         for (uid, paths) in Dictionary(grouping: owners, by: \.0) {
+             c.log("\(uid):\(uid) patched \(try hfs.setOwner(paths.map(\.1), uid: uid, gid: uid)) catalog record(s)")
+         }
++        for (path, mode) in modes { _ = try hfs.setOwner([path], uid: 0, gid: 0, mode: mode) }
+         c.log("\(try hfs.normalize(after: newest, to: newest)) catalog records dated as of the IPSW's newest file")
+     }
+ 
+@@ -423,10 +434,11 @@
          _ v: any VolumeFiles,
          helpers: URL,
          gles: Bool,
@@ -1153,7 +1246,7 @@
      {
          var front = false
          var report: [String: Any] = [:]
-@@ -440,15 +449,17 @@
+@@ -440,15 +452,17 @@
          } else {
              report["gles"] = "gles off; software LayerKit"
          }
@@ -1521,6 +1614,16 @@
          else { throw SandboxPatch.Error.notMachO }
          let base = lowest & 0xF000_0000
          bytes = b
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/StoppedVolumeEdit/StoppedVolumeEdit+Jailbreak.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/StoppedVolumeEdit/StoppedVolumeEdit+Jailbreak.swift
+@@ -79,6 +79,7 @@
+             try await commit(device: device, id: session.id, policy: policy, log: log) { system, _ in
+                 let volume = try HFSPlusVolume(system, writable: true)
+                 if !jb.root.isEmpty { _ = try volume.setOwner(jb.root, uid: 0, gid: 0) }
++                for (path, mode) in jb.modes { _ = try volume.setOwner([path], uid: 0, gid: 0, mode: mode) }
+                 return ["jailbroken": true]
+             }
+         } catch {
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Activation.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Activation.swift
 @@ -203,17 +203,23 @@
@@ -1541,7 +1644,7 @@
 +            ?? (build == "14G61"
 +                ? "usr/libexec/mobileactivationd"
 +                : "System/Library/PrivateFrameworks/MobileActivation.framework/Support/mobactivationd")
-+        guard let expected = known[build] ?? A6Builds.ios9[build]?.activation, Preparer.sha256(component) == expected,
++        guard let expected = known[build] ?? A6Builds.more[build]?.activation, Preparer.sha256(component) == expected,
              component.range(of: Data("ShouldHactivate\0".utf8)) != nil,
              component.range(
                  of: Data(
@@ -1887,15 +1990,98 @@
              }
              if major == 10 {
                  // 14G61's native BYBuddyIOSCurrentVersion is 10; its qualified
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Jailbreak1x.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Jailbreak1x.swift
+@@ -12,7 +12,9 @@
+ //             /Applications/Installer.app, its Mach-O files 0755 as AppTapp left them, all root's (1.x runs it as
+ //             root). 1.0's DisplayOrder.plist gets it at the end of iconList, where AppTapp put it.
+ //
+-// No Cydia or Substrate: Cydia's bootstrap needs 2.0.
++// Or, in place of Installer.app, the last Cydia for 1.x (1.0.2473-64, June 2008) with what it needs, if the guest archive
++// has a pack of it beside Installer's (Cydia1x.pack; guest/make-cydia.py of iOS QEMU makes it from Saurik's packages).
++// No Substrate: that needs 2.0, as Cydia.files do.
+ 
+ import Crypto
+ import Foundation
+@@ -20,7 +22,9 @@
+ extension SystemEdits {
+     /// The 1.x jailbreak on the mounted system volume `v`, Installer.app from `installer` (InstallerApp.bundled).
+     /// Returns the log lines and the paths to make root's.
+-    static func installJailbreak1x(_ v: any VolumeFiles, installer: URL) throws -> (lines: [String], root: [String]) {
++    static func installJailbreak1x(_ v: any VolumeFiles, installer: URL) throws -> (
++        lines: [String], root: [String], modes: [(path: String, mode: UInt16)]
++    ) {
+         var lines = [try installAFC2(v).line]
+         var root: [String] = []
+         let springBoard = N72Board.springBoard
+@@ -30,6 +34,10 @@
+             lines.append(
+                 "SpringBoard: the allowedDisplayIdentifiers check off (file offset 0x\(String(offset, radix: 16)))")
+         }
++        if installer.lastPathComponent == Cydia1x.pack {
++            let cydia = try Cydia1x.install(v, from: installer)
++            return (lines + cydia.lines, root + cydia.root, cydia.modes)
++        }
+         for (path, data) in try InstallerApp.load(installer) {
+             let at = InstallerApp.path + (path.isEmpty ? "" : "/" + path)
+             if let data {
+@@ -43,7 +51,31 @@
+         if try registerDisplayIdentifier(v, InstallerApp.identifier) {
+             lines.append("DisplayOrder.plist: \(InstallerApp.identifier) in iconList")
+         }
+-        return (lines, root)
++        return (lines, root, [])
++    }
++
++    /// Cydia for iPhone OS 1. It brings apt and dpkg, which know its packages as installed, and its own job for launchd,
++    /// which tells dpkg of the firmware at each start.
++    enum Cydia1x {
++        static let pack = "cydia-1.tar.gz"
++        static let identifier = "com.saurik.Cydia"
++
++        static func install(_ v: any VolumeFiles, from pack: URL) throws -> (
++            lines: [String], root: [String], modes: [(path: String, mode: UInt16)]
++        ) {
++            let members = try TarArchive(contentsOf: pack).members
++            let added = members.filter { !$0.path.isEmpty && !v.exists($0.path) && !v.isSymlink($0.path) }
++            try v.extract(tar: pack, excluding: [])
++            guard v.exists("Applications/Cydia.app/Cydia_") else {
++                throw FirmwareError(.internal, "\(pack.lastPathComponent): no Cydia")
++            }
++            var lines = ["Cydia for 1.x: \(added.count) of \(members.count) entries added"]
++            if try registerDisplayIdentifier(v, identifier) { lines.append("DisplayOrder.plist: \(identifier) in iconList") }
++            return (
++                lines, added.map(\.path),
++                added.filter { $0.kind == .file && $0.mode & 0o6000 != 0 }.map { ($0.path, $0.mode) }
++            )
++        }
+     }
+ 
+     static let displayOrder = "System/Library/CoreServices/SpringBoard.app/DisplayOrder.plist"
+@@ -70,8 +102,10 @@
+         static let path = "Applications/Installer.app"
+         static let zip = (name: "Installer-2.63.zip", sha1: "fc170f683dfacf658ac75aecc7ee19dbd59dadcd")
+ 
+-        /// The zip in the unpacked guest archive whose guest-tools folder is `guestTools`.
++        /// The zip in the unpacked guest archive whose guest-tools folder is `guestTools`, or the pack of Cydia1x there.
+         static func bundled(guestTools: URL) throws -> URL {
++            let cydia = guestTools.deletingLastPathComponent().appendingPathComponent("jailbreak/" + Cydia1x.pack)
++            if FileManager.default.fileExists(atPath: cydia.path) { return cydia }  // host file
+             let url = guestTools.deletingLastPathComponent().appendingPathComponent("jailbreak/" + zip.name)
+             guard FileManager.default.fileExists(atPath: url.path) else {  // host file
+                 throw FirmwareError(.internal, "Installer.app: no \(url.path) (run scripts/vendor)")
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/LaunchdCache.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/LaunchdCache.swift
-@@ -22,8 +22,7 @@
+@@ -22,8 +22,10 @@
      }
  
      static func refresh(_ v: any VolumeFiles, jobs: [String], helpers: URL) throws {
 -        if v.plist(at: "System/Library/CoreServices/SystemVersion.plist")?["ProductBuildVersion"] as? String == "13A344"
 -        {
-+        if SystemEdits.majorVersion(v) == 9 {
++        let version =
++            v.plist(at: "System/Library/CoreServices/SystemVersion.plist")?["ProductVersion"] as? String ?? ""
++        // 8.4.1's launchd ends with "No service cache" when it should take the metadata from a file of its own.
++        if SystemEdits.majorVersion(v) == 9 || (SystemEdits.majorVersion(v) == 8 && !version.hasPrefix("8.0")) {
              var replacements: [String: Data] = [:]
              var removals: [String] = []
              for job in jobs {
@@ -1960,7 +2146,7 @@
 -                rootOwned += jb.root
 -                mobileOwned += jb.mobile
 -                rootModes += jb.modes
-+                if majorVersion(v) == 9 {
++                if (8...10).contains(majorVersion(v)) {
 +                    let cydia = try installCydiaIOS9(v, bootstrap: bootstrap)
 +                    log(cydia.line)
 +                    rootOwned += cydia.root

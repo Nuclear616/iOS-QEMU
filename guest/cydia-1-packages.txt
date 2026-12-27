@@ -1,0 +1,25 @@
+# Packages of Cydia/Telesphoreo for iPhone OS 1 and their SHA-256 hashes, for make-cydia.py --version-1.
+# The list on the server has all of them but Cydia itself, of which this is the last one for iPhone OS 1.
+debs/apt_0.6.46.4-0.1-26_darwin-arm.deb d3b7c52bc428544eb3af0c7bf61bdaaa4f0f57b678367b5662d91241f8b48c1d
+debs/base_1-9_darwin-arm.deb 37b7df0b01d31a948560ebe5f69c8a8d7b14ca352a9fdd8f4829cf26340b7b2b
+debs/bash_3.2-14_darwin-arm.deb e9b760eaba77fa2164ed6a0000761af4b67e29424c2051f119c2d021ee1ff390
+debs/berkeleydb_4.6.21-10_darwin-arm.deb 3f0629d3d1152cf1901d5f5f241290bec2043fc18a987d7cf4674b4af7b9a04c
+debs/bzip2_1.0.4-7_darwin-arm.deb e0cf28d2c0949fc962bf4656adbbf3584bc69497f6aae773207da67ef79943c9
+debs/coreutils_6.9-12_darwin-arm.deb 7d65b8fab41a363c295dbba4acf43523e9fe858bf3b5a1aa31e5227611d2dec7
+debs/cydia_1.0.2473-64_darwin-arm.deb 7c46c8ceecab97f3527d2fc897d06edc0ffd6cda8a7b5958bd2f202baf3f919e
+debs/darwintools_1-3_darwin-arm.deb e0ee71e0de68aa251a84e41ec94b682cb3b92f82a888bc711d2555f218d88c0e
+debs/diffutils_2.8.1-6_darwin-arm.deb 76dce809754d321161d16c81549b5d0ba26854dc24dd910c0045eec023f2aa1a
+debs/dpkg_1.13.25-14_darwin-arm.deb b3de513fa853a11056adfa379dd5e144bd053adace8d1ae675d77b738671f74c
+debs/findutils_4.2.31-8_darwin-arm.deb 7f3ac30d7852af18ddf337509d44fc0df35269959f6cb226b0fe6c03cce375a0
+debs/gettext_0.17-5_darwin-arm.deb 07fd71751df5c1e80e6540fc8bd91a592cf750fe04b56954ff2a19ae1cca980f
+debs/gnupg_1.4.8-8_darwin-arm.deb 5911e9ed48b5371b28926357576cfe0b620cb6ec101978efdbc048946fb757cd
+debs/grep_2.5-7_darwin-arm.deb 58335167ef57a23103e76d751d4f3d0e2b8e5b1f0a8a1ac5aea0fcfe5b6ea6f0
+debs/gzip_1.3.12-6_darwin-arm.deb 24188f6807f9f185d6b254efa294950ce2e41acd528fa77d745b07052e6612c3
+debs/libutil_11-9_darwin-arm.deb 74af62e89cf0ff7d39df7c914764d37acf262b822f06686d2f247efed1030b37
+debs/ncurses_5.6-10_darwin-arm.deb 893d11d951f0577e0e9da0a33a2199cca5ebbb899b51290b6e22cda5107d6d5c
+debs/pcre_7.4-7_darwin-arm.deb 6febc41e0d3b780eaa6929826b4e31920f7acc6e910a82ff086b51ae725b51c0
+debs/readline_5.2-7_darwin-arm.deb 90d99958a12c099d267f62df64f192ebc1f3b13af647f95115fe91c0ec28212f
+debs/sed_4.1.5-6_darwin-arm.deb 669b772cb3e6df46ff442f53485c34fde5b357541e1bee528d14a471926ff553
+debs/shell-cmds_116-7_darwin-arm.deb 820e57e72eb078ff3f37bdb7ca8284494908e8c39b0316aef33d92f8271c182e
+debs/system-cmds_431-12_darwin-arm.deb c22c916563e9e604817227c8ded1ea1eb311a187ba075a4040200008a70e596b
+debs/tar_1.19-8_darwin-arm.deb 01e92d7959e779e7cc0842742692a860593d45d292a8c069f6fd7ac3b874f319

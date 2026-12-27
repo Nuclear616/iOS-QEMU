@@ -175,6 +175,7 @@ jobs:
           mkdir -p build/guest
           python guest/make-archive.py guest/services build/guest/services-2.tar
           python guest/make-cydia.py build/cydia-packages build/guest/cydia-3.tar build/guest/cydia-repair-1.tar
+          python guest/make-cydia.py --version-1 build/cydia-packages build/guest/cydia-1.tar.gz
           cp "$(python -c 'import certifi; print(certifi.where())')" build/guest/cacert.pem
           python guest/make-catalog.py upstream-lighttouchmac/LightTouchMac/Resources/firmware-catalog.json build/guest/firmware-catalog.json
           python guest/make-tools.py build/guest/guest-tools.json build/lighttouch-guest-tools/*
@@ -259,6 +260,7 @@ jobs:
           ls -l "$APP"
           test -s "$(dirname "$APP")/services-2.tar"
           test -s "$(dirname "$APP")/cydia-3.tar"
+          test -s "$(dirname "$APP")/cydia-1.tar.gz"
           test -s "$(dirname "$APP")/cydia-repair-1.tar"
           plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$(dirname "$APP")/Info.plist"
           for file in Assets.car cacert.pem firmware-catalog.json guest-tools.json SupportedDevices.json \

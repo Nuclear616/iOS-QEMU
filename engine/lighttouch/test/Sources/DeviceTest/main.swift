@@ -2,13 +2,13 @@
 //
 // DeviceTest setup <catalog> <id> <ipsw> <boot ROMs> <guest tools> <engine> <machines.json> <new device>
 //     Sets a device up. engine is a qemu-system-arm of Light Touch's engine, and machines.json the list of its
-//     machines as LightTouchDevice prints it. It gets Cydia or Installer from the folder
-//     JAILBREAK, and it trusts the certificate authority of the engine in the file AUTHORITY. With SETUP_ASSISTANT,
+//     machines as LightTouchDevice prints it. It gets Cydia from the folder JAILBREAK,
+//     and it trusts the certificate authority of the engine in the file AUTHORITY. With SETUP_ASSISTANT,
 //     it starts with the setup assistant.
 // DeviceTest arguments <device> <boot ROMs> <serial log> <machines.json> <root certificates> <authority>
 //     Prints the arguments to start it with, one per line.
 // DeviceTest packages <device> <boot ROMs> <engine> <serial log of the last start> <machines.json>
-//     Finishes what Cydia was asked for on iOS 9, as starting it does.
+//     Finishes what Cydia was asked for on iOS 8 to 10, as starting it does.
 // DeviceTest repair <the nand folder in a device's changes>
 //     Puts the flash of a stopped iPhone or iPod touch 1G in order, as starting it does.
 // DeviceTest volumes <device> <new folder>
@@ -104,6 +104,7 @@ case "setup" where command.count == 9:
     try await LightTouchDevices.setUp(
         .init(catalog: url(1), id: command[2], ipsw: url(3), bootroms: url(4), guestTools: url(5),
               jailbreak: ProcessInfo.processInfo.environment["JAILBREAK"].map(URL.init(fileURLWithPath:)),
+              cydia1: ProcessInfo.processInfo.environment["JAILBREAK"].map { URL(fileURLWithPath: $0 + "/cydia-1.tar.gz") },
               showsSetupAssistant: ProcessInfo.processInfo.environment["SETUP_ASSISTANT"] != nil,
               authority: ProcessInfo.processInfo.environment["AUTHORITY"].map(URL.init(fileURLWithPath:))),
         at: device.appendingPathComponent("base", isDirectory: true), work: work,

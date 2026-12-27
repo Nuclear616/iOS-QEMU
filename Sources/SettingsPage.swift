@@ -20,9 +20,9 @@ struct SettingsPage: View {
                     Toggle(isOn: $fileStore.installsCydia) {
                         Text("Install Cydia").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
                     }
-                    note("Every version gets Cydia while it is set up. iPhone OS 1 gets Installer, which is older, and whose packages are no longer online. For a version that you have already, delete it and get it again."
+                    note("Every version gets Cydia while it is set up. For a version that you have already, delete it and get it again."
                         + "\n\nOn iPhone OS 2.1.1, Cydia is added the next time that it starts."
-                        + "\n\nOn iOS 9, Cydia downloads packages, and the app installs them the next time that you start the device. Tweaks do not work there. iOS 8 and 10 have no Cydia.")
+                        + "\n\nOn iOS 8 to 10, Cydia downloads packages, and the app installs them the next time that you start the device. Tweaks do not work there.")
                 }.padding(16).background(ClassicPanel())
 
                 VStack(alignment: .leading, spacing: 12) {
@@ -30,7 +30,7 @@ struct SettingsPage: View {
                     Toggle(isOn: $fileStore.showsSetupAssistant) {
                         Text("Start with “Hello”").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
                     }
-                    note("iOS 7 and later then begin with Apple’s setup assistant, as a new iPhone does. Otherwise they go straight to the Home screen. This counts for versions that you get from now on.")
+                    note("iOS 5 and later then begin with Apple’s setup assistant, as a new iPhone does. Otherwise they go straight to the Home screen. This counts for versions that you get from now on.")
                 }.padding(16).background(ClassicPanel())
 
                 VStack(alignment: .leading, spacing: 12) {

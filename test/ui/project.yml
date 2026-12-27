@@ -20,10 +20,15 @@ targets:
       - path: Helper.swift
       - path: machines.json
         buildPhase: resources
+      # What the tour sets an iPhone up with, see tour.sh
+      - path: ../../build/tour
+        buildPhase: resources
     dependencies:
       - package: FirmwareKit
       - package: HostRuntime
       - target: JITHelper
+      - target: LightTouchEngine
+        link: false
     info:
       path: ../../build/ui/Info.plist
       properties:
@@ -42,6 +47,32 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGNING_ALLOWED: NO
+  # Only knows the machines, which is enough to set a device up from version 1 to 3
+  LightTouchEngine:
+    type: framework
+    platform: iOS
+    sources: [engine.c]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: test.ui.engine
+        PRODUCT_NAME: LightTouchEngine
+        HEADER_SEARCH_PATHS: ../../Sources
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+  Tour:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tour.swift]
+    dependencies:
+      - target: UITest
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: test.ui.tour
+        TEST_TARGET_NAME: UITest
+        SWIFT_VERSION: "5.9"
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_IDENTITY: "-"
+        TARGETED_DEVICE_FAMILY: "1,2"
   # The real helper, but with StikJIT.swift here in place of StikJIT
   JITHelper:
     type: app-extension
@@ -66,3 +97,10 @@ targets:
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: NO
+schemes:
+  Tour:
+    build:
+      targets: {UITest: all, Tour: [test]}
+    test:
+      config: Release
+      targets: [Tour]

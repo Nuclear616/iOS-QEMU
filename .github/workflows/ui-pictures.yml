@@ -52,6 +52,7 @@ jobs:
         run: |
           brew install xcodegen
           bash engine/lighttouch/prepare-converter.sh upstream-lighttouchmac
+          bash test/ui/tour.sh prepare
           xcodegen generate --spec test/ui/project.yml
 
       - name: Restore what was compiled before
@@ -69,9 +70,9 @@ jobs:
           DEVELOPER_DIR="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n 1)/Contents/Developer"
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
           export DEVELOPER_DIR
-          if ! xcodebuild -project test/ui/UITest.xcodeproj -scheme UITest -configuration Release -sdk iphonesimulator \
+          if ! xcodebuild -project test/ui/UITest.xcodeproj -scheme Tour -configuration Release -sdk iphonesimulator \
             -derivedDataPath build/DerivedData -skipMacroValidation -skipPackagePluginValidation \
-            ONLY_ACTIVE_ARCH=YES ARCHS=arm64 build > build/ui-build.log 2>&1; then
+            ONLY_ACTIVE_ARCH=YES ARCHS=arm64 build-for-testing > build/ui-build.log 2>&1; then
             grep -E -A6 "error: |^ld: |^Undefined symbols" build/ui-build.log > build/ui-errors.log || true
             cut -c1-400 build/ui-errors.log | head -n 250
             tail -n 15 build/ui-build.log | cut -c1-200
@@ -99,6 +100,10 @@ jobs:
       - name: Take the pictures
         if: always()
         run: bash test/ui/pictures.sh build/DerivedData/Build/Products/Release-iphonesimulator/UITest.app build/pictures
+
+      - name: Record a tour of the app
+        if: always()
+        run: bash test/ui/tour.sh record build/DerivedData build/pictures
 
       # Only up to where a device would have to start, so none from version 4 on.
       - name: Set devices up
