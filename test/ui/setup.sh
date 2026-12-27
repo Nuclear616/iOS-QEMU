@@ -1,10 +1,11 @@
 #!/bin/bash
-# Usage: setup.sh <UITest.app> <catalog> <id>...
+# Usage: setup.sh <UITest.app> <catalog> <guest tools> <id>...
 # Sets devices up in the simulator, with the firmware from Apple.
 set -euo pipefail
 APP="$1"
 export SIMCTL_CHILD_UI_TEST_CATALOG="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
-shift 2
+export SIMCTL_CHILD_UI_TEST_TOOLS="$(cd "$3" && pwd)"
+shift 3
 WORK="$(mktemp -d)"
 export SIMCTL_CHILD_UI_TEST_BOOTROMS="$WORK/bootroms" SIMCTL_CHILD_UI_TEST_IPSW="$WORK/firmware.ipsw"
 mkdir -p "$SIMCTL_CHILD_UI_TEST_BOOTROMS"

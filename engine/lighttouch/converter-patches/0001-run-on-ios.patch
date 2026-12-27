@@ -1434,12 +1434,17 @@
          // mkpkg.seed: the loader and the seed package; it_boot loads the package's jobs (com.qemu.it-agent), so
          // the baked copies it provides are removed. Owners after it, for only what is left.
          // On 2.x and 3.0 the package carries only the GL front end's hook.
-@@ -548,6 +576,9 @@
+@@ -548,6 +576,14 @@
  
      /// One Fit for the iPod's baked guest tools: each proven with FitCheck.loads (sbdlicon only if the helpers have it).
      static func guestToolsFit(_ fw: FitCheck.Firmware, helpers: URL) throws -> FitCheck.Fit {
-+        if !FileManager.default.fileExists(atPath: helpers.appendingPathComponent("it_agent").path) {
-+            return FitCheck.Fit("guest tools", fits: false, "this build of the converter has none")
++        // The app has it_agent for the iPhone 5, but not the others.
++        let missing = guestTools.filter {
++            $0 != "sbdlicon" && !FileManager.default.fileExists(atPath: helpers.appendingPathComponent($0).path)
++        }
++        if !missing.isEmpty {
++            return FitCheck.Fit(
++                "guest tools", fits: false, "this build of the converter has no \(missing.joined(separator: ", "))")
 +        }
          var fits: [FitCheck.Fit] = []
          for n in guestTools {

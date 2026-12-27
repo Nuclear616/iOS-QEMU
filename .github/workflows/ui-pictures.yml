@@ -138,12 +138,23 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (!inputs.parts || contains(inputs.parts, 'tour')) }}
         run: bash test/ui/tour.sh record build/DerivedData build/pictures
 
+      # The same as in the app: some setups depend on which of them there are.
+      - name: Get the guest tools
+        id: tools
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (!inputs.parts || contains(inputs.parts, 'setups')) }}
+        uses: actions/cache/restore@v4
+        with:
+          path: build/lighttouch-guest-tools
+          key: lighttouch-guest-tools-${{ hashFiles('engine/lighttouch/guest-*.sh', 'engine/lighttouch/guest/**', '.github/workflows/build-lighttouch-engine.yml') }}
+          restore-keys: lighttouch-guest-tools-
+          fail-on-cache-miss: true
+
       # Only up to where a device would have to start, so none from version 4 on.
       - name: Set devices up
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (!inputs.parts || contains(inputs.parts, 'setups')) }}
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         run: |
           python3 guest/make-catalog.py upstream-lighttouchmac/LightTouchMac/Resources/firmware-catalog.json build/catalog.json
-          bash test/ui/setup.sh build/DerivedData/Build/Products/Release-iphonesimulator/UITest.app build/catalog.json \
+          bash test/ui/setup.sh build/DerivedData/Build/Products/Release-iphonesimulator/UITest.app build/catalog.json build/lighttouch-guest-tools \
             n88ap-7E18 k48ap-7B500 m68ap-1A543a n72ap-5H11a
 
       - name: Upload the pictures

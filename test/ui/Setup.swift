@@ -16,14 +16,11 @@ func uiTestSetup(_: UnsafeMutableRawPointer?) {
             LightTouchDevices.use(try JSONDecoder().decode(List.self, from: Data(contentsOf: machines)).machines)
             try LightTouchDevices.remove(device)
             let work = device.appendingPathComponent("work", isDirectory: true)
-            let tools = device.appendingPathComponent("tools", isDirectory: true)
-            for folder in [work, tools] {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            }
+            try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
             let base = device.appendingPathComponent("base", isDirectory: true)
             try await LightTouchDevices.setUp(
                 .init(catalog: file("UI_TEST_CATALOG"), id: environment["UI_TEST_SETUP"] ?? "",
-                      ipsw: file("UI_TEST_IPSW"), bootroms: file("UI_TEST_BOOTROMS"), guestTools: tools),
+                      ipsw: file("UI_TEST_IPSW"), bootroms: file("UI_TEST_BOOTROMS"), guestTools: file("UI_TEST_TOOLS")),
                 at: base, work: work, progress: { step, fraction in
                     print("\(Int(fraction * 100))% \(step)")
                     memory.step = step

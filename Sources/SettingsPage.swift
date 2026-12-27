@@ -54,7 +54,7 @@ private struct InternetPage: View {
 
     var body: some View {
         ClassicPage(title: "Internet", back: "Settings") {
-            ClassicGroup(footer: "Old versions of Safari can’t read the web of today, and Google turns them away. So the app opens the pages with the browser engine of this \(BuiltInJIT.device), and Safari there shows them as pictures. You can tap, type and search in them. Videos do not play.\n\nIt counts from the next start of a device.") {
+            ClassicGroup(footer: "Old versions of Safari can’t read the web of today, and Google turns them away. So the app opens the pages with the browser engine of this \(BuiltInJIT.device), and Safari there shows them as pictures. You can tap, type and search in them. Videos do not play.\n\nThe YouTube app of iPhone OS 1 to iOS 5 needs it, too. Its videos open in front of the emulator.\n\nIt counts from the next start of a device.") {
                 ClassicToggle(icon: ClassicIcon(symbol: "safari.fill", colors: [0x67B2F7, 0x155FC2]), title: "Modern Web Pages", isOn: $fileStore.showsModernPages)
             }
             ClassicGroup(header: "At the End of Each Page") {
