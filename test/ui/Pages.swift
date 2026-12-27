@@ -45,9 +45,7 @@ private func visit(_ address: String, _ file: URL) throws {
         }
         let name = html[field].dropFirst(6).dropLast()
         let answer = try ask(page, String(html[form]), body: "\(name)=\(parts[1])")
-        guard let next = text(answer).range(of: #"https?://[^'"<]+"#, options: .regularExpression).flatMap({
-            URL(string: text(answer)[$0].replacingOccurrences(of: "&amp;", with: "&"))
-        }) else { throw Problem("searching led nowhere: \(text(answer).prefix(300))") }
+        guard let next = next(in: text(answer)) else { throw Problem("searching led nowhere: \(text(answer).prefix(300))") }
         (page, html) = try open(next)
         print("PAGES_TEST the search led to \(page.absoluteString)")
     }
@@ -85,6 +83,12 @@ private func pictures(in html: String) -> [String] {
 private typealias Reply = (status: Int, location: String?, body: Data)
 private func text(_ reply: Reply) -> String { String(decoding: reply.body, as: UTF8.self) }
 
+private func next(in html: String) -> URL? {
+    guard let place = html.range(of: #"<script type="text/javascript">location\.replace\('[^']+"#, options: .regularExpression)
+    else { return nil }
+    return html[place].split(separator: "'").last.flatMap { URL(string: String($0)) }
+}
+
 /// Follows where it leads to.
 private func open(_ url: URL) throws -> (URL, String) {
     var url = url
@@ -96,6 +100,11 @@ private func open(_ url: URL) throws -> (URL, String) {
             continue
         }
         guard reply.status == 200 else { throw Problem("status \(reply.status)") }
+        // What a script on an empty page leads to
+        if let next = next(in: text(reply)) {
+            url = next
+            continue
+        }
         return (url, text(reply))
     }
     throw Problem("too many redirects")

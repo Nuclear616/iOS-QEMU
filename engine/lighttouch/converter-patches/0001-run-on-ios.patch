@@ -1676,7 +1676,7 @@
  
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Cydia+iOS9.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Cydia+iOS9.swift
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,196 @@
 +// Cydia on iOS 9. Its system volume can't be written while it runs, and that stays so. So /usr/bin/dpkg is a script that
 +// keeps what Cydia asks for, and the real one, beside it, does that the next time the device is prepared to start: the
 +// restore RAM disk mounts the system volume for writing, as a restore does (A6Packages).
@@ -1829,8 +1829,14 @@
 +        }
 +        job["ExecuteAllowed"] = true
 +        job["ProgramArguments"] = ["/bin/bash", "/" + C.starter]
-+        let path = daemons + "/" + (C.startup as NSString).lastPathComponent
-+        try v.put(PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0), at: path, mode: 0o644)
++        // The launchd of iOS 10 only starts Apple's programs, and stops the device if a job has another one. The host
++        // asks the guest's agent to run the script there.
++        if majorVersion(v) < 10 {
++            let path = daemons + "/" + (C.startup as NSString).lastPathComponent
++            try v.put(
++                PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0), at: path, mode: 0o644)
++            cydia.root.append(path)
++        }
 +        try v.remove(C.startup)
 +        cydia.root.removeAll { $0 == C.startup }
 +
@@ -1863,7 +1869,7 @@
 +        let known = (try? v.contents(at: C.diversions)) ?? Data()
 +        try v.put(known + Data("/\(C.dpkg)\n/\(C.realDpkg)\n:\n".utf8), at: C.diversions, mode: 0o644)
 +        try v.makeDirectory(C.queue)
-+        cydia.root += [path, C.realDpkg, C.installer, C.starter, C.diversions, C.queue, C.offline] + C.links.map(\.path)
++        cydia.root += [C.realDpkg, C.installer, C.starter, C.diversions, C.queue, C.offline] + C.links.map(\.path)
 +        return cydia
 +    }
 +}

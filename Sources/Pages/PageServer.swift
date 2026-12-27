@@ -117,7 +117,7 @@ actor PageServer {
         let parts = target.split(separator: "/").map(String.init)
         guard parts.count >= 2, let id = Int(parts[0]), let page = pages.first(where: { $0.id == id }) else {
             // It had to make place. The browser says where it was.
-            if let before = request.headers["referer"], parts.last?.hasSuffix(".jpg") != true { return .redirect(before) }
+            if let before = request.headers["referer"], parts.last?.hasSuffix(".jpg") != true { return Self.lead(to: before) }
             return .missing
         }
         page.used = Date()
@@ -140,8 +140,7 @@ actor PageServer {
                     tapped = area
                 }
             }
-            // After a form, they ask for the page that they are sent to as if it was a picture.
-            if case .redirect(let address) = await act(values, tapped, in: page) { return .html(Self.leading(to: address)) }
+            return await act(values, tapped, in: page)
         }
         return .missing
     }
@@ -180,7 +179,7 @@ actor PageServer {
     /// Sends the browser to the address that the page has now.
     private func lead(to page: Page, at y: Int = 0) -> Answer {
         expected = (page.id, page.address, Date() + 20)
-        return .redirect(page.address + (y > 0 ? "#y\(y / 100 * 100)" : ""))
+        return Self.lead(to: page.address + (y > 0 ? "#y\(y / 100 * 100)" : ""))
     }
 
     private static func look(_ content: OpenPage, script: String) async -> Map? {
@@ -255,7 +254,7 @@ actor PageServer {
             request.open('GET', '\(Self.path)\(page.id)/done', true);
             request.send(null);
         }
-        window.onload = ask;
+        window.onload = function () { setTimeout(ask, 1000); };
         </script></head><body style="font: 16px Helvetica, sans-serif; text-align: center; padding: 40px 20px">
         <p>The page is open in front of the emulator.</p><p>Tap Done there to go on here.</p></body></html>
         """)
@@ -294,7 +293,7 @@ actor PageServer {
         }
         page.changes = 0
         if let other = await content.refused() { return .redirect(other.absoluteString) }
-        guard isThere, let map = await inTurn(page, { await Self.look(content, script: script) }) else { return .redirect(before) }
+        guard isThere, let map = await inTurn(page, { await Self.look(content, script: script) }) else { return Self.lead(to: before) }
         update(page, map)
         return lead(to: page, at: page.address == before ? y : 0)
     }
@@ -373,14 +372,16 @@ actor PageServer {
         #note a { color: #36c }
         </style>
         <script type="text/javascript">
-        window.onload = function () {
+        function ask() {
             var request = new XMLHttpRequest();
             request.onreadystatechange = function () {
                 if (request.readyState == 4 && request.status == 200 && request.responseText) location.replace(request.responseText);
             };
             request.open('GET', '\(base)/\(page.version)/news', true);
             request.send(null);
-        };
+        }
+        // Later, as it would count as a part of the page that is still missing
+        window.onload = function () { setTimeout(ask, 1000); };
         </script></head><body>
         <div id="page">
         \(pictures)\(marks)
@@ -391,11 +392,12 @@ actor PageServer {
         """
     }
 
-    private static func leading(to address: String) -> String {
+    /// Not a redirect: old versions ask for the page that one leads to as if it was a picture.
+    private static func lead(to address: String) -> Answer {
         let script = address.replacingOccurrences(of: "\\", with: "%5C").replacingOccurrences(of: "'", with: "%27")
             .replacingOccurrences(of: "<", with: "%3C")
-        return "<html><head><title></title><script type=\"text/javascript\">location.replace('\(script)')</script></head>"
-            + "<body><a href=\"\(escaped(address))\">Continue</a></body></html>"
+        return .html("<html><head><title></title><script type=\"text/javascript\">location.replace('\(script)')</script></head>"
+            + "<body><a href=\"\(escaped(address))\">Continue</a></body></html>")
     }
 
     // MARK: Text
