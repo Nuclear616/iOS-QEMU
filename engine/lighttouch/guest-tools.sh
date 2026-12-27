@@ -203,6 +203,9 @@ build_iphone5_tools() {
   # launchd filters the job's DYLD_INSERT_LIBRARIES, so it sets it and execs the
   # installation service. Both land in usr/lib and usr/libexec on the device.
   mkdir -p "$WORK/appsync"
+  cp "$HERE/guest/appsync-rebind.h" "$CONTRIB/appsync/"
+  grep -q appsync-rebind "$CONTRIB/appsync/appsync.c" ||
+    echo '#include "appsync-rebind.h"' >> "$CONTRIB/appsync/appsync.c"
   # -not_for_dyld_shared_cache: the macOS 15 linker refuses dynamic_lookup on a
   # dylib it deems shared-cache eligible; this opts out, as its own error says.
   if { cc6 "$CONTRIB/appsync/appsync.c" "$WORK/appsync/appsync.o" -D_FORTIFY_SOURCE=0 &&

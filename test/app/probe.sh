@@ -21,7 +21,7 @@ stub() { # <name> <path on the device> <symbols>
 cc6 "$HERE/probe.c" "$WORK/probe.o" -isystem "$(xcrun clang -print-resource-dir)/include" -D_FORTIFY_SOURCE=0
 stub mis /usr/lib/libmis.dylib _MISValidateSignatureAndCopyInfo
 stub CoreFoundation /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation "_CFStringCreateWithCString, _CFShow"
-stub appsync /usr/lib/libappsync.dylib _none
+stub appsync /private/var/root/libappsync.dylib _none
 stub System /usr/lib/libSystem.B.dylib \
   "$(xcrun nm -u "$WORK/probe.o" | awk '{ print $NF }' | grep -v "^_MIS\|^_CF" | paste -sd, - | sed 's/,/, /g'), dyld_stub_binder"
 
@@ -35,3 +35,11 @@ for kind in plain debug link; do
   ldid "-S$([ "$kind" = debug ] && echo "$WORK/debug.xml")" "$file"
   xcrun otool -L "$file"
 done
+
+# The library as in guest-tools.sh, but for the folder that it is tried in
+cp "$HERE/../../engine/lighttouch/guest/appsync-rebind.h" "$CONTRIB/appsync/"
+grep -q appsync-rebind "$CONTRIB/appsync/appsync.c" || echo '#include "appsync-rebind.h"' >> "$CONTRIB/appsync/appsync.c"
+cc6 "$CONTRIB/appsync/appsync.c" "$WORK/appsync.o" -D_FORTIFY_SOURCE=0
+link6 -dylib "$OUTPUT/libappsync.dylib" "$WORK/appsync.o" -install_name /private/var/root/libappsync.dylib \
+  -undefined dynamic_lookup -not_for_dyld_shared_cache
+ldid -S "$OUTPUT/libappsync.dylib"
