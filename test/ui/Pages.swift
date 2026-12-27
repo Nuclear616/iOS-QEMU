@@ -116,6 +116,8 @@ private func ask(_ page: URL, _ target: String, body: String? = nil) throws -> R
     guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw Problem("no sockets") }
     guard let opener = engine_get_page_opener(), opener(pair[1]) else { throw Problem("the app doesn't want the page") }
     defer { close(pair[0]) }
+    var limit = timeval(tv_sec: 60, tv_usec: 0)
+    setsockopt(pair[0], SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
     let scheme = page.scheme ?? "", host = page.host ?? ""
     var request = "\(scheme) \(host) \(page.port ?? (scheme == "https" ? 443 : 80))\n"
     request += "\(body == nil ? "GET" : "POST") \(target) HTTP/1.1\r\nHost: \(host)\r\nAccept: text/html,*/*\r\n"

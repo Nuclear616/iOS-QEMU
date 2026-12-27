@@ -103,7 +103,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           bash test/ui/pages.sh build/DerivedData/Build/Products/Release-iphonesimulator/UITest.app build/pictures/pages \
-            https://en.m.wikipedia.org/wiki/IPod_Touch https://pypi.org/+numpy https://github.com/ \
+            https://en.m.wikipedia.org/wiki/IPod_Touch https://en.m.wikipedia.org/+iPhone https://pypi.org/ https://github.com/ \
             "https://www.google.com/search?q=ipod"
 
       - name: Take the pictures

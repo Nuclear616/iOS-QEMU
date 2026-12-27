@@ -90,8 +90,26 @@ final class WebPage: NSObject, OpenPage, WKNavigationDelegate, WKUIDelegate {
     }
 
     func run(_ script: String) async throws -> String {
-        let result = try await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .defaultClient)
-        return result as? String ?? ""
+        try await limited { finish in
+            view.callAsyncJavaScript(script, arguments: [:], in: nil, in: .defaultClient) { result in
+                finish(result.map { $0 as? String ?? "" })
+            }
+        }
+    }
+
+    private struct NoAnswer: Error {}
+
+    /// WebKit doesn't always answer, for example when a page is left meanwhile, or is busy for good.
+    private func limited<T>(_ ask: (@escaping (Result<T, Error>) -> Void) -> Void) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            var waiting: CheckedContinuation<T, Error>? = continuation
+            let finish: (Result<T, Error>) -> Void = { result in
+                waiting?.resume(with: result)
+                waiting = nil
+            }
+            ask(finish)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.longest) { finish(.failure(NoAnswer())) }
+        }
     }
 
     func picture() async -> Data? {
@@ -100,7 +118,12 @@ final class WebPage: NSObject, OpenPage, WKNavigationDelegate, WKUIDelegate {
         configuration.afterScreenUpdates = true
         let screen = view.window?.screen.scale ?? view.traitCollection.displayScale
         configuration.snapshotWidth = NSNumber(value: Double(view.bounds.width * scale / max(screen, 1)))
-        guard let image = try? await view.takeSnapshot(configuration: configuration) else { return nil }
+        let image: UIImage? = try? await limited { finish in
+            view.takeSnapshot(with: configuration) { image, error in
+                finish(image.map(Result.success) ?? .failure(error ?? NoAnswer()))
+            }
+        }
+        guard let image else { return nil }
         return await Task.detached(priority: .userInitiated) { [quality] in image.jpegData(compressionQuality: quality) }.value
     }
 
