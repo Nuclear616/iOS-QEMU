@@ -111,7 +111,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (!inputs.parts || contains(inputs.parts, 'pages')) }}
         run: |
           bash test/ui/pages.sh build/DerivedData/Build/Products/Release-iphonesimulator/UITest.app build/pictures/pages \
-            https://en.m.wikipedia.org/wiki/IPod_Touch https://www.wikipedia.org/+iPhone https://pypi.org/ https://github.com/ \
+            https://en.m.wikipedia.org/wiki/IPod_Touch https://www.google.com/+iPhone https://pypi.org/ https://github.com/ \
             "https://www.google.com/search?q=ipod"
 
       - name: Open YouTube for a device

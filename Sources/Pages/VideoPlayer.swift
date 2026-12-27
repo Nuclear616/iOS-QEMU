@@ -6,6 +6,8 @@ import WebKit
 @MainActor
 final class VideoPlayer: UIView {
     private(set) static weak var current: VideoPlayer?
+    /// What YouTube's player said last, for test/ui
+    private(set) static var states: [String] = []
 
     private let id: String, page: URL
     private var done: (() -> Void)?
@@ -108,6 +110,7 @@ final class VideoPlayer: UIView {
 
     fileprivate func hear(_ text: String) {
         print("YouTube's player: \(text)")
+        Self.states = Self.states.suffix(20) + [text]
         switch text {
         case "ready", "plays": hasStarted = true
         case "ended": close()

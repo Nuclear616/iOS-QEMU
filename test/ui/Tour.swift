@@ -108,10 +108,10 @@ final class Tour: XCTestCase {
         turn(.landscapeRight)
         turn(.portrait)
         app.buttons["Home"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Start " + version].waitForExistence(timeout: 300))
+        XCTAssertTrue(app.buttons["Start " + version].firstMatch.waitForExistence(timeout: 300))
 
         for time in 1...3 {
-            app.buttons["Start " + version].tap()
+            visible("Start " + version).tap()
             // It is an image or another kind of element, depending on the version of iOS.
             let screen = app.descendants(matching: .any)["Emulated display"].firstMatch
             XCTAssertTrue(screen.waitForExistence(timeout: 20))
@@ -134,12 +134,22 @@ final class Tour: XCTestCase {
             sleep(1)
             if time == 1 { picture("Stop") }
             stop.tap()
-            XCTAssertTrue(app.buttons["Start " + version].waitForExistence(timeout: 20))
+            XCTAssertTrue(app.buttons["Start " + version].firstMatch.waitForExistence(timeout: 20))
             turn(.portrait)
             checkPage("Home")
         }
         picture("Home at the end")
         print("PAD_TEST passed")
+    }
+
+    /// The one that can be tapped. A page of another tab may have the same.
+    private func visible(_ name: String) -> XCUIElement {
+        let all = app.buttons.matching(identifier: name)
+        for _ in 0..<20 {
+            if let one = all.allElementsBoundByIndex.first(where: \.isHittable) { return one }
+            sleep(1)
+        }
+        return all.firstMatch
     }
 
     private func turn(_ side: UIDeviceOrientation) {

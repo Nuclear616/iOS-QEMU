@@ -35,7 +35,7 @@ private struct Problem: Error, CustomStringConvertible {
 /// address is one of a page. After a +, there is what to search for with the first field of the page.
 private func visit(_ address: String, _ file: URL) throws {
     if address == "youtube" { return try watch(file) }
-    if address.hasPrefix("youtube:") { return list(String(address.dropFirst(8))) }
+    if address.hasPrefix("youtube:") { return list(String(address.dropFirst(8)), file) }
     let parts = address.components(separatedBy: "+"), start = Date()
     guard let url = URL(string: parts[0]) else { throw Problem("no address") }
     var (page, html) = try open(url)
@@ -92,7 +92,6 @@ private func watch(_ file: URL) throws {
         guard !videos.isEmpty else { throw Problem("\(target) has no videos") }
         return videos
     }
-    _ = try feed("/feeds/standardfeeds/most_viewed?start-index=1&max-results=25")
     _ = try feed("/feeds/api/videos/?start-index=1&max-results=25&orderby=updated")
     _ = try feed("/feeds/standardfeeds/top_rated?start-index=1&max-results=25")
     _ = try feed("/feeds/api/standardfeeds/US/recently_featured?start-index=1&max-results=25")
@@ -118,11 +117,18 @@ private func watch(_ file: URL) throws {
     show("upright") {}
     show("turned") { VideoPlayer.current?.turn(x: -1, y: 0) }
     show("closed") { VideoPlayer.current?.close() }
+    guard played() else { throw Problem("the video doesn't play") }
     // The app gives the page of YouTube back to the device once somebody closes it. Only a Short is left to test.
     let shorts = try feed("/feeds/standardfeeds/most_viewed?start-index=1&max-results=25&time=this_week")
     guard let place = shorts[0].range(of: "ios-qemu/[^.]*", options: .regularExpression) else { throw Problem("no Short") }
     guard try ask(server, "/\(shorts[0][place]).mp4").body.count > 1000 else { throw Problem("no clip for the Short") }
     show("short") {}
+}
+
+/// Whether YouTube's player said so
+private func played() -> Bool {
+    let states = DispatchQueue.main.sync { MainActor.assumeIsolated { VideoPlayer.states } }
+    return states.contains("plays")
 }
 
 /// Shows a device, for what plays on it. It is as wide as an iPhone, and only shows a color.
@@ -145,8 +151,8 @@ private func showDevice() {
     window?.rootViewController = UIHostingController(rootView: EmulatorScreen(engine: Device()).environmentObject(QEMUFileStore()))
 }
 
-/// The videos on a page of YouTube
-private func list(_ address: String) {
+/// The videos on a page of YouTube. Saves what the page has about them, too.
+private func list(_ address: String, _ file: URL) {
     let done = DispatchSemaphore(value: 0)
     Task {
         let script = try! String(contentsOf: Bundle.main.url(forResource: "YouTube", withExtension: "js")!, encoding: .utf8)
@@ -156,6 +162,13 @@ private func list(_ address: String) {
         let videos = await YouTube(script: script, clip: Data(), getPicture: { _ in nil }, makePage: page, show: { _, _, _ in }).read(URL(string: address)!)
         print("PAGES_TEST \(address): \(videos.count) videos, " + videos.prefix(5).map(\.title).joined(separator: " | "))
         if let video = videos.first { print("PAGES_TEST    \(video)") }
+        if let short = videos.first(where: \.isShort) { print("PAGES_TEST    \(short)") }
+        let content = await page()
+        if await content.open(URL(string: address)!),
+           let data = try? await content.run("return [...document.scripts].map(one => one.textContent).find(one => one.includes('ytInitialData =')) || ''") {
+            try? data.write(to: file.appendingPathExtension("txt"), atomically: true, encoding: .utf8)
+        }
+        await content.close()
         done.signal()
     }
     done.wait()
