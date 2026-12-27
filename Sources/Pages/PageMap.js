@@ -189,10 +189,9 @@
             hidden = [];
             return;
         }
-        if (hidden.length) return;
         for (const element of all('*')) {
             const position = getComputedStyle(element).position;
-            if (position === 'fixed' || position === 'sticky') {
+            if ((position === 'fixed' || position === 'sticky') && !hidden.some(one => one[0] === element)) {
                 hidden.push([element, element.style.getPropertyValue('visibility'), element.style.getPropertyPriority('visibility')]);
                 element.style.setProperty('visibility', 'hidden', 'important');
             }
@@ -210,6 +209,8 @@
             const box = image.getBoundingClientRect();
             return !image.complete && box.width > 1 && box.bottom > 0 && box.top < innerHeight;
         })) await later(50);
+        // Some only stay in place once the page has noticed that it was moved.
+        if (y > 0) hideFixed(true);
         return y - scrollY;
     };
 
