@@ -119,7 +119,7 @@ struct ClassicPage<Content: View>: View {
     }
 }
 
-/// Hides all pages of a NavigationStack from VoiceOver, which SwiftUI doesn't do for one.
+/// Hides all pages of a NavigationStack from VoiceOver. SwiftUI only makes them transparent.
 private struct PagesForVoiceOver: UIViewRepresentable {
     let isHidden: Bool
 
@@ -134,7 +134,7 @@ private struct PagesForVoiceOver: UIViewRepresentable {
         private func update() {
             var next: UIResponder? = self
             while let responder = next, !(responder is UINavigationController) { next = responder.next }
-            (next as? UINavigationController)?.view.accessibilityElementsHidden = hidesPages
+            (next as? UINavigationController)?.view.isHidden = hidesPages
         }
     }
 

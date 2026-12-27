@@ -100,6 +100,7 @@ final class Tour: XCTestCase {
         app.buttons["Settings"].firstMatch.tap()
         app.buttons["Performance, Balanced"].firstMatch.tap()
         sleep(1)
+        if app.buttons.matching(identifier: "Back").count != 1 { print(app.debugDescription) }
         XCTAssertEqual(app.buttons.matching(identifier: "Back").count, 1, "The page of iPhone OS 1 is still there.")
         app.buttons["iOS Versions"].firstMatch.tap()
         app.buttons["Get " + version].tap()
