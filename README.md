@@ -1,7 +1,7 @@
 made with the help of claude
 # iOS QEMU
 
-An iOS app that emulates the iPod touch 2G (N72AP) and other old iPhones, iPods and iPads with QEMU.
+An iOS app that emulates old iPhones and iPads, from the first iPhone to iOS 10 on the iPhone 5, with QEMU.
 
 ## Current status
 
@@ -44,7 +44,7 @@ What the guest saves goes to `changes.bin` in the folder of the NAND image and i
 
 ## Firmware files
 
-The app does not contain firmware. **Get** next to iPhone OS 2.1.1 gets its three images from the [release of the qemu-ios project](https://github.com/devos50/qemu-ios/releases/tag/n72ap_v1), checks their SHA-256 hashes, and unpacks the NAND image. That is a download of 260 MB, and 1.1 GB afterwards. Images that are already there are kept.
+The app does not contain firmware. **Get** gets the firmware of the iPhones and iPads from Apple, see below. The three images of iPhone OS 2.1.1 came from the [release of the qemu-ios project](https://github.com/devos50/qemu-ios/releases/tag/n72ap_v1). Images that are already there are kept.
 
 ## Starting another device
 
@@ -52,7 +52,7 @@ QEMU cannot be initialized twice, as it never releases all that it has. So both 
 
 ## Devices and versions
 
-The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touch 2G, with Cydia, 8 GB and current certificates. Most of this file is about that one. The other is [the emulator](https://github.com/samhenrigold/qemu-ios) of [Light Touch](https://github.com/samhenrigold/LightTouchMac) by Sam Henri Gold. It runs everything else on the **iOS Versions** page: from the original iPhone and iPod touch with iPhone OS 1 to the iPhone 4, the iPod touch 4G and the iPad, and iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 on the iPhone 5.
+The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touch 2G, with Cydia, 8 GB and current certificates. Much of this file is about that one. The app does not offer the iPod touches any more, but those that someone already has still work, and stay on the Home page until they get deleted. The other is [the emulator](https://github.com/samhenrigold/qemu-ios) of [Light Touch](https://github.com/samhenrigold/LightTouchMac) by Sam Henri Gold. It runs everything else on the **iOS Versions** page: from the first iPhone with iPhone OS 1.0 to 1.1.4 to the iPhone 3GS, the iPhone 4 and the iPad, and iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 on the iPhone 5.
 
 **Get** downloads the firmware from Apple, checks it, and turns it into a device on the iPhone itself, with Light Touch's converter. Where Apple does not offer a version, **Open** takes the file from you. Versions from 4.0 start once during that, to create the keys for their data, so they need JIT then. An iPhone runs all devices but the iPad, which needs an iPad.
 
@@ -67,6 +67,14 @@ The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touc
 | `guest/make-catalog.py`, `guest/make-device-list.py` | Make the app's catalogs from Light Touch's, and `guest/more-firmware.json` for iOS 8 to 10 |
 
 Versions marked **TESTED** were set up and started that way on Linux. Light Touch runs the others marked **NEW**, but nobody tried them with this app.
+
+## Files and apps
+
+The folder button next to a device, and the one above the screen of a running iPhone 5, open the page with its apps and its file system. Files and folders can be opened, changed, added, saved to this iPhone, renamed and deleted, and their permissions changed. The same page installs apps from `.ipa` files and removes them again.
+
+The devices up to the iPhone 4 and the iPad have to be shut down for that, as the app then changes their disk itself (`Sources/DiskAccess.swift`, and the converter's own code for the file system). The iPhone 5 has to run, and a small program in it does the work (`Sources/GuestAgent.swift`, `engine/lighttouch/guest`), so one that was set up before version 0.16 has to be set up again.
+
+Apps have to fit the device: they name the oldest version that they run on, and the app says so if the device is older. iPhone OS 1 only takes apps that were made for it. Apps that are still encrypted, as the App Store delivers them, are refused. Opening an imported app was tried on 4.2.1, 5.1.1 and 8.4.1. `test/app` builds the app for these tests.
 
 ## Cydia
 
@@ -98,11 +106,12 @@ Common firmware images have the DNS service turned off, so the app turns it back
 
 ## Build workflow
 
-The **Build IPA with iOS QEMU Runtime** workflow compiles the two emulators and their iOS dependencies, puts them into the app as frameworks, and packages an unsigned IPA. **Take pictures of the app** builds the same pages for the simulator, with `test/ui` in place of the emulators, and takes pictures of them. It also starts the JIT helper there, with a debugger that only pretends.
+The **Build IPA with iOS QEMU Runtime** workflow compiles the two emulators and their iOS dependencies, puts them into the app as frameworks, and packages an unsigned IPA. **Test the app in the simulator** builds the same pages for the simulator, with `test/ui` in place of the emulators, tries them and takes pictures of them. It also starts the JIT helper there, with a debugger that only pretends.
 
 ## Current limitations
 
-- Storage, secure connections, Cydia and the other iOS versions have been tested with the headless Linux build, not on a device yet.
+- Most versions were tested with the headless Linux build, and only some of them on a real iPhone.
+- iPhone OS 1.1.4 sometimes stops at the Apple logo if the iPhone is busy at that moment. Starting it again helps.
 - Devices from before version 0.7 of the app have to be set up again for Cydia and the current certificates, and those with iOS 9 from before 0.10.1 for the packages of Cydia.
 - iOS 7 is new and only 7.1.2 has been tested. Its first start takes a few minutes, and it reacts slowly for the first two or three minutes after every start, while it does its own work in the background. Its Bluetooth is off.
 - The status bar still says iPod or iPad instead of QEMU on iPhone OS 2.1.1, and on those devices from iOS 4.2.

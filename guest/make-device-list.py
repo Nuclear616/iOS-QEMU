@@ -26,7 +26,8 @@ NAMES = {
 # What Light Touch says about a version, and what the app calls it
 STATUS = {"available": "runs", "experimental": "runs", "untested": "untested", "coming_soon": "planned"}
 # These were set up and started with this app's files, see engine/lighttouch/test
-TRIED = {"n72ap-5H11a", "n18ap-7E18", "n88ap-7E18", "n45ap-4B1", "m68ap-1A543a", "k48ap-7B500",
+TRIED = {"n72ap-5H11a", "n18ap-7E18", "n88ap-7E18", "n45ap-4B1", "m68ap-1A543a", "m68ap-1C25", "m68ap-1C28",
+         "m68ap-3A109a", "m68ap-3B48b", "m68ap-4A93", "m68ap-4A102", "k48ap-7B500",
          "n81ap-9B206", "n81ap-10B500", "n72ap-8C148", "n90ap-10B329", "n90ap-11D257",
          "n42ap-12A365", "n42ap-12D508", "n42ap-12H321", "n42ap-13A344", "n42ap-13B143", "n42ap-13D15", "n42ap-13G36", "n42ap-14G61"}
 
@@ -65,7 +66,7 @@ def main(catalog_path, output_path):
             if setup(entry):
                 version |= {"id": entry["id"], "setup": setup(entry), "size": entry["source"]["bytes"]}
             if entry["id"] in TRIED:
-                version["tried"] = True
+                version |= {"status": "runs", "tried": True}
             versions.append(version)
         devices.append({"board": board, "name": name, "versions": versions})
     with open(output_path, "w") as file:

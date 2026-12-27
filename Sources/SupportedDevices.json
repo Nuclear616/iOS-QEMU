@@ -15,50 +15,56 @@
    {
     "version": "1.0.1",
     "build": "1C25",
-    "status": "untested",
+    "status": "runs",
     "id": "m68ap-1C25",
     "setup": "download",
-    "size": 95627958
+    "size": 95627958,
+    "tried": true
    },
    {
     "version": "1.0.2",
     "build": "1C28",
-    "status": "untested",
+    "status": "runs",
     "id": "m68ap-1C28",
     "setup": "download",
-    "size": 95627324
+    "size": 95627324,
+    "tried": true
    },
    {
     "version": "1.1.1",
     "build": "3A109a",
-    "status": "untested",
+    "status": "runs",
     "id": "m68ap-3A109a",
     "setup": "download",
-    "size": 159668150
+    "size": 159668150,
+    "tried": true
    },
    {
     "version": "1.1.2",
     "build": "3B48b",
-    "status": "untested",
+    "status": "runs",
     "id": "m68ap-3B48b",
     "setup": "download",
-    "size": 167927501
+    "size": 167927501,
+    "tried": true
    },
    {
     "version": "1.1.3",
     "build": "4A93",
-    "status": "untested",
+    "status": "runs",
     "id": "m68ap-4A93",
     "setup": "download",
-    "size": 169950551
+    "size": 169950551,
+    "tried": true
    },
    {
     "version": "1.1.4",
     "build": "4A102",
-    "status": "untested",
+    "status": "runs",
     "id": "m68ap-4A102",
     "setup": "download",
-    "size": 169946442
+    "size": 169946442,
+    "tried": true
    },
    {
     "version": "2.0",
