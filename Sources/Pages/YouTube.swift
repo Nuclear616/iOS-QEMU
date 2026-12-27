@@ -60,7 +60,7 @@ actor YouTube {
         guard query("start-index").flatMap({ Int($0) }) ?? 1 == 1 else { return Self.xml(Self.feed("", [])) }
         switch (feed.first, feed.count) {
         case ("standardfeeds", 2...):
-            return Self.xml(Self.feed(feed.last!, await videos(Self.pages(for: feed.last!))))
+            return Self.xml(Self.feed(feed.last!, await videos(Self.pages(for: feed.last!, time: query("time")))))
         case ("videos", 1):
             guard let text = query("vq", "q") else { return Self.xml(Self.feed("", [])) }
             return Self.xml(Self.feed(text, await videos([Self.search(text)])))
@@ -74,7 +74,8 @@ actor YouTube {
         case ("users", 3) where feed[2] == "uploads":
             let channel = known.values.first { Self.name(of: $0) == feed[1] }?.channel ?? ""
             let page = channel.hasPrefix("/") ? Self.website(channel + "/videos") : Self.search(feed[1])
-            return Self.xml(Self.feed(feed[1], await videos([page])))
+            // The page of a channel doesn't repeat its name.
+            return Self.xml(Self.feed(feed[1], await videos([page], from: (feed[1], channel))))
         default:
             // No comments, for example
             return Self.xml(Self.feed("", []))
@@ -96,23 +97,32 @@ actor YouTube {
     static func search(_ text: String) -> URL { website("/results", ["search_query": text]) }
 
     /// There are no such lists any more. These come close.
-    static func pages(for list: String) -> [URL] {
+    static func pages(for list: String, time: String?) -> [URL] {
         switch list {
         case "most_viewed", "most_popular":
-            return [search("most viewed videos this week")]
+            // A search has filters: sorted by the views, only videos, and from when they are.
+            let filter = ["today": "CAMSBAgCEAE=", "this_month": "CAMSBAgEEAE=", "all_time": "CAMSAhAB"]
+            return [website("/results", ["search_query": "video", "sp": filter[time ?? ""] ?? "CAMSBAgDEAE="]),
+                    search("most viewed videos this week")]
         case "top_rated", "top_favorites":
             return [search("best videos this week")]
         default:
-            return [search("trending videos today")]
+            // The music videos that YouTube has in its charts
+            return [website("/playlist", ["list": "PL4fGSI1pDJn6O1LS0XSdF3RyO0Rq_LDeI"]), search("trending videos today")]
         }
     }
 
     /// What there is on the first of the pages that has any
-    private func videos(_ pages: [URL]) async -> [Video] {
+    private func videos(_ pages: [URL], from channel: (name: String, address: String)? = nil) async -> [Video] {
         for url in pages {
             if let list = lists[url], list.until > Date() { return list.videos }
-            let videos = await read(url)
+            var videos = await read(url)
             guard !videos.isEmpty else { continue }
+            if let channel {
+                for index in videos.indices where videos[index].author.isEmpty {
+                    (videos[index].author, videos[index].channel) = channel
+                }
+            }
             if lists.count > 50 { lists = [:] }
             lists[url] = (videos, Date() + Self.fresh)
             for video in videos { known[video.id] = video }
@@ -180,7 +190,8 @@ actor YouTube {
     }
 
     private static func entry(_ video: Video, isAlone: Bool) -> String {
-        let title = PageServer.escaped(video.title), seconds = seconds(video.length), date = date(published(video.age))
+        let title = PageServer.escaped(video.title), author = PageServer.escaped(name(of: video))
+        let seconds = seconds(video.length), date = date(published(video.age))
         let here = "http://\(server)/feeds/videos/\(video.id)", there = "http://www.youtube.com/watch?v=\(video.id)"
         func content(_ format: Int, _ kind: String, _ more: String) -> String {
             "<media:content url='http://\(server)/ios-qemu/\(video.id).mp4' type='\(kind)' medium='video'\(more)"
@@ -190,8 +201,8 @@ actor YouTube {
             + "<category scheme='http://schemas.google.com/g/2005#kind' term='http://gdata.youtube.com/schemas/2007#video'/>"
             + "<title type='text'>\(title)</title><content type='text'></content>"
             + "<link rel='alternate' type='text/html' href='\(there)'/><link rel='self' type='application/atom+xml' href='\(here)'/>"
-            + "<author><name>\(PageServer.escaped(name(of: video)))</name></author>"
-            + "<media:group><media:title type='plain'>\(title)</media:title><media:description type='plain'></media:description>"
+            + "<author><name>\(author)</name></author><media:group>"
+            + "<media:credit role='uploader' scheme='urn:youtube'>\(author)</media:credit><media:title type='plain'>\(title)</media:title><media:description type='plain'></media:description>"
             + "<media:keywords></media:keywords><yt:duration seconds='\(seconds)'/>"
             + content(3, "video/mp4", " isDefault='true'") + content(2, "video/3gpp", "") + content(8, "video/mp4", "")
             + "<media:thumbnail url='http://\(server)/ios-qemu/\(video.id).jpg' height='270' width='360' time='00:00:01'/>"
@@ -216,13 +227,13 @@ actor YouTube {
         return Int((Double(digits.replacingOccurrences(of: ",", with: "")) ?? 0) * factor)
     }
 
-    /// 3 years ago
+    /// 3 years ago, or 3y ago
     static func published(_ age: String) -> Date {
-        let words = age.lowercased().split(separator: " ")
-        guard let index = words.firstIndex(where: { Int($0) != nil }), index + 1 < words.count, let count = Double(words[index])
-        else { return Date() }
-        let units = ["minute": 60.0, "hour": 3600, "day": 86400, "week": 604_800, "month": 2_629_800, "year": 31_557_600]
-        return Date() - count * (units.first { words[index + 1].hasPrefix($0.key) }?.value ?? 1)
+        let text = age.lowercased().drop { !$0.isNumber }, digits = text.prefix { $0.isNumber }
+        let unit = text.dropFirst(digits.count).drop { $0 == " " }
+        // A month comes before a minute.
+        let units = [("mo", 2_629_800.0), ("m", 60), ("h", 3600), ("d", 86400), ("w", 604_800), ("y", 31_557_600)]
+        return Date() - (Double(digits) ?? 0) * (units.first { unit.hasPrefix($0.0) }?.1 ?? 1)
     }
 
     private static func date(_ date: Date) -> String {

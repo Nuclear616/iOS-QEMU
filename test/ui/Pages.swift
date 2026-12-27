@@ -119,6 +119,7 @@ private func list(_ address: String) {
         }
         let videos = await YouTube(script: script, clip: Data(), getPicture: { _ in nil }, makePage: page).read(URL(string: address)!)
         print("PAGES_TEST \(address): \(videos.count) videos, " + videos.prefix(5).map(\.title).joined(separator: " | "))
+        if let video = videos.first { print("PAGES_TEST    \(video)") }
         done.signal()
     }
     done.wait()

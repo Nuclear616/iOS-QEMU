@@ -1409,7 +1409,7 @@
          // install_web_proxy: the PAC, and the Wi-Fi service on the system volume's /private/var
          if opt["web_proxy"] ?? true {
              try c.fit.check(FitCheck.webProxy(fw), required: false, outcome: "kept: the PAC is unused")
-@@ -511,10 +525,24 @@
+@@ -511,10 +525,25 @@
              owners += try SystemEdits.installPAC(v, dirs: [sc]).map { (UInt32(0), $0) }
              try SystemEdits.seedPlist(v, sc + "/preferences.plist", SystemEdits.wifiProxyPrefs)
              owners.append((0, sc + "/preferences.plist"))
@@ -1431,10 +1431,11 @@
 +            owners.append((0, ark))
 +        }
 +        owners += try DeviceIdentity.seed(v, in: "private/var/root/Library/Lockdown").map { (0, $0) }
++        if major >= 3 { owners += try DeviceIdentity.installHelper(v, helpers: helpers, arch: arch).map { (0, $0) } }
          // mkpkg.seed: the loader and the seed package; it_boot loads the package's jobs (com.qemu.it-agent), so
          // the baked copies it provides are removed. Owners after it, for only what is left.
          // On 2.x and 3.0 the package carries only the GL front end's hook.
-@@ -548,6 +576,14 @@
+@@ -548,6 +577,14 @@
  
      /// One Fit for the iPod's baked guest tools: each proven with FitCheck.loads (sbdlicon only if the helpers have it).
      static func guestToolsFit(_ fw: FitCheck.Firmware, helpers: URL) throws -> FitCheck.Fit {
@@ -2024,8 +2025,8 @@
 +        return [ark] + files.map(\.0)
 +    }
 +
-+    /// lockdownd of iOS 5 forgets it with each start, so a job of launchd tells it again. Gives the files, which have
-+    /// to belong to root.
++    /// lockdownd forgets it with each start, at least from iOS 4.2.1 on, so a job of launchd tells it again. Gives the
++    /// files, which have to belong to root.
 +    static func installHelper(_ v: any VolumeFiles, helpers: URL, arch: String) throws -> [String] {
 +        let program = "usr/libexec/it_identity", file = "usr/local/share/qemu/device-certificate.pem"
 +        let jobFile = SystemEdits.daemons + "/com.qemu.it-identity.plist"

@@ -21,7 +21,9 @@ function add(id, title, author, node, texts) {
 function look(node) {
     if (!node || typeof node !== 'object') return;
     if (typeof node.videoId === 'string' && (node.title || node.headline) && node.lengthText) {
-        const texts = [node.viewCountText, node.shortViewCountText, node.publishedTimeText].map(text);
+        // In a playlist, both are in one text.
+        const texts = [node.viewCountText, node.shortViewCountText, node.publishedTimeText].map(text)
+            .concat(text(node.videoInfo).split(/ [•·] /));
         add(node.videoId, text(node.headline || node.title),
             text(node.ownerText || node.longBylineText || node.shortBylineText), node, texts);
     } else if (node.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO') {
