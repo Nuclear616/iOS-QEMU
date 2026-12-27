@@ -591,6 +591,619 @@
              } catch { failure.error = error }  // EPIPE when body stopped reading: body's error wins below
              try? w.close()
              done.signal()
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/AppPackage.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/AppPackage.swift
+@@ -0,0 +1,193 @@
++// AppPackage: an app from an .ipa file, and what it takes to put it on a stopped device's disk.
++//
++//   let app = try AppPackage(file)
++//   if let problem = app.problem(version: "4.2.1", board: board) { ... }
++//   try app.install(on: disk, version: "4.2.1")
++//
++// The device's installer isn't there to ask, so this does what it leaves behind: a folder for the app and its
++// documents. The list that the installer keeps of the apps goes, and it makes a new one when the device starts.
++
++import Foundation
++import HostRuntime
++import ZipArchive
++
++public struct AppPackage: @unchecked Sendable {
++    public let name: String, bundleID: String, version: String?
++    /// The oldest iOS version that it says it runs on
++    public let minimumVersion: String?
++    private let archive: Archive
++    /// Payload/<name>.app/, with the names inside of it
++    private let files: [(path: String, entry: Archive.Entry)]
++    private let folder: String, executable: String
++    private let slices: [AppBinary.Slice]?
++
++    public init(_ file: URL) throws {
++        guard let archive = try? Archive(url: file, accessMode: .read) else {
++            throw DeviceDisk.Failure("“\(file.lastPathComponent)” is not an IPA file, or it is damaged.")
++        }
++        self.archive = archive
++        // Payload/<name>.app/Info.plist, which some archives spell with ./ in front
++        func parts(_ entry: Archive.Entry) -> [String] { entry.path.split(separator: "/").map(String.init).filter { $0 != "." } }
++        guard let info = archive.first(where: {
++            let path = parts($0)
++            return path.count == 3 && path[0] == "Payload" && path[1].hasSuffix(".app") && path[2] == "Info.plist"
++        }), let plist = try? PropertyListSerialization.propertyList(from: Self.data(info, in: archive), format: nil)
++            as? [String: Any]
++        else { throw DeviceDisk.Failure("There is no app for iOS in “\(file.lastPathComponent)”.") }
++        folder = parts(info)[1]
++        let top = ["Payload", folder]
++        var files: [(path: String, entry: Archive.Entry)] = []
++        for entry in archive {
++            let path = parts(entry)
++            guard path.starts(with: top), path.count > 2 else { continue }
++            guard !path.contains("..") else {
++                throw DeviceDisk.Failure("“\(file.lastPathComponent)” has files with names that lead out of the app.")
++            }
++            files.append((path.dropFirst(2).joined(separator: "/"), entry))
++        }
++        self.files = files
++        guard let bundleID = plist["CFBundleIdentifier"] as? String, !bundleID.isEmpty,
++            let executable = plist["CFBundleExecutable"] as? String,
++            let binary = files.first(where: { $0.path == executable })
++        else { throw DeviceDisk.Failure("The app in “\(file.lastPathComponent)” is incomplete.") }
++        self.bundleID = bundleID
++        self.executable = executable
++        name = [plist["CFBundleDisplayName"], plist["CFBundleName"]].lazy.compactMap { $0 as? String }
++            .first { !$0.isEmpty } ?? String(folder.dropLast(4))
++        version = plist["CFBundleShortVersionString"] as? String ?? plist["CFBundleVersion"] as? String
++        minimumVersion = plist["MinimumOSVersion"] as? String
++        slices = AppBinary.slices(try Self.data(binary.entry, in: archive))
++    }
++
++    private static func data(_ entry: Archive.Entry, in archive: Archive) throws -> Data {
++        var data = Data()
++        try archive.extract(entry) { data.append($0) }
++        return data
++    }
++
++    /// The bytes that the app takes
++    public var size: UInt64 { files.reduce(0) { $0 + $1.entry.uncompressedSize } }
++
++    /// Why the app can't run on this device, or nil.
++    public func problem(version: String, board: HostRuntime.Board) -> String? {
++        if let minimumVersion, minimumVersion.compare(version, options: .numeric) == .orderedDescending {
++            return "“\(name)” needs iOS \(minimumVersion) or later, and this device has \(version)."
++        }
++        if version.hasPrefix("1."), minimumVersion != nil {
++            return "“\(name)” was made for iPhone OS 2 or later."
++        }
++        guard let slices else { return "“\(name)” has no program that this device can run." }
++        return AppBinary.problem(slices, soc: board.soc, name: name)?
++            .replacingOccurrences(of: "open in Light Touch", with: "be opened here")
++    }
++
++    /// Where version 1 has all apps, and later ones those from the store
++    static func appsFolder(version: String) -> String {
++        version.hasPrefix("1.") ? "/Applications" : "/private/var/mobile/Applications"
++    }
++
++    /// Installs the app, or replaces an older version of it and leaves its documents.
++    public func install(on disk: DeviceDisk, version: String, progress: (Double) -> Void = { _ in }) throws {
++        let apps = Self.appsFolder(version: version)
++        let isVersion1 = version.hasPrefix("1.")
++        if try disk.item(at: apps) == nil { try disk.makeFolder(apps) }
++        // Blocks are up to 8 KB large, and part of the last one of each file is left empty.
++        let needed = size + UInt64(files.count) * 8192
++        guard try disk.freeSpace(at: apps) > Int(needed) + 8 << 20 else {
++            throw DeviceDisk.Failure("There is not enough space for “\(name)” on this device.")
++        }
++        let container: String
++        if isVersion1 {
++            container = apps
++            try disk.remove(apps + "/" + folder)
++        } else if let old = try Self.apps(on: disk, version: version).first(where: { $0.bundleID == bundleID }) {
++            container = (old.path as NSString).deletingLastPathComponent
++            try disk.remove(old.path)
++        } else {
++            container = apps + "/" + UUID().uuidString
++            for name in ["", "/Documents", "/Library", "/Library/Caches", "/Library/Preferences", "/tmp"] {
++                try disk.makeFolder(container + name)
++            }
++        }
++        let app = container + "/" + folder
++        try disk.makeFolder(app)
++        var made: Set<String> = [""]
++        func makeFolders(_ path: String) throws {
++            guard !made.contains(path) else { return }
++            try makeFolders((path as NSString).deletingLastPathComponent)
++            if try disk.item(at: app + "/" + path) == nil { try disk.makeFolder(app + "/" + path) }
++            made.insert(path)
++        }
++        var done: UInt64 = 0
++        for (path, entry) in files {
++            if entry.type == .directory {
++                try makeFolders(path)
++                continue
++            }
++            try makeFolders((path as NSString).deletingLastPathComponent)
++            let data = try Self.data(entry, in: archive)
++            if entry.type == .symlink {
++                try disk.makeLink(app + "/" + path, to: String(decoding: data, as: UTF8.self))
++            } else {
++                // Archives made on Windows have no permissions, and the app's program needs them.
++                let runs = path == executable || entry.posixPermissions & 0o111 != 0
++                try disk.write(data, to: app + "/" + path, mode: runs ? 0o755 : 0o644)
++            }
++            done += entry.uncompressedSize
++            progress(Double(done) / Double(max(size, 1)))
++        }
++        try Self.forgetApps(on: disk)
++    }
++
++    public struct Installed: Sendable, Equatable, Identifiable {
++        public let name: String, bundleID: String, version: String?
++        /// The folder of the app itself
++        public let path: String
++        public var id: String { path }
++
++        /// From the Info.plist of the app
++        public init?(path: String, info data: Data) {
++            guard let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
++                let bundleID = info["CFBundleIdentifier"] as? String
++            else { return nil }
++            let file = (path as NSString).lastPathComponent
++            self.path = path
++            self.bundleID = bundleID
++            name = info["CFBundleDisplayName"] as? String ?? info["CFBundleName"] as? String ?? String(file.dropLast(4))
++            version = info["CFBundleShortVersionString"] as? String ?? info["CFBundleVersion"] as? String
++        }
++    }
++
++    /// The apps that were installed, not those that came with the device. On version 1, they are all in one place.
++    public static func apps(on disk: DeviceDisk, version: String) throws -> [Installed] {
++        let folder = appsFolder(version: version)
++        guard try disk.item(at: folder) != nil else { return [] }
++        var folders = [folder]
++        if !version.hasPrefix("1.") { folders = try disk.contents(of: folder).filter { $0.kind == .folder }.map(\.path) }
++        return try folders.flatMap { try disk.contents(of: $0) }
++            .filter { $0.kind == .folder && $0.name.hasSuffix(".app") }
++            .compactMap { app in
++                guard let data = try? disk.read(app.path + "/Info.plist"), let app = Installed(path: app.path, info: data),
++                    !version.hasPrefix("1.") || !app.bundleID.hasPrefix("com.apple.")
++                else { return nil }
++                return app
++            }
++    }
++
++    /// Removes an app with its documents.
++    public static func uninstall(_ app: Installed, from disk: DeviceDisk, version: String) throws {
++        let container = (app.path as NSString).deletingLastPathComponent
++        try disk.remove(version.hasPrefix("1.") ? app.path : container)
++        try forgetApps(on: disk)
++    }
++
++    /// Has the device look for its apps again when it starts.
++    static func forgetApps(on disk: DeviceDisk) throws {
++        let caches = "/private/var/mobile/Library/Caches"
++        guard try disk.item(at: caches) != nil else { return }
++        for item in try disk.contents(of: caches)
++        where item.name == "com.apple.mobile.installation.plist" || item.name.hasPrefix("com.apple.LaunchServices-") {
++            try disk.remove(item.path)
++        }
++    }
++}
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/DeviceDisk.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/DeviceDisk.swift
+@@ -0,0 +1,294 @@
++// DeviceDisk: the files of a stopped device as the device sees them, to look at and to change without starting it.
++//
++//   let disk = try DeviceDisk(base: base, changes: changes, work: folder)
++//   for item in try disk.contents(of: "/var/mobile") { ... }
++//   try disk.write(data, to: "/etc/hosts")
++//   try disk.save()                                   // until then, the device is as it was
++//
++// The volumes are taken out of the flash into images in `work`. The images are edited, and saving lays them out as a
++// new flash that takes the place of the one in `changes`. The first iPhone's and iPod touch's flash is a log that only
++// their FTL can write anew, so there the changed pages are written over the ones they were read from, in a copy.
++
++import Foundation
++import HostRuntime
++
++public final class DeviceDisk {
++    public struct Item: Sendable, Equatable, Identifiable {
++        /// From the root, with no link in it but the item itself
++        public let path: String
++        public let kind: VolumeItem.Kind
++        public let size: UInt64
++        public let modified: Date
++        public let uid: UInt32, gid: UInt32, mode: UInt16
++        /// Where a link leads, as it says
++        public let destination: String?
++        public var id: String { path }
++        public var name: String { (path as NSString).lastPathComponent }
++
++        public init(
++            path: String, kind: VolumeItem.Kind, size: UInt64, modified: Date, uid: UInt32, gid: UInt32, mode: UInt16,
++            destination: String?
++        ) {
++            (self.path, self.kind, self.size, self.modified) = (path, kind, size, modified)
++            (self.uid, self.gid, self.mode, self.destination) = (uid, gid, mode, destination)
++        }
++    }
++
++    public struct Failure: LocalizedError {
++        public let errorDescription: String?
++        init(_ text: String) { errorDescription = text }
++    }
++
++    static let dataFolder = "private/var"
++
++    private let base: URL, changes: URL, work: URL
++    private let board: VolumeRebuild.Board
++    private let system: HFSPlusWriter
++    private let data: HFSPlusWriter?
++    public private(set) var hasChanges = false
++
++    /// The iPhone 5 encrypts its data with keys that only it has.
++    public static func canOpen(base: URL) -> Bool {
++        (try? DeviceLock.read(base: base))?.board != "n42ap"
++    }
++
++    /// Opens the disk of the device in the folder at `base`, with what it saved in `changes`. The files in `work`, a
++    /// folder that is created, are needed until the end, and take as much space as those on the disk.
++    public init(base: URL, changes: URL, work: URL) throws {
++        guard Self.canOpen(base: base) else {
++            throw Failure("This device encrypts its data, so its files can only be changed while it runs.")
++        }
++        self.base = base
++        self.changes = changes
++        self.work = work
++        let nand = base.appendingPathComponent("nand", isDirectory: true)
++        board = try VolumeRebuild.board(of: nand)
++        try Self.finishSaving(changes: changes)
++        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
++        if board == .legacy {
++            try FileManager.default.createDirectory(at: changes, withIntermediateDirectories: true)
++            try N45FTL.repair(nand: PreparedDeviceBoot.liveNAND(base: nand, overlay: changes))
++        }
++        var writers: [String: HFSPlusWriter] = [:]
++        for volume in try VolumeRebuild.rebuild(base: nand, overlay: changes, into: work) {
++            try HFSPlusJournal.replay(volume.image)
++            let writer = try HFSPlusWriter(volume.image)
++            if try HFSPlusVolume(volume.image).journal() == nil { try writer.recover() }
++            writer.date = UInt32(clamping: Int64(Date().timeIntervalSince1970 + HFSPlusWriter.hfsEpoch))
++            writers[volume.name] = writer
++        }
++        guard let system = writers["system"] else { throw Failure("The disk of this device can’t be read.") }
++        self.system = system
++        data = writers["data"]
++    }
++
++    // MARK: Reading
++
++    /// The volume that has the item at `path` (no link on the way), and its path there
++    private func volume(of path: String) -> (HFSPlusWriter, String) {
++        let path = path.split(separator: "/").joined(separator: "/")
++        guard let data, path == Self.dataFolder || path.hasPrefix(Self.dataFolder + "/") else { return (system, path) }
++        return (data, String(path.dropFirst(Self.dataFolder.count + 1)))
++    }
++
++    private func plainItem(at path: String) throws -> Item? {
++        let (volume, inside) = volume(of: path)
++        guard let item = try volume.item(at: inside) else { return nil }
++        return Item(
++            path: path.isEmpty ? "/" : path, kind: item.kind, size: item.size, modified: item.modified, uid: item.uid,
++            gid: item.gid, mode: item.mode & 0o7777,
++            destination: item.kind == .symlink ? try volume.destinationOfSymlink(at: inside) : nil)
++    }
++
++    /// `path` from the root without the links on the way, and without the last one if `followsLast`. The item itself
++    /// need not exist, only the folder it is in.
++    public func resolve(_ path: String, followsLast: Bool = true) throws -> String {
++        var done: [Substring] = []
++        var left = path.split(separator: "/")[...]
++        var links = 0
++        while let part = left.popFirst() {
++            if part == "." { continue }
++            if part == ".." {
++                _ = done.popLast()
++                continue
++            }
++            let place = "/" + (done + [part]).joined(separator: "/")
++            guard let item = try plainItem(at: place) else {
++                guard left.isEmpty else { throw Failure("There is no folder “\(place)” on this device.") }
++                return place
++            }
++            guard let destination = item.destination, followsLast || !left.isEmpty else {
++                guard left.isEmpty || item.kind == .folder else { throw Failure("“\(place)” is not a folder.") }
++                done.append(part)
++                continue
++            }
++            links += 1
++            guard links <= 32 else { throw Failure("The link “\(path)” leads to itself.") }
++            if destination.hasPrefix("/") { done = [] }
++            left = (destination.split(separator: "/").map { Substring(String($0)) } + left)[...]
++        }
++        return "/" + done.joined(separator: "/")
++    }
++
++    /// What is at `path`, or nil. With `followsLast`, what a link there leads to.
++    public func item(at path: String, followsLast: Bool = false) throws -> Item? {
++        try plainItem(at: resolve(path, followsLast: followsLast))
++    }
++
++    /// The items in the folder at `path`, sorted by name.
++    public func contents(of path: String) throws -> [Item] {
++        let folder = try resolve(path)
++        let (volume, inside) = volume(of: folder)
++        return try volume.contentsOfDirectory(at: inside)
++            .compactMap { try plainItem(at: (folder == "/" ? "/" : folder + "/") + $0) }
++            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
++    }
++
++    public func read(_ path: String) throws -> Data {
++        let (volume, inside) = volume(of: try resolve(path))
++        return try volume.contents(at: inside)
++    }
++
++    /// The space left for what is written to `path`
++    public func freeSpace(at path: String) throws -> Int { volume(of: try resolve(path)).0.freeSpace }
++
++    // MARK: Changing
++
++    /// The volume, the path there, and the owner that something new in that folder gets
++    private func target(_ path: String, followsLast: Bool) throws -> (HFSPlusWriter, String) {
++        let place = try resolve(path, followsLast: followsLast)
++        let parent = (place as NSString).deletingLastPathComponent
++        guard place != "/", let folder = try plainItem(at: parent), folder.kind == .folder else {
++            throw Failure("There is no folder “\(parent)” on this device.")
++        }
++        let (volume, inside) = volume(of: place)
++        guard !inside.isEmpty else { throw Failure("“\(place)” can’t be changed.") }
++        volume.owner = (folder.uid, folder.gid)
++        hasChanges = true
++        return (volume, inside)
++    }
++
++    /// Writes a file. An existing one keeps its owner and permissions, a new one takes the owner of the folder.
++    public func write(_ data: Data, to path: String, mode: UInt16? = nil) throws {
++        let (volume, inside) = try target(path, followsLast: true)
++        let isNew = try volume.item(at: inside) == nil
++        try volume.put(data, at: inside, mode: mode ?? (isNew ? 0o644 : nil))
++    }
++
++    public func write(contentsOf file: URL, to path: String, mode: UInt16? = nil) throws {
++        let (volume, inside) = try target(path, followsLast: true)
++        let isNew = try volume.item(at: inside) == nil
++        try volume.put(contentsOf: file, at: inside, mode: mode ?? (isNew ? 0o644 : nil))
++    }
++
++    public func makeFolder(_ path: String, mode: UInt16 = 0o755) throws {
++        let (volume, inside) = try target(path, followsLast: true)
++        guard try volume.item(at: inside) == nil else { throw Failure("There already is “\(path)” on this device.") }
++        try volume.makeDirectory(inside, mode: mode)
++    }
++
++    public func makeLink(_ path: String, to destination: String) throws {
++        let (volume, inside) = try target(path, followsLast: false)
++        try volume.makeSymlink(inside, to: destination)
++    }
++
++    /// Removes the item, a folder with all in it, and a link without what it leads to.
++    public func remove(_ path: String) throws {
++        let (volume, inside) = try target(path, followsLast: false)
++        try volume.remove(inside)
++    }
++
++    public func rename(_ path: String, to name: String) throws {
++        guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else {
++            throw Failure("A file can’t have the name “\(name)”.")
++        }
++        let (volume, inside) = try target(path, followsLast: false)
++        let folder = (inside as NSString).deletingLastPathComponent
++        let new = folder.isEmpty ? name : folder + "/" + name
++        guard new != inside else { return }
++        guard try volume.item(at: new) == nil else { throw Failure("There already is “\(name)” in this folder.") }
++        try volume.rename(inside, to: new)
++    }
++
++    public func setAttributes(_ path: String, uid: UInt32? = nil, gid: UInt32? = nil, mode: UInt16? = nil) throws {
++        let (volume, inside) = try target(path, followsLast: false)
++        try volume.setAttributes(inside, uid: uid, gid: gid, mode: mode)
++    }
++
++    // MARK: Saving
++
++    /// Puts the changed volumes in the device's flash. The disk can't be used afterwards.
++    nonisolated(nonsending) public func save(log: (String) -> Void = { _ in }) async throws {
++        try system.close()
++        try data?.close()
++        guard hasChanges else { return }
++        let manager = FileManager.default
++        let nand = base.appendingPathComponent("nand", isDirectory: true)
++        let new = work.appendingPathComponent("nand", isDirectory: true)
++        switch board {
++        case .ipad:
++            try await K48NAND.rebuild(
++                store: nand, overlay: changes, system: system.url, data: data?.url, out: new, work: work, log: log)
++        case .ipod:
++            let lock = try JSONSerialization.jsonObject(
++                with: Data(contentsOf: base.appendingPathComponent(DeviceLock.fileName))) as? [String: Any]
++            guard let epoch = (lock?["derived"] as? [String: Any])?["nand_epoch"] as? Int else {
++                throw Failure("The files of this device are incomplete. Delete it and set it up again.")
++            }
++            let volume = try HFSPlusVolume(system.url)
++            let blocks = volume.totalBlocks * volume.blockSize / N72NAND.page
++            _ = try N72NAND.write(volume: system.url, blocks: blocks, epoch: epoch, out: new)
++        case .legacy: try writeLegacy(live: PreparedDeviceBoot.liveNAND(base: nand, overlay: changes), to: new)
++        }
++        try manager.createDirectory(at: changes, withIntermediateDirectories: true)
++        let live = PreparedDeviceBoot.liveNAND(overlay: changes), old = Self.replacedNAND(changes)
++        if manager.fileExists(atPath: live.path) { try manager.moveItem(at: live, to: old) }
++        defer { try? Self.finishSaving(changes: changes) }
++        try manager.moveItem(at: new, to: live)
++    }
++
++    private static func replacedNAND(_ changes: URL) -> URL {
++        changes.appendingPathComponent("replaced-nand", isDirectory: true)
++    }
++
++    /// Call this before a device starts. If the app ended while a disk was saved, there may be two flashes, or only the
++    /// one from before.
++    public static func finishSaving(changes: URL) throws {
++        let manager = FileManager.default
++        let live = PreparedDeviceBoot.liveNAND(overlay: changes), old = replacedNAND(changes)
++        guard manager.fileExists(atPath: old.path) else { return }
++        if manager.fileExists(atPath: live.path) {
++            try manager.removeItem(at: old)
++        } else {
++            try manager.moveItem(at: old, to: live)
++        }
++    }
++
++    /// A copy of the flash at `live`, with the pages of the volume that changed written where they were. The copy is
++    /// not cleaned up by the FTL, so a page that had no place yet can't be written.
++    private func writeLegacy(live: URL, to new: URL) throws {
++        let manager = FileManager.default
++        try manager.createDirectory(at: new, withIntermediateDirectories: false)
++        for name in try manager.contentsOfDirectory(atPath: live.path) {
++            try PlatformFS.cloneFile(from: live.appendingPathComponent(name), to: new.appendingPathComponent(name))
++        }
++        let store = try PageNANDImage.Store(new, writable: true)
++        let ftl = try N45FTL(base: new, overlay: nil)
++        let image = try FileHandle(forReadingFrom: system.url)
++        defer { try? image.close() }
++        let page = N45NAND.page
++        var lpn = N45NAND.firstLBA
++        while let chunk = try image.read(upToCount: page), !chunk.isEmpty {
++            let content = [UInt8](chunk) + [UInt8](repeating: 0, count: page - chunk.count)
++            let old = ftl.read(lpn: lpn)
++            if content != old?.data ?? [UInt8](repeating: 0, count: page) {
++                guard let place = ftl.location(lpn: lpn) else {
++                    throw Failure("The disk of this device is too full for this change.")
++                }
++                try store.write(place, content + (old?.spare ?? N45NAND.dataSpare(lpn)))
++            }
++            lpn += 1
++        }
++        try store.sync()
++    }
++}
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/HFSPlusJournal.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/HFSPlusJournal.swift
+@@ -0,0 +1,117 @@
++// HFSPlusJournal: what the kernel does with a journal before it mounts a volume that was not unmounted, so that
++// HFSPlusWriter can edit the disk of a device that was just switched off.
++//
++// The journal (XNU's vfs_journal.h) is a ring. Its header has the offsets of the first transaction that may not have
++// reached its place, and of the end of the last one. A transaction is a run of lists: a header with the number and
++// size of each block, then their content. The numbers count units of the journal's header size. Later kernels write the
++// header rarely, and number the transactions, so valid ones with the next number may follow the end.
++
++import Foundation
++
++public enum HFSPlusJournal {
++    /// The checksum of the journal's headers.
++    static func checksum(_ bytes: ArraySlice<UInt8>) -> UInt32 {
++        ~bytes.reduce(UInt32(0)) { ($0 << 8) ^ ($0 &+ UInt32($1)) }
++    }
++
++    /// Writes the blocks of the transactions of the volume in `image` to their places and empties its journal. Returns
++    /// how many there were; 0 for a volume without a journal, or with nothing in it.
++    @discardableResult
++    public static func replay(_ image: URL) throws -> Int {
++        guard let journal = try HFSPlusVolume(image).journal(), !journal.needsInit else { return 0 }
++        let file = try FileHandle(forUpdating: image)
++        defer { try? file.close() }
++        func read(_ offset: Int, _ count: Int) throws -> [UInt8] {
++            try file.seek(toOffset: UInt64(offset))
++            let bytes = try file.read(upToCount: count) ?? Data()
++            guard bytes.count == count else {
++                throw FirmwareError(.unsupported, "\(image.lastPathComponent): the file ends in its journal")
++            }
++            return [UInt8](bytes)
++        }
++        func damaged(_ what: String) -> FirmwareError {
++            FirmwareError(.unsupported, "\(image.lastPathComponent): the journal has \(what)")
++        }
++
++        var header = try read(journal.offset, 512)
++        guard try le32(header, 0) == 0x4A4E_4C78, try le32(header, 4) == 0x1234_5678 else {
++            throw damaged("no header")
++        }
++        let sum = try le32(header, 36)
++        let unit = Int(try le32(header, 40)), listSize = Int(try le32(header, 32))
++        let size = Int(clamping: try le64(header, 24))
++        let end = Int(clamping: try le64(header, 16))
++        var at = Int(clamping: try le64(header, 8))
++        header.replaceSubrange(36..<40, with: [0, 0, 0, 0])
++        guard checksum(header[0..<44]) == sum, [512, 1024, 2048, 4096, 8192, 16384].contains(unit),
++            (unit...(1 << 20)).contains(listSize), size <= journal.size, size > unit + listSize,
++            (unit...size).contains(at), (unit...size).contains(end)
++        else { throw damaged("a damaged header") }
++
++        /// `offset` after `count` bytes, past the header where the ring starts again
++        func after(_ offset: Int, _ count: Int) -> Int {
++            offset + count >= size ? unit + (offset + count - size) : offset + count
++        }
++        func ring(_ offset: Int, _ count: Int) throws -> [UInt8] {
++            let first = min(count, size - offset)
++            let bytes = try read(journal.offset + offset, first)
++            return first == count ? bytes : bytes + (try read(journal.offset + unit, count - first))
++        }
++
++        let volume = Int(try file.seekToEnd())
++        struct Place: Hashable { let offset: Int, count: Int }
++        var blocks: [Place: (turn: Int, bytes: [UInt8])] = [:]
++        var turn = 0
++        var last: UInt32 = 0
++        var isPastEnd = at == end
++        var walked = 0
++        // Past the end, a list counts only if it continues the numbers. In a journal without them, the end is the end.
++        while !(isPastEnd && last == 0), walked < size {
++            var list = try ring(at, listSize)
++            let sum = try le32(list, 8), used = Int(try le32(list, 4)), entries = Int(try le16(list, 2))
++            list.replaceSubrange(8..<12, with: [0, 0, 0, 0])
++            let number = try le32(list, 28)
++            guard checksum(list[0..<32]) == sum, last == 0 || number == 0 || number == last || number == last &+ 1 else {
++                if isPastEnd { break }
++                throw damaged("a transaction that is damaged")
++            }
++            guard (1...listSize / 16 - 1).contains(entries), (listSize...size).contains(used) else {
++                throw damaged("a transaction of a wrong size")
++            }
++            last = number
++            var data = after(at, listSize), length = listSize
++            for i in 1..<entries {
++                let block = try le64(list, 16 + 16 * i), count = Int(try le32(list, 24 + 16 * i))
++                length += count
++                guard length <= used else { throw damaged("a transaction of a wrong size") }
++                // a block that was freed again has the number -1
++                if block != .max {
++                    guard let offset = Int(exactly: block).map({ $0.multipliedReportingOverflow(by: unit) }),
++                        !offset.overflow, offset.partialValue >= 0, offset.partialValue <= volume - count
++                    else { throw damaged("a block outside of the volume") }
++                    turn += 1
++                    blocks[Place(offset: offset.partialValue, count: count)] = (turn, try ring(data, count))
++                }
++                data = after(data, count)
++            }
++            at = after(at, used)
++            walked += used
++            if at == end { isPastEnd = true }
++        }
++
++        // Blocks of different sizes may overlap, so the last one has to come last.
++        for (place, content) in blocks.sorted(by: { $0.value.turn < $1.value.turn }) {
++            try file.seek(toOffset: UInt64(place.offset))
++            try file.write(contentsOf: content.bytes)
++        }
++        for i in 0..<8 {
++            header[8 + i] = UInt8(truncatingIfNeeded: at >> (8 * i))
++            header[16 + i] = header[8 + i]
++        }
++        let new = checksum(header[0..<44])
++        for i in 0..<4 { header[36 + i] = UInt8(truncatingIfNeeded: new >> UInt32(8 * i)) }
++        try file.seek(toOffset: UInt64(journal.offset))
++        try file.write(contentsOf: header)
++        return blocks.count
++    }
++}
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/DiskImage/DiskImage.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/DiskImage/DiskImage.swift
 @@ -16,13 +16,6 @@
@@ -692,6 +1305,78 @@
 +        forgetCatalog()
 +    }
 +}
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/HFSPlus/HFSPlusWriter.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/HFSPlus/HFSPlusWriter.swift
+@@ -41,6 +41,10 @@
+     private var extents: BTreeFile
+     private var attributes: BTreeFile
+     private var closed = false
++    /// Whether the device still has to check the volume before it mounts it (recover).
++    private var needsCheck = false
++    /// The bytes in blocks that nothing uses.
++    public var freeSpace: Int { (totalBlocks - bitmap.reduce(0) { $0 + $1.nonzeroBitCount }) * blockSize }
+ 
+     static let rootID: UInt32 = 2
+     static let privateDirName = "\0\0\0\0HFS+ Private Data"
+@@ -157,6 +161,50 @@
+         POSIXFD.close(fd)
+     }
+ 
++    /// For a volume without a journal that was not unmounted: its header and its bitmap may be older than the catalog,
++    /// so the blocks in use and the next catalog ID are taken from the files, and nothing new is written over one. The
++    /// device still finds the volume not unmounted, and so checks it before it mounts it.
++    public func recover() throws {
++        guard try be32(vh, 4) & (1 << 8) == 0 else { return }
++        needsCheck = true
++        freeHint = 0
++        bitmap = [UInt8](repeating: 0, count: bitmap.count)
++        func use(_ extents: [HFSPlusVolume.Extent]) throws {
++            for e in extents where e.count > 0 {
++                guard Int(e.start) + Int(e.count) <= totalBlocks else {
++                    throw FirmwareError(.unsupported, "\(url.lastPathComponent): a file lies outside the volume")
++                }
++                mark(e, used: true)
++            }
++        }
++        /// The extents that a B-tree record has at `o`
++        func extents(_ b: [UInt8], _ o: Int) throws -> [HFSPlusVolume.Extent] {
++            try (0..<8).map { .init(start: try be32(b, o + 8 * $0), count: try be32(b, o + 4 + 8 * $0)) }
++        }
++        let ends = 1024 + 512
++        try use([
++            .init(start: 0, count: UInt32((ends + blockSize - 1) / blockSize)),
++            .init(start: UInt32(totalBlocks - max(1, 1024 / blockSize)), count: UInt32(max(1, 1024 / blockSize)))
++        ])
++        for o in [112, 192, 272, 352, 432] { try use(extents(vh, o + 16)) }
++        var next = try be32(vh, 64)
++        for r in catalog.records {
++            let type = try be16(r.value, 0)
++            guard type == Self.fileType || type == Self.folderType else { continue }
++            next = max(next, try be32(r.value, 8) &+ 1)
++            if type == Self.fileType { for o in [88, 168] { try use(extents(r.value, o + 16)) } }
++        }
++        for r in self.extents.records { try use(extents(r.value, 0)) }
++        for r in attributes.records {
++            switch try be32(r.value, 0) {
++            case 0x20: try use(extents(r.value, 8 + 16))
++            case 0x30: try use(extents(r.value, 8))
++            default: break
++            }
++        }
++        putBE32(&vh, 64, next)
++    }
++
+     // MARK: - Reading
+ 
+     public func item(at path: String) throws -> VolumeItem? {
+@@ -1099,6 +1147,7 @@
+         putBE32(&vh, 68, try be32(vh, 68) &+ 1)
+         // unmounted cleanly, not inconsistent
+         putBE32(&vh, 4, try be32(vh, 4) & ~UInt32(1 << 11) | 1 << 8)
++        if needsCheck { putBE32(&vh, 4, try be32(vh, 4) & ~UInt32(1 << 8)) }
+         try writeHeaders()
+     }
+ 
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/K48/K48Recipe.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/K48/K48Recipe.swift
 @@ -149,7 +149,7 @@
@@ -2325,7 +3010,18 @@
          let owners = try sys.owners(under: "private/var")
          let dated = try sys.normalize(after: newest, to: newest)
          log("system volume: \(n) catalog records set to root, \(dated) dated as of the IPSW's newest file")
-@@ -824,12 +848,10 @@
+@@ -535,6 +559,10 @@
+                 // iOS 8+ release installd: dyld ignores DYLD_INSERT_LIBRARIES while its empty __RESTRICT marker is
+                 // there.
+                 if major >= 8 { try edit(installd, SideloadTools.installationServiceAllowingHelper) }
++                // The dyld of 8.4 ignores it all the same, so there installd links the library, which connects itself.
++                if major == 8 {
++                    try edit(installd) { try SideloadTools.installationServiceLinking($0, library: "/" + appsyncPath) }
++                }
+             }
+             return (line, (job as NSString).lastPathComponent)
+         }
+@@ -824,12 +852,10 @@
      }
  
      /// preferences.plist: the AirPort service on en0 (the unit's own shape) carrying the proxy PAC, first.
@@ -2341,7 +3037,7 @@
      }
      /// What the /private/var skeleton gets before it becomes the data volume: the web proxy, the language, Setup finished, the data
      /// ark. Nothing for timed, dated or not: a dated machine's network answers NTP in the device's own time (qemu-ios
-@@ -848,6 +870,7 @@
+@@ -848,6 +874,7 @@
      ) throws {
          let sc = skeleton.appendingPathComponent("preferences/SystemConfiguration")
          if o.webProxy { try seedPlist(sc.appendingPathComponent("preferences.plist"), wifiProxyPrefs) }
@@ -2349,7 +3045,7 @@
          let language = try seedLanguage(
              MountedVolume(root: skeleton),
              "",
-@@ -866,6 +889,12 @@
+@@ -866,6 +893,12 @@
                  productVersion: productVersion, locationServicesEnabled: o.locationServicesEnabled,
                  a6: a6, now: o.setupFinished ?? Date())
              log("Setup Assistant: seeded as finished (iOS \(productMajor))")
@@ -2362,7 +3058,7 @@
          }
          if let dataArk {
              // 7.0 beta 1's lockdownd turns the brick state on for an ark without one and lifts it only for a valid
-@@ -873,6 +902,11 @@
+@@ -873,6 +906,11 @@
              // build says unbricked, as lockdownd's own "factoryactivation unbricks by default".
              try seedActivationArk(MountedVolume(root: skeleton), dataArk: dataArk, dated: o.dated)
          }
@@ -2374,7 +3070,7 @@
      }
  
      static func seedActivationArk(_ v: any VolumeFiles, dataArk: [String: String], dated: Bool) throws {
-@@ -929,6 +963,33 @@
+@@ -929,6 +967,33 @@
          return result
      }
  
@@ -2408,7 +3104,7 @@
      static func wifiProxyPrefs(_ d: NSMutableDictionary) {
          let svc = dict(
              dict(d, "NetworkServices"),
-@@ -1003,6 +1064,10 @@
+@@ -1003,6 +1068,10 @@
      static func mkdirs(_ url: URL) throws { try DevicePath.mkdirs(url) }
      static func permissions(_ url: URL) throws -> mode_t { try DevicePath.permissions(url) }
  
@@ -2419,7 +3115,7 @@
      /// The volume's iOS major version (SystemVersion.plist), 0 when unknown.
      static func majorVersion(_ v: any VolumeFiles) -> Int {
          let plist = v.plist(at: "System/Library/CoreServices/SystemVersion.plist")
-@@ -1047,7 +1112,7 @@
+@@ -1047,7 +1116,7 @@
      /// `keepingExisting` (tar -k): whatever is at a name already, a link included, stays as it is; only into a folder
      /// that is there does the copy go on.
      static func copyTree(_ src: URL, _ dst: URL, keepingExisting: Bool = false) throws {
@@ -2428,7 +3124,7 @@
              guard let st = try DevicePath.status(src) else { throw DevicePath.failure("copy", src, ENOENT) }
              if keepingExisting, let there = try DevicePath.kind(dst) {
                  guard there == S_IFDIR, st.st_mode & S_IFMT == S_IFDIR else { return }
-@@ -1075,7 +1140,7 @@
+@@ -1075,7 +1144,7 @@
                  try put(DevicePath.read(src), dst)
              }
              try DevicePath.setPermissions(dst, st.st_mode & 0o7777)

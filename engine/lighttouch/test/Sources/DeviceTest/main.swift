@@ -2,15 +2,18 @@
 //
 // DeviceTest setup <catalog> <id> <ipsw> <boot ROMs> <guest tools> <engine> <machines.json> <new device>
 //     Sets a device up. engine is a qemu-system-arm of Light Touch's engine, and machines.json the list of its
-//     machines as LightTouchDevice prints it. It gets Cydia from the folder JAILBREAK,
-//     and it trusts the certificate authority of the engine in the file AUTHORITY. With SETUP_ASSISTANT,
+//     machines as LightTouchDevice prints it. It gets Cydia or Installer from the folder
+//     JAILBREAK, and it trusts the certificate authority of the engine in the file AUTHORITY. With SETUP_ASSISTANT,
 //     it starts with the setup assistant.
 // DeviceTest arguments <device> <boot ROMs> <serial log> <machines.json> <root certificates> <authority>
 //     Prints the arguments to start it with, one per line.
 // DeviceTest packages <device> <boot ROMs> <engine> <serial log of the last start> <machines.json>
-//     Finishes what Cydia was asked for on iOS 8 to 10, as starting it does.
+//     Finishes what Cydia was asked for on iOS 9, as starting it does.
 // DeviceTest repair <the nand folder in a device's changes>
 //     Puts the flash of a stopped iPhone or iPod touch 1G in order, as starting it does.
+// DeviceTest disk <device> <new folder> [ls <path> | get <path> <file> | put <file> <path> | mkdir <path> | rm <path>
+//                  | mv <path> <name> | free <path> | install <ipa file> | uninstall <bundle ID> | apps]...
+//     Looks at the files of a stopped device, and changes them.
 // DeviceTest volumes <device> <new folder>
 //     Writes the volumes of a stopped device (2.0 or later) as HFS+ images, to look at its logs and files.
 
@@ -133,6 +136,46 @@ case "packages" where command.count == 6:
 case "repair" where command.count == 2:
     let start = Date()
     print(try N45FTL.repair(nand: url(1)) ? "repaired" : "nothing to do", String(format: "in %.2f s", -start.timeIntervalSinceNow))
+case "disk" where command.count >= 3:
+    let started = Date()
+    func tell(_ text: String) { print(String(format: "%6.1f s  ", Date().timeIntervalSince(started)) + text) }
+    let disk = try DeviceDisk(base: url(1).appendingPathComponent("base", isDirectory: true),
+                              changes: url(1).appendingPathComponent("changes", isDirectory: true), work: url(2))
+    tell("open")
+    guard let lock = try DeviceLock.read(base: url(1).appendingPathComponent("base", isDirectory: true)),
+          let version = lock.productVersion, let board = lock.board.flatMap(Board.init(rawValue:)) else { fatalError() }
+    var index = 3
+    func next() -> String { index += 1; return command[index - 1] }
+    while index < command.count {
+        switch next() {
+        case "ls":
+            for item in try disk.contents(of: next()) {
+                print(String(item.mode, radix: 8), item.uid, item.gid, item.size, item.modified.ISO8601Format(), item.path,
+                      item.destination.map { "-> " + $0 } ?? "")
+            }
+        case "get": try disk.read(next()).write(to: URL(fileURLWithPath: next()))
+        case "put": try disk.write(contentsOf: URL(fileURLWithPath: next()), to: next())
+        case "mkdir": try disk.makeFolder(next())
+        case "rm": try disk.remove(next())
+        case "mv": try disk.rename(next(), to: next())
+        case "free": print(try disk.freeSpace(at: next()))
+        case "apps": for app in try AppPackage.apps(on: disk, version: version) { print(app) }
+        case "install":
+            let app = try AppPackage(URL(fileURLWithPath: next()))
+            print(app.name, app.bundleID, app.version ?? "", app.minimumVersion ?? "", app.size)
+            if let problem = app.problem(version: version, board: board) { fatalError(problem) }
+            try app.install(on: disk, version: version)
+        case "uninstall":
+            let id = next()
+            for app in try AppPackage.apps(on: disk, version: version) where app.bundleID == id {
+                try AppPackage.uninstall(app, from: disk, version: version)
+            }
+        case let other: fatalError(other)
+        }
+    }
+    tell("done")
+    try await disk.save { tell($0) }
+    tell("saved")
 case "volumes" where command.count == 3:
     try FileManager.default.createDirectory(at: url(2), withIntermediateDirectories: false)
     for volume in try VolumeRebuild.rebuild(base: url(1).appendingPathComponent("base/nand", isDirectory: true),
@@ -144,3 +187,6 @@ default:
     print("See main.swift for the arguments.")
     exit(2)
 }
+
+/// The app's Sources/JIT.c has the real one.
+func engine_code_size() -> Int { 256 << 20 }

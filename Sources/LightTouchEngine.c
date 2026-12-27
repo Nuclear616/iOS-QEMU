@@ -29,6 +29,11 @@ static struct {
     void (*quit)(void);
     void (*powerdown)(void);
     char *(*agent_report)(uint64_t *serial);
+    int (*agent_status)(void);
+    bool (*agent_request)(const char *request);
+    char *(*agent_result)(void);
+    void (*agent_free_result)(char *result);
+    void (*agent_cancel)(const char *id);
     uint64_t (*audio_start)(void);
     int (*audio_read)(uint64_t generation, void *buffer, int capacity, double *seconds);
     int (*camera_wanted)(void);
@@ -53,6 +58,11 @@ static const engine_symbol symbols[] = {
     {"qemu_ios_ui_quit", (void **)&engine.quit},
     {"qemu_ios_ui_powerdown", (void **)&engine.powerdown},
     {"qemu_ios_agent_report", (void **)&engine.agent_report},
+    {"qemu_ios_agent_status", (void **)&engine.agent_status},
+    {"qemu_ios_agent_request", (void **)&engine.agent_request},
+    {"qemu_ios_agent_result", (void **)&engine.agent_result},
+    {"qemu_ios_agent_free_result", (void **)&engine.agent_free_result},
+    {"qemu_ios_agent_cancel", (void **)&engine.agent_cancel},
     {"qemu_ios_audio_capture_start", (void **)&engine.audio_start},
     {"qemu_ios_audio_capture_read", (void **)&engine.audio_read},
     {"qemu_ios_camera_wanted", (void **)&engine.camera_wanted},
@@ -268,5 +278,29 @@ void lighttouch_send_camera_frame(int camera, const void *luma, size_t luma_stri
                                   const void *chroma, size_t chroma_stride, int width, int height) {
     if (is_running()) {
         engine.camera_frame(camera, luma, luma_stride, chroma, chroma_stride, width, height);
+    }
+}
+
+bool lighttouch_has_agent(void) {
+    return is_running() && engine.agent_status() == 1;
+}
+
+bool lighttouch_ask_agent(const char *request) {
+    return is_running() && engine.agent_request(request);
+}
+
+char *lighttouch_agent_answer(void) {
+    char *result = is_running() ? engine.agent_result() : NULL;
+    if (!result) {
+        return NULL;
+    }
+    char *answer = strdup(result);
+    engine.agent_free_result(result);
+    return answer;
+}
+
+void lighttouch_cancel_agent(const char *id) {
+    if (is_running()) {
+        engine.agent_cancel(id);
     }
 }

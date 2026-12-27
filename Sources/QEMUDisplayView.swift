@@ -242,6 +242,7 @@ struct EmulatorScreen: View {
     @EnvironmentObject private var fileStore: QEMUFileStore
     @State private var hasPicture = false
     @State private var confirmingStop = false
+    @State private var files: DeviceFiles?
 
     var body: some View {
         GeometryReader { space in
@@ -269,6 +270,12 @@ struct EmulatorScreen: View {
         HardwareButton(engine: engine, button: QEMU_IOS_BUTTON_VOLUME_DOWN, name: "Volume down") { icon("speaker.minus.fill") }
         HardwareButton(engine: engine, button: QEMU_IOS_BUTTON_VOLUME_UP, name: "Volume up") { icon("speaker.plus.fill") }
         Spacer(minLength: 0)
+        if engine.files != nil {
+            Button { files = engine.files } label: { icon("folder.fill") }
+                .accessibilityLabel("Apps and files of the device")
+                .disabled(fileStore.isPaused)
+                .sheet(item: $files) { DevicePage(title: "This Device", files: $0) }
+        }
         Button { fileStore.setPaused(!fileStore.isPaused) } label: {
             icon(fileStore.isPaused ? "play.fill" : "pause.fill")
         }

@@ -1,0 +1,120 @@
+import FirmwareKit
+import Foundation
+import HostRuntime
+
+/// The files and apps of a device, while the user looks at them
+@MainActor
+final class DeviceFiles: ObservableObject, Identifiable {
+    enum Phase: Equatable {
+        case opening, open
+        case working(String, Double?)
+        case closed(String)
+    }
+
+    let version: String
+    @Published private(set) var phase = Phase.opening
+    @Published private(set) var apps: [AppPackage.Installed] = []
+    /// That are not saved yet
+    @Published private(set) var hasChanges = false
+    /// Counts the changes, for the pages that show a folder.
+    @Published private(set) var revision = 0
+    @Published var message: String?
+    let savesAtOnce: Bool
+    private let board: Board
+    private let disk: any DiskAccess
+
+    init(_ disk: any DiskAccess, version: String, board: Board) {
+        (self.disk, self.version, self.board, savesAtOnce) = (disk, version, board, disk.savesAtOnce)
+    }
+
+    func open() async {
+        do {
+            try await disk.open()
+            try await findApps()
+            hasChanges = false
+            phase = .open
+        } catch {
+            phase = .closed(error.localizedDescription)
+        }
+        revision += 1
+    }
+
+    private func findApps() async throws {
+        apps = try await disk.apps().sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Reads something from the disk.
+    func read<Result: Sendable>(_ action: @Sendable (any DiskAccess) async throws -> Result) async throws -> Result {
+        try await action(disk)
+    }
+
+    /// Changes something on the disk, and says so if it does not work.
+    @discardableResult
+    func change(_ action: @Sendable (any DiskAccess) async throws -> Void) async -> Bool {
+        do {
+            try await action(disk)
+            hasChanges = !savesAtOnce
+            revision += 1
+            return true
+        } catch {
+            message = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Writes the changes to the device, and opens its disk again.
+    func save() async {
+        guard !savesAtOnce else { return await open() }
+        phase = .working("Saving", nil)
+        do {
+            try await disk.save()
+            await open()
+        } catch {
+            phase = .closed("The changes could not be saved, and the device is as it was before. \(error.localizedDescription)")
+        }
+    }
+
+    func close() async { await disk.close() }
+
+    // MARK: Apps
+
+    func install(_ file: URL) async {
+        let isOutside = file.startAccessingSecurityScopedResource()
+        defer { if isOutside { file.stopAccessingSecurityScopedResource() } }
+        // If the app can't be installed, these must not go with it.
+        if hasChanges { await save() }
+        guard phase == .open else { return }
+        phase = .working("Reading \(file.lastPathComponent)", nil)
+        do {
+            let app = try await Task.detached { try AppPackage(file) }.value
+            if let problem = app.problem(version: version, board: board) { throw LightTouchDevices.Failure(problem) }
+            phase = .working("Installing \(app.name)", 0)
+            try await disk.install(app, from: file) { fraction in
+                Task { @MainActor [weak self] in
+                    if case .working(let text, .some) = self?.phase { self?.phase = .working(text, fraction) }
+                }
+            }
+            await save()
+            guard phase == .open else { return }
+            message = savesAtOnce ? "\(app.name) is installed. It is on the Home screen."
+                : "\(app.name) is installed. It is on the Home screen the next time that you start the device."
+        } catch {
+            message = error.localizedDescription
+            // Part of the app may be there already.
+            await open()
+        }
+    }
+
+    func uninstall(_ app: AppPackage.Installed) async {
+        if hasChanges { await save() }
+        guard phase == .open else { return }
+        phase = .working("Deleting \(app.name)", nil)
+        do {
+            try await disk.uninstall(app)
+            await save()
+        } catch {
+            message = error.localizedDescription
+            await open()
+        }
+    }
+}

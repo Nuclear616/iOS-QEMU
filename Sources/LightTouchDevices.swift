@@ -251,6 +251,8 @@ enum LightTouchDevices {
         guard let lock = try DeviceLock.read(base: base), let board = lock.board.flatMap(Board.init(rawValue:)) else {
             throw Failure("The files of this device are incomplete. Delete it and set it up again.")
         }
+        // The app may have ended while it saved changes to the files of the device.
+        try DeviceDisk.finishSaving(changes: changes)
         // Stopping a device doesn't shut it down. The first iPhone and iPod touch then need minutes to put their flash in
         // order, and iPhone OS 1.0 damages it in the attempt, so that is done here first. If that fails, they still try.
         _ = try? N45FTL.repair(nand: changes.appendingPathComponent("nand", isDirectory: true))

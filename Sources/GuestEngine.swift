@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import HostRuntime
 
 /// One of the two emulators in this app, for the screen that shows the running device.
 protocol GuestEngine: AnyObject {
@@ -15,6 +16,12 @@ protocol GuestEngine: AnyObject {
     func send(_ button: qemu_ios_button, down: Bool)
     func setPaused(_ paused: Bool)
     func requestStop()
+    /// The apps and files of the device that runs, if they can be read now.
+    @MainActor var files: DeviceFiles? { get }
+}
+
+extension GuestEngine {
+    @MainActor var files: DeviceFiles? { nil }
 }
 
 /// Copies pictures of an engine, which come as 32-bit words of the form 0xXXRRGGBB.
@@ -87,8 +94,10 @@ final class LightTouchGuestEngine: GuestEngine {
     private lazy var copier = FrameCopier(panelSize: panelSize)
     private var audio: GuestAudio?
     private var camera: GuestCamera?
+    /// The version, if the device has the helper for its files.
+    private let helped: String?
 
-    init(panelSize: CGSize) { self.panelSize = panelSize }
+    init(panelSize: CGSize, helped: String? = nil) { (self.panelSize, self.helped) = (panelSize, helped) }
 
     var state: qemu_ios_engine_state { qemu_ios_engine_state(UInt32(lighttouch_state())) }
 
@@ -106,6 +115,10 @@ final class LightTouchGuestEngine: GuestEngine {
     }
 
     func send(_ button: qemu_ios_button, down: Bool) { lighttouch_send_button(button, down) }
+
+    @MainActor var files: DeviceFiles? {
+        helped.map { DeviceFiles(GuestAgent(version: $0), version: $0, board: .n42) }
+    }
 
     func setPaused(_ paused: Bool) {
         lighttouch_set_paused(paused)

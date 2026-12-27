@@ -87,6 +87,17 @@ int lighttouch_camera_wanted(void);
 void lighttouch_send_camera_frame(int camera, const void *luma, size_t luma_stride,
                                   const void *chroma, size_t chroma_stride, int width, int height);
 
+/*
+ * The helper that runs in the iPhone 5, which works for the app there. A request is "<id> <operation> <arguments>\n"
+ * and data in base64, and its answer "<id> <status>\n" and data in base64, see contrib/it-agent of the engine.
+ */
+bool lighttouch_has_agent(void);
+/* False if it was not taken: no helper runs, or it has too much to do. */
+bool lighttouch_ask_agent(const char *request);
+/* The oldest answer that nobody has taken yet, or NULL. The caller frees it. */
+char *lighttouch_agent_answer(void);
+void lighttouch_cancel_agent(const char *id);
+
 #ifdef __cplusplus
 }
 #endif
