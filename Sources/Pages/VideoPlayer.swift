@@ -7,7 +7,9 @@ import WebKit
 final class VideoPlayer: UIView {
     private(set) static weak var current: VideoPlayer?
     /// What YouTube's player said last, for test/ui
-    private(set) static var states: [String] = []
+    static var states: [String] = []
+    /// Where YouTube has its player. YouTube doesn't play anything on GitHub's computers, so test/ui has another one, too.
+    static var api = "https://www.youtube.com/iframe_api"
 
     private let id: String, page: URL
     private var done: (() -> Void)?
@@ -80,7 +82,8 @@ final class VideoPlayer: UIView {
     private func start() {
         // YouTube wants to know which app its player is in, see "API Client Identity" in its rules for the player.
         let app = URL(string: "https://" + (Bundle.main.bundleIdentifier ?? "ios-qemu").lowercased())
-        web.loadHTMLString(Self.html.replacingOccurrences(of: "VIDEO", with: id), baseURL: app)
+        web.loadHTMLString(Self.html.replacingOccurrences(of: "VIDEO", with: id).replacingOccurrences(of: "PLAYER", with: Self.api),
+                           baseURL: app)
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
             if self?.hasStarted == false { self?.showPage() }
         }
@@ -105,7 +108,7 @@ final class VideoPlayer: UIView {
                     onStateChange: event => { if (event.data === 0) tell('ended'); if (event.data === 1) tell('plays'); },
                     onError: event => tell('error ' + event.data) } });
         }
-        </script><script src="https://www.youtube.com/iframe_api"></script></body></html>
+        </script><script src="PLAYER"></script></body></html>
         """
 
     fileprivate func hear(_ text: String) {

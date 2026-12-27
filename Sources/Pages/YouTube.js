@@ -19,11 +19,23 @@ function add(id, title, author, node, texts) {
     });
 }
 
-// These have neither a length nor a channel.
-function addShort(id, title, views) {
+// These don't have a length.
+function addShort(node) {
+    const id = node.onTap.innertubeCommand.reelWatchEndpoint.videoId, below = node.belowThumbnailMetadata || {};
+    // On the page of a channel, it is only in what VoiceOver says.
+    const title = text(node.overlayMetadata.primaryText)
+        || (node.accessibilityText || '').replace(/, [\d.,]+ [^,]*views?(, .*)? - play Short$/i, '');
     if (!title || seen.has(id)) return;
     seen.add(id);
-    shorts.push({ id, title, author: '', length: '', channel: '', views, age: '', isShort: true });
+    const texts = [node.overlayMetadata, below].flatMap(one =>
+        [text(one.secondaryText)].concat(((one.secondRow || {}).metadataParts || []).map(part => text(part.text))));
+    const owner = below.avatar?.avatarViewModel?.endpoint?.innertubeCommand?.browseEndpoint || {};
+    shorts.push({
+        id, title, author: text(below.primaryText).trim(), length: '',
+        channel: owner.canonicalBaseUrl || (owner.browseId ? '/channel/' + owner.browseId : ''),
+        views: texts.find(one => /\d.* views?$/i.test(one)) || '', age: texts.find(one => / ago$/i.test(one)) || '',
+        isShort: true,
+    });
 }
 
 function look(node) {
@@ -40,8 +52,7 @@ function look(node) {
             .flatMap(row => row.metadataParts || []).map(part => text(part.text)).filter(Boolean);
         add(node.contentId, text(about.title), rows.find(one => !/( views?| ago)$/i.test(one)) || '', node, rows);
     } else if (node.overlayMetadata && node.onTap?.innertubeCommand?.reelWatchEndpoint) {
-        addShort(node.onTap.innertubeCommand.reelWatchEndpoint.videoId, text(node.overlayMetadata.primaryText),
-            text(node.overlayMetadata.secondaryText));
+        addShort(node);
     } else {
         // Not the advertisements
         for (const key in node) if (!/^(ad[A-Z]|promoted)/.test(key)) look(node[key]);

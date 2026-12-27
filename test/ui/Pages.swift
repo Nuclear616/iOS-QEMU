@@ -117,18 +117,46 @@ private func watch(_ file: URL) throws {
     show("upright") {}
     show("turned") { VideoPlayer.current?.turn(x: -1, y: 0) }
     show("closed") { VideoPlayer.current?.close() }
-    guard played() else { throw Problem("the video doesn't play") }
+    print("PAGES_TEST YouTube's player said \(states()), and it wants a sign-in from GitHub's computers instead of playing")
+    guard states().contains("ready") else { throw Problem("YouTube's player doesn't come") }
+    // One that plays for 25 seconds, to see what the app does then
+    DispatchQueue.main.sync {
+        MainActor.assumeIsolated {
+            VideoPlayer.states = []
+            VideoPlayer.api = "data:text/javascript;base64," + Data("""
+                window.YT = { Player: class {
+                    constructor(id, options) {
+                        document.getElementById(id).innerHTML = '<h1 style="color: white; font: 40px Helvetica">Plays ' + options.videoId;
+                        this.tell = options.events;
+                        setTimeout(() => this.tell.onReady({ target: this }), 500);
+                    }
+                    unMute() {}
+                    playVideo() {
+                        setTimeout(() => this.tell.onStateChange({ data: 1 }), 500);
+                        setTimeout(() => this.tell.onStateChange({ data: 0 }), 25000);
+                    }
+                } };
+                onYouTubeIframeAPIReady();
+                """.utf8).base64EncodedString()
+        }
+    }
     // The app gives the page of YouTube back to the device once somebody closes it. Only a Short is left to test.
     let shorts = try feed("/feeds/standardfeeds/most_viewed?start-index=1&max-results=25&time=this_week")
     guard let place = shorts[0].range(of: "ios-qemu/[^.]*", options: .regularExpression) else { throw Problem("no Short") }
     guard try ask(server, "/\(shorts[0][place]).mp4").body.count > 1000 else { throw Problem("no clip for the Short") }
     show("short") {}
+    guard states() == ["ready", "plays"], isOpen() else { throw Problem("the Short doesn't play: \(states())") }
+    show("ended") {}
+    guard states() == ["ready", "plays", "ended"], !isOpen() else { throw Problem("the player stays: \(states())") }
 }
 
-/// Whether YouTube's player said so
-private func played() -> Bool {
-    let states = DispatchQueue.main.sync { MainActor.assumeIsolated { VideoPlayer.states } }
-    return states.contains("plays")
+/// What the player said
+private func states() -> [String] {
+    DispatchQueue.main.sync { MainActor.assumeIsolated { VideoPlayer.states } }
+}
+
+private func isOpen() -> Bool {
+    DispatchQueue.main.sync { MainActor.assumeIsolated { VideoPlayer.current != nil } }
 }
 
 /// Shows a device, for what plays on it. It is as wide as an iPhone, and only shows a color.

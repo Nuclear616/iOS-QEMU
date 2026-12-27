@@ -110,9 +110,9 @@ actor YouTube {
             return Self.xml(Self.feed("Shorts", await videos(Self.shorts(from: nil), areShorts: true)))
         case ("users", 3) where feed[2] == "uploads":
             let channel = known.values.first { Self.name(of: $0) == feed[1] }?.channel ?? ""
-            let page = channel.hasPrefix("/") ? Self.website(channel + "/videos") : Self.search(feed[1])
-            // The page of a channel doesn't repeat its name.
-            return Self.xml(Self.feed(feed[1], await videos([page], from: (feed[1], channel))))
+            // Some channels only have Shorts. These pages don't repeat its name.
+            let pages = channel.hasPrefix("/") ? ["/videos", "/shorts"].map { Self.website(channel + $0) } : [Self.search(feed[1])]
+            return Self.xml(Self.feed(feed[1], await videos(pages, from: (feed[1], channel), areShorts: nil)))
         default:
             // No comments, for example
             return Self.xml(Self.feed("", []))
@@ -133,18 +133,18 @@ actor YouTube {
 
     static func search(_ text: String) -> URL { website("/results", ["search_query": text]) }
 
-    /// A search has filters: sorted by the views, only Shorts, and from when they are. The app can ask for a time, too.
+    /// The website's own filters of a search, for Shorts from a time. The app can ask for one.
     private static func shorts(from time: String?) -> [URL] {
-        let filters = ["today": "CAMSBAgCEAk=", "this_month": "CAMSBAgEEAk=", "all_time": "CAMSAhAJ"], filter = filters[time ?? ""] ?? "CAMSBAgDEAk="
-        return [website("/results", ["search_query": "shorts", "sp": filter]), website("/hashtag/shorts")]
+        let filters = ["today": "EgQIAhAJ", "this_week": "EgQIAxAJ", "this_month": "EgQIBBAJ"], all = "EgIQCQ=="
+        return [filters[time ?? ""] ?? all, all].map { website("/results", ["search_query": "shorts", "sp": $0]) }
     }
 
     /// What there is on the first of the pages that has any
     private func videos(_ pages: [URL], from channel: (name: String, address: String)? = nil,
-                        areShorts: Bool = false) async -> [Video] {
+                        areShorts: Bool? = false) async -> [Video] {
         for url in pages {
             if let list = lists[url], list.until > Date() { return list.videos }
-            var videos = await read(url).filter { $0.isShort == areShorts }
+            var videos = await read(url).filter { areShorts == nil || $0.isShort == areShorts }
             guard !videos.isEmpty else { continue }
             if let channel {
                 for index in videos.indices where videos[index].author.isEmpty {
@@ -248,7 +248,7 @@ actor YouTube {
             + (video.views.isEmpty ? "" : "<yt:statistics viewCount='\(views(video.views))'/>") + "</entry>"
     }
 
-    /// The app puts it into addresses. The website's lists of Shorts don't say whose they are.
+    /// The app puts it into addresses. Some of the website's lists of Shorts don't say whose they are.
     private static func name(of video: Video) -> String {
         guard !video.isShort || !video.author.isEmpty else { return shorts }
         return video.author.replacingOccurrences(of: "/", with: " ").replacingOccurrences(of: "?", with: " ")
