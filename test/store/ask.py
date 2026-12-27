@@ -21,12 +21,13 @@ VERSIONS = {
 }
 
 
-def get(address, agent, name):
+def get(address, agent, name, front=None):
     file = OUT / name
+    more = ["-H", f"X-Apple-Store-Front: {front}"] if front else []
     status = subprocess.run(
-        ["curl", "-sSL", "--compressed", "--max-time", "30", "-A", agent, "-o", str(file), "-w",
+        ["curl", "-sSL", "--compressed", "--max-time", "30", "-A", agent, *more, "-o", str(file), "-w",
          "%{http_code} %{content_type} %{size_download} %{url_effective}", address], capture_output=True, text=True)
-    print(f"{name}: {status.stdout} {status.stderr.strip()}")
+    print(f"{name} {front or ''}: {status.stdout} {status.stderr.strip()}")
     return file.read_bytes() if file.exists() else b""
 
 
@@ -57,11 +58,17 @@ def main():
         if not kind:
             continue
         tabs = get(bars[kind]["url"], agent, f"{version}-tabs.xml")
-        print(f"  {tabs[:1500]!r}")
-        addresses = dict.fromkeys(re.findall(r"https?://[^<>\"'\\\\ ]+", tabs.decode(errors="replace").replace("&amp;", "&")))
-        for number, address in enumerate(one for one in list(addresses)[:12] if ".dtd" not in one):
-            page = get(address, agent, f"{version}-page-{number}")
-            print(f"  {page[:160]!r}")
+        found = re.findall(r"https?://[^<>\"' ]+", tabs.decode(errors="replace").replace("&amp;", "&"))
+        pages = [one for one in dict.fromkeys(found) if not re.search(r"[.](dtd|png)$", one)]
+        print("  " + " ".join(pages))
+        if version not in ("2.2.1", "3.2.2", "5.1.1", "7.1.2"):
+            continue
+        # The part after the - is how the store has to look: 1 is English, and the last number is for the kind of device.
+        for number, address in enumerate(pages[:3]):
+            for front in (None, "143441-1,2", "143441-1,8", "143441-1,9", "143441-1,26", "143441-1,29"):
+                page = get(address, agent, f"{version}-page-{number}-{(front or 'none').split(',')[-1]}", front)
+                text = re.sub(r"\s+", " ", page.decode(errors="replace"))
+                print("  " + text[text.find("<dict>") if len(text) < 1500 else 0:][:260])
 
 
 main()
