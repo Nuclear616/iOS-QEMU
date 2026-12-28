@@ -52,7 +52,7 @@ QEMU cannot be initialized twice, as it never releases all that it has. So both 
 
 ## Devices and versions
 
-The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touch 2G, with Cydia, 8 GB and current certificates. Much of this file is about that one. The app does not offer the iPod touches any more, but those that someone already has still work, and stay on the Home page until they get deleted. The other is [the emulator](https://github.com/samhenrigold/qemu-ios) of [Light Touch](https://github.com/samhenrigold/LightTouchMac) by Sam Henri Gold. It runs everything else on the **iOS Versions** page: from the first iPhone with iPhone OS 1.0 to 3.1.3 (all but 2.0.2) and the iPhone 3G with 2.0 to 4.2.1 to the iPhone 3GS, the iPhone 4 and the iPad, iOS 6.1.3 on the iPhone 4S, and iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 on the iPhone 5.
+The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touch 2G, with Cydia, 8 GB and current certificates. Much of this file is about that one. The app does not offer the iPod touches any more, but those that someone already has still work, and stay on the Home page until they get deleted. The other is [the emulator](https://github.com/samhenrigold/qemu-ios) of [Light Touch](https://github.com/samhenrigold/LightTouchMac) by Sam Henri Gold. It runs everything else on the **iOS Versions** page: from the first iPhone with iPhone OS 1.0 to 3.1.3 (all but 2.0.2) and the iPhone 3G with 2.0 to 4.2.1 to the iPhone 3GS, the iPhone 4, the iPad with all versions from 3.2 to 5.1.1, iOS 6.1.3 on the iPhone 4S, and iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 on the iPhone 5.
 
 **Get** downloads the firmware from Apple, checks it, and turns it into a device on the iPhone itself, with Light Touch's converter. Where Apple does not offer a version, **Open** takes the file from you. Versions from 4.0 start once during that, to create the keys for their data, so they need JIT then. An iPhone runs all devices but the iPad, which needs an iPad.
 
@@ -93,7 +93,7 @@ The rest of this section is about iPhone OS 2.1.1. There, it puts Cydia 1.1.27 a
 
 ## Battery
 
-A device shows the battery of the iPhone that the app runs on: how full it is, and whether it is plugged in (`Sources/GuestPower.swift`, `engine/lighttouch/patches/0018-machines-follow-the-hosts-battery.patch`). Plugging the iPhone in brings the emulated one the charging sound and lock screen. As the real ones, an unplugged device sleeps soon after it was locked, and the home button wakes it. It then takes a few seconds until it is in the network again. Below 5 percent it still shows 5, so that it does not turn itself off.
+A device shows the battery of the iPhone that the app runs on: how full it is, and whether it is plugged in (`Sources/GuestPower.swift`, `engine/lighttouch/patches/0018-machines-follow-the-hosts-battery.patch`). Plugging the iPhone in brings the emulated one the charging sound and lock screen. As the real ones, an unplugged device sleeps soon after it was locked, and the home button wakes it. It then takes 10 to 40 seconds until it is in the network again. While a device starts, it always counts as plugged in, as it would otherwise fall asleep before its lock screen appears. Below 5 percent it still shows 5, so that it does not turn itself off.
 
 The converter told the first two iPhones to hide the charger, since their cable was always plugged in. A device from before version 0.19 gets that changed when it starts for the first time.
 

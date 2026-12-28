@@ -11,16 +11,66 @@ properties that the machines have for that, which some of them only had for the 
   register 6 and the bits that forbid charging in register 0x0d, each next to what the model already knew. It showed a
   plug instead of the bolt, as when it is full.
 
+While a guest starts, its cable stays in until something else than the logo is on its screen. The iPhone 3G slept before
+SpringBoard ran, and that waited for the modem forever after it woke up.
+
 An unplugged device sleeps after a while, which those with a cable never did:
 
 - The timer of the A5's second core stays on across that, as the kernel does not turn it on again. The iPhone 4S did not
   wake up.
+- The cable wakes the iPhone 4S and 5 like the buttons do.
 - The iPad and the iPhone 4 keep their panel dark until the first swap. They showed the picture from the start for some
   seconds.
 
 --- a/contrib/ios-app/qemu-ios-ui.c
 +++ b/contrib/ios-app/qemu-ios-ui.c
-@@ -778,6 +778,42 @@
+@@ -176,6 +176,37 @@
+ }
+ 
+ /*
++ * Whether the guest's own interface has appeared, see ios_power_apply(). Until then there is the logo, which is gray:
++ * at most 32 colors with 5 bits each. A lock screen has hundreds. Looks at some of the pixels, until it was seen.
++ */
++static bool ios_guest_is_up;
++static void ios_power_apply(void *unused);
++
++static void ios_look_for_interface(const uint32_t *bgra, int w, int h)
++{
++    uint32_t seen[1024] = { 0 };
++    size_t pixels = (size_t)w * h, step = pixels / 16000 | 1, i;
++    unsigned colors = 0;
++
++    if (ios_guest_is_up) {
++        return;
++    }
++    for (i = 0; i < pixels; i += step) {
++        uint32_t c = bgra[i];
++        unsigned key = (c >> 9 & 0x7c00) | (c >> 6 & 0x3e0) | (c >> 3 & 0x1f);
++
++        if (!(seen[key / 32] & 1u << key % 32)) {
++            seen[key / 32] |= 1u << key % 32;
++            colors++;
++        }
++    }
++    if (colors > 64) {
++        ios_guest_is_up = true;
++        aio_bh_schedule_oneshot(qemu_get_aio_context(), ios_power_apply, NULL);
++    }
++}
++
++/*
+  * The alpha byte of every published pixel (BGRA, little-endian). iBoot's and the
+  * iPod's framebuffers leave it 0, and the panel shows no alpha: forcing it here,
+  * in the copy that is made anyway, spares the host its own pass over the frame
+@@ -273,6 +304,7 @@
+     qemu_mutex_unlock(&ios.frame_lock);
+ 
+     ios_report_first_lit_frame((const uint8_t *)dst, w, h);
++    ios_look_for_interface(dst, w, h);
+ 
+     if (ios.cb) {
+         ios.cb(ios.cb_opaque);
+@@ -778,6 +810,59 @@
      qemu_ios_ui_input_later(ios_button_bh, b);
  }
  
@@ -31,19 +81,36 @@ An unplugged device sleeps after a while, which those with a cable never did:
 +    int level;
 +};
 +
++/* What the host said last. Under the BQL. */
++static struct ios_power ios_power = { .plugged_in = true, .level = 100 };
++
++/*
++ * Without a cable, a guest that takes long to start falls asleep before its interface runs, which then holds it awake.
++ * The iPhone 3G's never appeared after that: its modem does not answer when the guest wakes up, and SpringBoard waits
++ * for it. So the cable only goes out once the interface is there.
++ */
++static void ios_power_apply(void *unused)
++{
++    Object *machine = qdev_get_machine();
++    const char *cable = object_property_find(machine, "usb-cable") ? "usb-cable" : "usb-attached";
++    bool plugged_in = ios_power.plugged_in || !ios_guest_is_up;
++
++    if (object_property_find(machine, cable) &&
++        object_property_get_bool(machine, cable, NULL) != plugged_in) {
++        object_property_set_bool(machine, cable, plugged_in, NULL);
++    }
++}
++
 +static void ios_power_bh(void *opaque)
 +{
 +    struct ios_power *p = opaque;
 +    Object *machine = qdev_get_machine();
-+    const char *cable = object_property_find(machine, "usb-cable") ? "usb-cable" : "usb-attached";
 +
++    ios_power = *p;
 +    if (object_property_find(machine, "battery-level")) {
 +        object_property_set_int(machine, "battery-level", p->level, NULL);
 +    }
-+    if (object_property_find(machine, cable) &&
-+        object_property_get_bool(machine, cable, NULL) != p->plugged_in) {
-+        object_property_set_bool(machine, cable, p->plugged_in, NULL);
-+    }
++    ios_power_apply(NULL);
 +    g_free(p);
 +}
 +
@@ -472,7 +539,7 @@ An unplugged device sleeps after a while, which those with a cable never did:
      s->hsic_ready_probe = true;
      guest_pkg_init(&S5L8950_MACHINE(obj)->pkg, obj);
      guest_pb_init(&S5L8950_MACHINE(obj)->pb, obj, "iphone5");
-@@ -2632,6 +2695,15 @@
+@@ -2632,6 +2695,19 @@
          a6_pmu_set_ap_power(s, true);
      }
  }
@@ -484,6 +551,10 @@ An unplugged device sleeps after a while, which those with a cable never did:
 +    s->usb_power = attached;
 +    s->regs[1] |= 1 << 3;
 +    a6_pmu_irq_update(s);
++    /* VBUS powers the AP on like the buttons do, also if the event is masked. */
++    if (attached && s->ap_off) {
++        a6_pmu_set_ap_power(s, true);
++    }
 +}
  static void a6_pmu_adc_complete(void *opaque)
  {

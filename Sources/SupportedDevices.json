@@ -2580,7 +2580,8 @@
     "status": "runs",
     "id": "k48ap-7B367",
     "setup": "download",
-    "size": 478959325
+    "size": 478959325,
+    "tried": true
    },
    {
     "version": "3.2.1",
@@ -2588,7 +2589,8 @@
     "status": "runs",
     "id": "k48ap-7B405",
     "setup": "download",
-    "size": 479012625
+    "size": 479012625,
+    "tried": true
    },
    {
     "version": "3.2.2",
@@ -2650,7 +2652,8 @@
     "status": "runs",
     "id": "k48ap-8C148",
     "setup": "download",
-    "size": 578084840
+    "size": 578084840,
+    "tried": true
    },
    {
     "version": "4.3",
@@ -2685,7 +2688,8 @@
     "status": "runs",
     "id": "k48ap-8F190",
     "setup": "download",
-    "size": 625814678
+    "size": 625814678,
+    "tried": true
    },
    {
     "version": "4.3.1",
@@ -2693,7 +2697,8 @@
     "status": "runs",
     "id": "k48ap-8G4",
     "setup": "download",
-    "size": 621768387
+    "size": 621768387,
+    "tried": true
    },
    {
     "version": "4.3.2",
@@ -2701,7 +2706,8 @@
     "status": "runs",
     "id": "k48ap-8H7",
     "setup": "download",
-    "size": 622148907
+    "size": 622148907,
+    "tried": true
    },
    {
     "version": "4.3.3",
@@ -2709,7 +2715,8 @@
     "status": "runs",
     "id": "k48ap-8J3",
     "setup": "download",
-    "size": 622048364
+    "size": 622048364,
+    "tried": true
    },
    {
     "version": "4.3.4",
@@ -2717,7 +2724,8 @@
     "status": "runs",
     "id": "k48ap-8K2",
     "setup": "download",
-    "size": 622279895
+    "size": 622279895,
+    "tried": true
    },
    {
     "version": "4.3.5",
@@ -2725,7 +2733,8 @@
     "status": "runs",
     "id": "k48ap-8L1",
     "setup": "download",
-    "size": 622255612
+    "size": 622255612,
+    "tried": true
    },
    {
     "version": "5.0",
@@ -2751,7 +2760,8 @@
     "status": "runs",
     "id": "k48ap-9A334",
     "setup": "download",
-    "size": 734262118
+    "size": 734262118,
+    "tried": true
    },
    {
     "version": "5.0.1",
@@ -2759,7 +2769,8 @@
     "status": "runs",
     "id": "k48ap-9A405",
     "setup": "download",
-    "size": 751358387
+    "size": 751358387,
+    "tried": true
    },
    {
     "version": "5.1",
@@ -2767,7 +2778,8 @@
     "status": "runs",
     "id": "k48ap-9B176",
     "setup": "download",
-    "size": 761232912
+    "size": 761232912,
+    "tried": true
    },
    {
     "version": "5.1.1",
@@ -2775,7 +2787,8 @@
     "status": "runs",
     "id": "k48ap-9B206",
     "setup": "download",
-    "size": 761323675
+    "size": 761323675,
+    "tried": true
    }
   ]
  }

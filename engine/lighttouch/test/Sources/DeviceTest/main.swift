@@ -4,7 +4,7 @@
 //     Sets a device up. engine is a qemu-system-arm of Light Touch's engine, and machines.json the list of its
 //     machines as LightTouchDevice prints it. It gets Cydia or Installer from the folder
 //     JAILBREAK, and it trusts the certificate authority of the engine in the file AUTHORITY. With SETUP_ASSISTANT,
-//     it starts with the setup assistant.
+//     it starts with the setup assistant. Some versions need a second firmware, the file SIBLING, see siblingID(of:).
 // DeviceTest arguments <device> <boot ROMs> <serial log> <machines.json> <root certificates> <authority>
 //     Prints the arguments to start it with, one per line.
 // DeviceTest packages <device> <boot ROMs> <engine> <serial log of the last start> <machines.json>
@@ -105,7 +105,9 @@ case "setup" where command.count == 9:
     let work = device.appendingPathComponent("work", isDirectory: true)
     try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
     try await LightTouchDevices.setUp(
-        .init(catalog: url(1), id: command[2], ipsw: url(3), bootroms: url(4), guestTools: url(5),
+        .init(catalog: url(1), id: command[2], ipsw: url(3),
+              sibling: ProcessInfo.processInfo.environment["SIBLING"].map(URL.init(fileURLWithPath:)),
+              bootroms: url(4), guestTools: url(5),
               jailbreak: ProcessInfo.processInfo.environment["JAILBREAK"].map(URL.init(fileURLWithPath:)),
               cydia1: ProcessInfo.processInfo.environment["JAILBREAK"].map { URL(fileURLWithPath: $0 + "/cydia-1.tar.gz") },
               showsSetupAssistant: ProcessInfo.processInfo.environment["SETUP_ASSISTANT"] != nil,
