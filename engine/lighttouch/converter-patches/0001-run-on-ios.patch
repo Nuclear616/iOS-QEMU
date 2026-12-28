@@ -3289,7 +3289,7 @@
          var chosen: (language: String, locale: String, keyboards: [String])?
          for path in [globalPreferences, "root/Library/Preferences/.GlobalPreferences.plist"] {
              let rel = top.isEmpty ? path : top + "/" + path
-@@ -310,6 +313,25 @@
+@@ -310,6 +313,26 @@
          return chosen
      }
  
@@ -3303,11 +3303,12 @@
 +    static let timeZoneLink = "db/timezone/localtime"
 +
 +    /// Sets the time zone of this device, where the firmware has Cupertino's: only a computer would tell it another.
++    /// Only on a volume with the system: a data volume starts as a copy of that one's folder, and has to stay one, as
++    /// the restore of an A5 or A6 copies both and leaves a link that is there already.
 +    static func seedTimeZone(_ v: any VolumeFiles, _ top: String, zone: String = TimeZone.current.identifier) throws {
 +        let link = (top.isEmpty ? "" : top + "/") + timeZoneLink, all = "usr/share/zoneinfo"
 +        let name = oldZoneNames[zone] ?? zone
-+        guard zone.contains("/"), try v.item(at: link) != nil, !v.exists(all) || v.exists(all + "/" + name)
-+        else { return }
++        guard zone.contains("/"), try v.item(at: link) != nil, v.exists(all + "/" + name) else { return }
 +        try v.remove(link)
 +        try v.makeSymlink(link, to: "/\(all)/\(name)")
 +    }
@@ -3513,7 +3514,7 @@
                  {
                      result.activation = plan
                      log("Activation requires native MobileGestalt cache initialization before normal boot")
-@@ -431,12 +446,21 @@
+@@ -431,12 +446,25 @@
                  ["usr/local", "usr/local/bin", "usr/local/lib"].filter { v.exists($0) }
                  + jobs.map { daemons + "/" + $0 } + tools.map(\.path)
  
@@ -3525,6 +3526,10 @@
 +
 +            try seedCarrier(v)
 +
++            try seedTimeZone(v, "private/var")
++            let zone = "private/var/" + timeZoneLink
++            if v.exists(zone) { rootOwned.append(zone) }
++
              // /private/var skeleton for the data volume
              try copyTree(v, "private/var", to: MountedVolume(root: skeleton), "")
          }
@@ -3535,7 +3540,7 @@
          let owners = try sys.owners(under: "private/var")
          let dated = try sys.normalize(after: newest, to: newest)
          log("system volume: \(n) catalog records set to root, \(dated) dated as of the IPSW's newest file")
-@@ -535,6 +559,10 @@
+@@ -535,6 +563,10 @@
                  // iOS 8+ release installd: dyld ignores DYLD_INSERT_LIBRARIES while its empty __RESTRICT marker is
                  // there.
                  if major >= 8 { try edit(installd, SideloadTools.installationServiceAllowingHelper) }
@@ -3546,7 +3551,7 @@
              }
              return (line, (job as NSString).lastPathComponent)
          }
-@@ -824,12 +852,10 @@
+@@ -824,12 +856,10 @@
      }
  
      /// preferences.plist: the AirPort service on en0 (the unit's own shape) carrying the proxy PAC, first.
@@ -3562,7 +3567,7 @@
      }
      /// What the /private/var skeleton gets before it becomes the data volume: the web proxy, the language, Setup finished, the data
      /// ark. Nothing for timed, dated or not: a dated machine's network answers NTP in the device's own time (qemu-ios
-@@ -848,6 +874,7 @@
+@@ -848,6 +878,7 @@
      ) throws {
          let sc = skeleton.appendingPathComponent("preferences/SystemConfiguration")
          if o.webProxy { try seedPlist(sc.appendingPathComponent("preferences.plist"), wifiProxyPrefs) }
@@ -3570,7 +3575,7 @@
          let language = try seedLanguage(
              MountedVolume(root: skeleton),
              "",
-@@ -866,6 +893,12 @@
+@@ -866,6 +897,12 @@
                  productVersion: productVersion, locationServicesEnabled: o.locationServicesEnabled,
                  a6: a6, now: o.setupFinished ?? Date())
              log("Setup Assistant: seeded as finished (iOS \(productMajor))")
@@ -3583,7 +3588,7 @@
          }
          if let dataArk {
              // 7.0 beta 1's lockdownd turns the brick state on for an ark without one and lifts it only for a valid
-@@ -873,6 +906,11 @@
+@@ -873,6 +910,11 @@
              // build says unbricked, as lockdownd's own "factoryactivation unbricks by default".
              try seedActivationArk(MountedVolume(root: skeleton), dataArk: dataArk, dated: o.dated)
          }
@@ -3595,7 +3600,7 @@
      }
  
      static func seedActivationArk(_ v: any VolumeFiles, dataArk: [String: String], dated: Bool) throws {
-@@ -929,6 +967,33 @@
+@@ -929,6 +971,33 @@
          return result
      }
  
@@ -3629,7 +3634,7 @@
      static func wifiProxyPrefs(_ d: NSMutableDictionary) {
          let svc = dict(
              dict(d, "NetworkServices"),
-@@ -1003,6 +1068,10 @@
+@@ -1003,6 +1072,10 @@
      static func mkdirs(_ url: URL) throws { try DevicePath.mkdirs(url) }
      static func permissions(_ url: URL) throws -> mode_t { try DevicePath.permissions(url) }
  
@@ -3640,7 +3645,7 @@
      /// The volume's iOS major version (SystemVersion.plist), 0 when unknown.
      static func majorVersion(_ v: any VolumeFiles) -> Int {
          let plist = v.plist(at: "System/Library/CoreServices/SystemVersion.plist")
-@@ -1047,7 +1116,7 @@
+@@ -1047,7 +1120,7 @@
      /// `keepingExisting` (tar -k): whatever is at a name already, a link included, stays as it is; only into a folder
      /// that is there does the copy go on.
      static func copyTree(_ src: URL, _ dst: URL, keepingExisting: Bool = false) throws {
@@ -3649,7 +3654,7 @@
              guard let st = try DevicePath.status(src) else { throw DevicePath.failure("copy", src, ENOENT) }
              if keepingExisting, let there = try DevicePath.kind(dst) {
                  guard there == S_IFDIR, st.st_mode & S_IFMT == S_IFDIR else { return }
-@@ -1075,7 +1144,7 @@
+@@ -1075,7 +1148,7 @@
                  try put(DevicePath.read(src), dst)
              }
              try DevicePath.setPermissions(dst, st.st_mode & 0o7777)
