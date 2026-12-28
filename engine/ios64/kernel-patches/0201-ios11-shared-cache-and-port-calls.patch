@@ -1,0 +1,145 @@
+Bring back the two kernel calls that iOS 11's libraries make and that XNU 8796
+dropped: mapping the shared cache (system call 438) and mach_port_destroy (Mach
+trap 17). For the iOS 16 userland nothing changes.
+---
+diff --git a/bsd/kern/syscalls.master b/bsd/kern/syscalls.master
+index 422873e..6e05278 100644
+--- a/bsd/kern/syscalls.master
++++ b/bsd/kern/syscalls.master
+@@ -661,7 +661,7 @@
+ 436	AUE_NULL	ALL	{ int nosys(void); }
+ #endif
+ 437	AUE_NULL	ALL	{ int nosys(void); } { old shared_region_slide_np }
+-438	AUE_NULL	ALL	{ int nosys(void); } { old shared_region_map_and_slide_np }
++438	AUE_NULL	ALL	{ int shared_region_map_and_slide_np(int fd, uint32_t count, const struct shared_file_mapping_np *mappings, uint32_t slide, uint64_t* slide_start, uint32_t slide_size) NO_SYSCALL_STUB; }
+ 439	AUE_NULL	ALL	{ int kas_info(int selector, void *value, size_t *size); }
+ #if CONFIG_MEMORYSTATUS
+ 440	AUE_NULL	ALL	{ int memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, user_addr_t buffer, size_t buffersize); }
+diff --git a/bsd/vm/vm_unix.c b/bsd/vm/vm_unix.c
+index 636bd3d..1d3bba0 100644
+--- a/bsd/vm/vm_unix.c
++++ b/bsd/vm/vm_unix.c
+@@ -3002,6 +3002,58 @@ done:
+ 	return kr;
+ }
+ 
++/*
++ * shared_region_map_and_slide_np() - the call that dyld makes up to iOS 12.
++ *
++ * It maps one shared cache file at addresses that dyld has slid already. The
++ * mapping that needs its pointers rebased is marked with VM_PROT_SLIDE, and
++ * slide_start is where the rebase information ends up once it is mapped.
++ * shared_region_map_and_slide_2_np() replaced it (several files, and the
++ * kernel picks the slide); this translates the arguments and makes the same
++ * checks.
++ */
++#define SR_OLD_MAPPINGS_MAX     8
++
++int
++shared_region_map_and_slide_np(
++	struct proc                                *p,
++	struct shared_region_map_and_slide_np_args *uap,
++	__unused int                               *retvalp)
++{
++	struct shared_file_np               file = {};
++	struct shared_file_mapping_np       old[SR_OLD_MAPPINGS_MAX];
++	struct shared_file_mapping_slide_np mappings[SR_OLD_MAPPINGS_MAX] = {};
++	uint32_t                            count = uap->count;
++	kern_return_t                       kr;
++
++	if (count == 0) {
++		return 0;
++	}
++	if (count > SR_OLD_MAPPINGS_MAX) {
++		return EINVAL;
++	}
++	kr = shared_region_copyin(p, uap->mappings, count, sizeof(old[0]), old);
++	if (kr != KERN_SUCCESS) {
++		return kr;
++	}
++
++	file.sf_fd = uap->fd;
++	file.sf_mappings_count = count;
++	file.sf_slide = uap->slide;
++	for (uint32_t i = 0; i < count; i++) {
++		mappings[i].sms_address = old[i].sfm_address;
++		mappings[i].sms_size = old[i].sfm_size;
++		mappings[i].sms_file_offset = old[i].sfm_file_offset;
++		mappings[i].sms_max_prot = old[i].sfm_max_prot;
++		mappings[i].sms_init_prot = old[i].sfm_init_prot;
++		if (old[i].sfm_init_prot & VM_PROT_SLIDE) {
++			mappings[i].sms_slide_size = uap->slide_size;
++			mappings[i].sms_slide_start = uap->slide_start;
++		}
++	}
++	return _shared_region_map_and_slide(p, 1, &file, count, mappings);
++}
++
+ /*
+  * A syscall for dyld to use to map data pages that need load time relocation fixups.
+  * The fixups are performed by a custom pager during page-in, so the pages still appear
+diff --git a/osfmk/ipc/mach_kernelrpc.c b/osfmk/ipc/mach_kernelrpc.c
+index 4b6dc6f..651bf0b 100644
+--- a/osfmk/ipc/mach_kernelrpc.c
++++ b/osfmk/ipc/mach_kernelrpc.c
+@@ -195,6 +195,20 @@ _kernelrpc_mach_port_deallocate_trap(struct _kernelrpc_mach_port_deallocate_args
+ 	return rv;
+ }
+ 
++/* libsystem_kernel calls this trap up to iOS 12 */
++int
++_kernelrpc_mach_port_destroy_trap(struct _kernelrpc_mach_port_destroy_args *args)
++{
++	task_t task = port_name_to_current_task_noref(args->target);
++	int rv = MACH_SEND_INVALID_DEST;
++
++	if (task) {
++		rv = mach_port_destroy(task->itk_space, args->name);
++	}
++
++	return rv;
++}
++
+ int
+ _kernelrpc_mach_port_mod_refs_trap(struct _kernelrpc_mach_port_mod_refs_args *args)
+ {
+diff --git a/osfmk/kern/syscall_sw.c b/osfmk/kern/syscall_sw.c
+index bfe55cf..8a7a7d1 100644
+--- a/osfmk/kern/syscall_sw.c
++++ b/osfmk/kern/syscall_sw.c
+@@ -120,7 +120,7 @@ const mach_trap_t       mach_trap_table[MACH_TRAP_TABLE_COUNT] = {
+ /* 14 */ MACH_TRAP(_kernelrpc_mach_vm_protect_trap, 5, 7, munge_wllww),
+ /* 15 */ MACH_TRAP(_kernelrpc_mach_vm_map_trap, 6, 8, munge_wwllww),
+ /* 16 */ MACH_TRAP(_kernelrpc_mach_port_allocate_trap, 3, 3, munge_www),
+-/* 17 */ MACH_TRAP(kern_invalid, 0, 0, NULL),
++/* 17 */ MACH_TRAP(_kernelrpc_mach_port_destroy_trap, 2, 2, munge_ww),
+ /* 18 */ MACH_TRAP(_kernelrpc_mach_port_deallocate_trap, 2, 2, munge_ww),
+ /* 19 */ MACH_TRAP(_kernelrpc_mach_port_mod_refs_trap, 4, 4, munge_wwww),
+ /* 20 */ MACH_TRAP(_kernelrpc_mach_port_move_member_trap, 3, 3, munge_www),
+@@ -256,7 +256,7 @@ const char * const mach_syscall_name_table[MACH_TRAP_TABLE_COUNT] = {
+ /* 14 */ "_kernelrpc_mach_vm_protect_trap",
+ /* 15 */ "_kernelrpc_mach_vm_map_trap",
+ /* 16 */ "_kernelrpc_mach_port_allocate_trap",
+-/* 17 */ "kern_invalid",
++/* 17 */ "_kernelrpc_mach_port_destroy_trap",
+ /* 18 */ "_kernelrpc_mach_port_deallocate_trap",
+ /* 19 */ "_kernelrpc_mach_port_mod_refs_trap",
+ /* 20 */ "_kernelrpc_mach_port_move_member_trap",
+diff --git a/osfmk/mach/mach_traps.h b/osfmk/mach/mach_traps.h
+index 0c38808..8e5717e 100644
+--- a/osfmk/mach/mach_traps.h
++++ b/osfmk/mach/mach_traps.h
+@@ -750,6 +750,13 @@ struct _kernelrpc_mach_port_deallocate_args {
+ extern kern_return_t _kernelrpc_mach_port_deallocate_trap(
+ 	struct _kernelrpc_mach_port_deallocate_args *args);
+ 
++struct _kernelrpc_mach_port_destroy_args {
++	PAD_ARG_(mach_port_name_t, target);
++	PAD_ARG_(mach_port_name_t, name);
++};
++extern kern_return_t _kernelrpc_mach_port_destroy_trap(
++	struct _kernelrpc_mach_port_destroy_args *args);
++
+ struct _kernelrpc_mach_port_mod_refs_args {
+ 	PAD_ARG_(mach_port_name_t, target);
+ 	PAD_ARG_(mach_port_name_t, name);

@@ -3,12 +3,14 @@ name: Build the kernel for 64-bit iOS
 # Apple's open-source kernel (XNU 8796, that of iOS 16) for QEMU's virt machine, with the patches of
 # ios-sweet and asoft-ios (MIT) and the build script of blacktop (MIT). These are the steps of
 # asoft-ios's own workflow. The kernel is under the Apple Public Source License 2.0.
+# engine/ios64/kernel-patches holds this project's own changes, for the userland of iOS 11.
 
 on:
   push:
     branches: ["claude/**"]
     paths:
       - ".github/workflows/build-ios16-kernel.yml"
+      - "engine/ios64/kernel-patches/**"
   workflow_dispatch:
 
 concurrency:
@@ -38,6 +40,10 @@ jobs:
     env:
       KERNEL_CONFIG: ${{ matrix.config }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: own
+
       - name: Get the patches and the build script
         run: |
           get() {
@@ -48,6 +54,7 @@ jobs:
           get asoft "$PATCHES_REPO" "$PATCHES_SHA"
           get dxb "$DXB_REPO" "$DXB_SHA"
           cp asoft/xnu/patches/*.patch asoft/xnu/patches/*.sh dxb/patches/
+          cp own/engine/ios64/kernel-patches/*.patch dxb/patches/
           # libfirehose_kernel is built for arm64e only, and this kernel is plain arm64
           sed -i '' 's/ARCHS="x86_64 arm64e" VALID_ARCHS="x86_64 arm64e"/ARCHS="x86_64 arm64e arm64" VALID_ARCHS="x86_64 arm64e arm64"/' dxb/build.sh
           grep -c 'VALID_ARCHS="x86_64 arm64e arm64"' dxb/build.sh
@@ -65,7 +72,13 @@ jobs:
 
       - name: Build
         working-directory: dxb
-        run: bash build.sh
+        run: |
+          set -o pipefail
+          bash build.sh 2>&1 | tee ../build.log
+          # The script only warns about a patch that does not apply
+          for p in ../own/engine/ios64/kernel-patches/*.patch; do
+            grep -q "Applying patch: .*$(basename "$p")" ../build.log || { echo "::error::$(basename "$p") was not applied"; exit 1; }
+          done
 
       - name: Collect
         run: |
