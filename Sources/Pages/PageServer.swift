@@ -218,9 +218,10 @@ actor PageServer {
         if let picture = page.pictures[index] { return picture }
         let content = page.content
         let picture = await inTurn(page) { () -> Data? in
-            guard (try? await content.run("return String(await window.iosQEMU.show(\(tops[index])));")) != nil else {
-                return nil
-            }
+            // If the script is gone, the page went on to another one by itself. news tells the browser so in a moment.
+            // Until then, this shows the beginning of that one.
+            if (try? await content.run("return String(await window.iosQEMU.show(\(tops[index])));")) == nil,
+               await content.arrive() == false { return nil }
             return await content.picture()
         }
         if version == page.version { page.pictures[index] = picture }

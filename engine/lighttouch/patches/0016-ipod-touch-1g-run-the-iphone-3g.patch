@@ -1,0 +1,1363 @@
+From: iOS QEMU
+Subject: [PATCH] ipod touch 1g: run the iPhone 3G
+
+The iPhone 3G has the first iPhone's S5L8900, power controller, Wi-Fi chip, buttons and flash, and other things
+around them (device trees of 2.2.1, 3.1.3 and 4.2.1):
+
+- The NOR flash and the display's panel share the first SPI bus, each with a pad as its chip select.
+- The digitizer is the iPod touch's, on the second bus, and its driver sends it the firmware with a PL080 channel that
+  it arms before it starts the bus. So the bus has request lines now, and asks for data only while it runs. Its receive
+  FIFO is 8 deep: the count in the status register has 4 bits.
+- The modem is on the third bus, in the frames that the 3GS uses, with request lines of a PL080 instead of CDMA
+  descriptors, and a clock that waits for the RUN bit.
+- A WM8991 is the audio codec, and the ringer switch works the other way round.
+- The vibration motor is on timer 5 of the SoC.
+
+For both phones:
+
+- The power controller takes 10 ms to switch the processor off. iOS 4 marks its memory for the way back only after it
+  has given the command, so waking it up started it anew.
+- The wait of a modem on a serial line before it breaks never ended on a modem on a SPI bus, and stopped the main loop
+  for good after the phone had put the modem to sleep.
+- The modem on a SPI bus offers an idle frame 16 ms after one with data, and then ever later up to 256 ms, not after
+  2 s every time. The phone sends its next command only then.
+
+--- a/contrib/ios-app/qemu-ios-ui.c
++++ b/contrib/ios-app/qemu-ios-ui.c
+@@ -464,6 +464,7 @@
+     { "iPod-Touch",    "n72ap",  320,  480, 1, 0, false, false, false, false, CLCD_PANEL },
+     { "iPod-Touch-1G", "n45ap",  320,  480, 1, 0, false, false, false, false, CLCD_PANEL },
+     { "iPhone-2G",     "m68ap",  320,  480, 1, 0, true,  false, false, false, CLCD_PANEL },
++    { "iPhone-3G",     "n82ap",  320,  480, 1, 0, true,  false, false, false, CLCD_PANEL },
+     { "n18",           "n18ap",  320,  480, 1, 0, false, false, false, false, CLCD_PANEL },
+     { "n88",           "n88ap",  320,  480, 1, 0, true,  false, true,  false, CLCD_PANEL },
+     /* s5l8930_display scans out 1024x768: the K48 panel is mounted landscape */
+--- a/hw/arm/ipod_touch_1g.c
++++ b/hw/arm/ipod_touch_1g.c
+@@ -1,7 +1,7 @@
+ /*
+  * The S5L8900 machines: iPod touch 1G (N45AP) -- `-M iPod-Touch-1G` -- and the
+- * original iPhone (M68AP) -- `-M iPhone-2G`. One machine; the boards differ in
+- * the data of an S5L8900Board (n45_board, m68_board below).
++ * original iPhone (M68AP) -- `-M iPhone-2G` and the iPhone 3G (N82AP) -- `-M iPhone-3G`. One machine; the
++ * boards differ in the data of an S5L8900Board (n45_board, m68_board, n82_board below).
+  *
+  * devos50's original qemu-ios target (branch ipod_touch_1g, 501c85c4f8),
+  * brought onto this tree. The boot chain is his: the public S5L8900 bootrom
+@@ -85,12 +85,13 @@
+     .name = "n45",
+     .accel_dt = "03000000",
+     .pmu_i2c = 1,
++    .codec = "wm8758", .codec_addr = 0x1a, .codec_mclk_hz = 9003600,
+     .als = "isl29003dl", .als_addr = 0x44, .als_irq = 0x4c,   /* "als,isl29003", interrupts <0x4c 1> */
+     /* i2s1: dma-parent dmac1, TX config 0x884 (peripheral 2), interrupts <0xaa> */
+     .codec_i2s = { N45_IIS1_BASE, 1, N45_I2S1_DMA_REQ_ID, 0xaa, .host_output = false },
+     .i2s_ram_bases = { N45_IIS0_BASE, N45_IIS2_BASE },
+     .piezo = true,
+-    .touch = "multitouch", .touch_atn_irq = 0x9b, .touch_cs_gpio = -1,
++    .touch = "multitouch", .touch_spi = 2, .touch_atn_irq = 0x9b, .touch_cs_gpio = -1,
+     .home_gpio = N45_GPIO_BUTTON_HOME, .home_irq = N45_GPIO_BUTTON_HOME_IRQ,
+     .power_gpio = N45_GPIO_BUTTON_POWER, .power_irq = N45_GPIO_BUTTON_POWER_IRQ,
+     .nand_banks = 8,
+@@ -106,7 +107,9 @@
+  */
+ static const S5L8900Board m68_board = {
+     .name = "m68",
++    .phone = true,
+     .pmu_i2c = 0,
++    .codec = "wm8758", .codec_addr = 0x1a, .codec_mclk_hz = 9003600,
+     .als = TYPE_S5L8930_TSL2561, .als_addr = 0x49, .als_irq = 0x49,   /* "als,tsl2561", interrupts <0x49 1> */
+     .codec_i2s = { N45_IIS2_BASE, 0, 0, 0x86, .host_output = true },
+     /*
+@@ -116,7 +119,7 @@
+     .bb_i2s = { N45_IIS1_BASE, 1, N45_I2S1_DMA_REQ_ID, 0xaa, .host_output = true },
+     .i2s_ram_bases = { N45_IIS0_BASE },
+     .piezo = false,
+-    .touch = TYPE_S5L8900_MULTITOUCH_Z1, .touch_atn_irq = 0xa3, .touch_cs_gpio = 0x0705,
++    .touch = TYPE_S5L8900_MULTITOUCH_Z1, .touch_spi = 2, .touch_atn_irq = 0xa3, .touch_cs_gpio = 0x0705,
+     .home_gpio = M68_GPIO_BUTTON_HOME, .home_irq = M68_GPIO_BUTTON_HOME_IRQ,
+     .power_gpio = N45_GPIO_BUTTON_POWER, .power_irq = N45_GPIO_BUTTON_POWER_IRQ,
+     .volup_gpio = M68_GPIO_BUTTON_VOLUP, .volup_irq = M68_GPIO_BUTTON_VOLUP_IRQ,
+@@ -129,6 +132,35 @@
+     .pwroff_hold_ms = 20000, .pwroff_settle_ms = 3000,
+ };
+ 
++/*
++ * n82ap 5H11's and 8C148's device trees: the M68's SoC, Wi-Fi chip, PMU, buttons and flash, but the NOR on SPI0
++ * (spi_cs0 GPIO 0x0400) with the panel beside it (spi_cs1 0x0705), the N45's Zephyr2 on SPI1 (interrupts <0x9b>),
++ * a WM8991 at 0x1B, the modem on SPI2 (hw/arm/s5l8930_bbspi.c) and the vibration motor on a timer.
++ */
++static const S5L8900Board n82_board = {
++    .name = "n82",
++    .phone = true,
++    .spi_nor = true,
++    .pmu_i2c = 0,
++    .codec = "wm8991", .codec_addr = 0x1b, .codec_mclk_hz = 12000000,   /* audio0 clock-frequency */
++    .codec_irq_gpio = 0x1604,   /* interrupts <0x2c>, active low: 4.x asks the codec why for as long as it is */
++    .als = "isl29003dl", .als_addr = 0x44, .als_irq = 0x49,
++    .codec_i2s = { N45_IIS2_BASE, 0, 0, 0x86, .host_output = true },
++    .bb_i2s = { N45_IIS1_BASE, 1, N45_I2S1_DMA_REQ_ID, 0xaa, .host_output = true },
++    .i2s_ram_bases = { N45_IIS0_BASE },
++    .touch = "multitouch", .touch_spi = 1, .touch_atn_irq = 0x9b, .touch_cs_gpio = -1,
++    .home_gpio = M68_GPIO_BUTTON_HOME, .home_irq = M68_GPIO_BUTTON_HOME_IRQ,
++    .power_gpio = N45_GPIO_BUTTON_POWER, .power_irq = N45_GPIO_BUTTON_POWER_IRQ,
++    .volup_gpio = M68_GPIO_BUTTON_VOLUP, .volup_irq = M68_GPIO_BUTTON_VOLUP_IRQ,
++    .voldown_gpio = M68_GPIO_BUTTON_VOLDOWN, .voldown_irq = M68_GPIO_BUTTON_VOLDOWN_IRQ,
++    .ring_gpio = M68_GPIO_RING_SWITCH, .ring_irq = M68_GPIO_RING_SWITCH_IRQ,
++    .ring_active_low = true,   /* button_ringerab's flags 0x10000, the M68's 0x100 */
++    .nand_banks = 4,
++    .bb_ifx = 1, .bb_max_data = 0x7f8,   /* spi2's protocol-version and max-data-size */
++    .accel_dt = "06000000",
++    .pwroff_hold_ms = 6000, .pwroff_settle_ms = 1500,
++};
++
+ static inline qemu_irq n45_irq(IPodTouch1GMachineState *s, int n)
+ {
+     return s->irq[n / 32][n % 32];
+@@ -496,19 +528,23 @@
+  * does that much itself. The peripherals keep the state that the loader would have to bring back.
+  */
+ #define N45_SLEEP_MARKS (N45_RAM_BASE + 0x80)
++/* The PMU takes a moment. 4.x marks its memory only after the command. */
++#define RAIL_OFF_NS (10 * SCALE_MS)
+ 
+-static void n45_ap_power(void *opaque, int n, int on)
++/* The motor runs as long as the timer gives it pulses. */
++static void n82_motor(void *opaque, unsigned n, const IPodTouchTimerOutput *out)
++{
++    if (n == 5) {
++        qemu_set_irq(opaque, out->period_ns && out->high_ns);
++    }
++}
++
++static void n45_rail_on(IPodTouch1GMachineState *s)
+ {
+-    IPodTouch1GMachineState *s = opaque;
+     static const char marks[8] = { 'X', 'S', 'O', 'M', 'P', 'S', 'U', 'S' };
+     static const char none[8];
+     char found[8];
+-    uint64_t cpu = arm_cpu_mp_affinity(s->cpu);
+ 
+-    if (!on) {
+-        arm_set_cpu_off(cpu);
+-        return;
+-    }
+     address_space_read(s->nsas, N45_SLEEP_MARKS, MEMTXATTRS_UNSPECIFIED, found, sizeof(found));
+     if (memcmp(found, marks, sizeof(marks))) {
+         qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+@@ -516,13 +552,42 @@
+     }
+     address_space_write(s->nsas, N45_SLEEP_MARKS, MEMTXATTRS_UNSPECIFIED, none, sizeof(none));
+     memory_region_set_enabled(&s->ram_at_zero, true);
+-    arm_set_cpu_on(cpu, 0, 0, arm_feature(&s->cpu->env, ARM_FEATURE_EL3) ? 3 : 1, false);
++    arm_set_cpu_on(arm_cpu_mp_affinity(s->cpu), 0, 0, arm_feature(&s->cpu->env, ARM_FEATURE_EL3) ? 3 : 1, false);
++}
++
++static void n45_rail_due(void *opaque)
++{
++    IPodTouch1GMachineState *s = opaque;
++
++    if (s->cpu->power_state == PSCI_ON) {
++        arm_set_cpu_off(arm_cpu_mp_affinity(s->cpu));
++        if (s->rail_wake) {
++            timer_mod(s->rail_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + RAIL_OFF_NS);
++        }
++    } else if (s->rail_wake) {
++        s->rail_wake = false;
++        n45_rail_on(s);
++    }
++}
++
++static void n45_ap_power(void *opaque, int n, int on)
++{
++    IPodTouch1GMachineState *s = opaque;
++
++    s->rail_wake = on;
++    if (!on) {
++        timer_mod(s->rail_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + RAIL_OFF_NS);
++    } else if (!timer_pending(s->rail_timer)) {
++        n45_rail_due(s);
++    }
+ }
+ 
+ static void n45_cpu_reset(void *opaque)
+ {
+     IPodTouch1GMachineState *s = opaque;
+ 
++    timer_del(s->rail_timer);
++    s->rail_wake = false;
+     memory_region_set_enabled(&s->ram_at_zero, false);
+     gles_host_set_debug(s->gles_debug);
+     gles_host_reset();
+@@ -584,7 +649,8 @@
+             return;
+         }
+     }
+-    bool active_low = gpio == s->board->volup_gpio || gpio == s->board->voldown_gpio;
++    bool active_low = gpio == s->board->volup_gpio || gpio == s->board->voldown_gpio ||
++                      (gpio == s->board->ring_gpio && s->board->ring_active_low);
+     bool was = gpio_is_on(pads, gpio) != active_low;
+ 
+     if (down == was) {
+@@ -783,8 +849,21 @@
+ /* ---- machine ----------------------------------------------------------- */
+ 
+ 
+-/* A UART has bytes for its DMA channel, or no more of them. */
+-static void m68_uart_rx_dma_req(void *opaque, int id, int level)
++/* The N82's modem asks for the clock: SRDY, a pad of its own and a source of the GPIO interrupt controller. */
++static void n82_modem_srdy(void *opaque, int n, int level)
++{
++    IPodTouch1GMachineState *s = opaque;
++
++    if (level) {
++        gpio_set_on(s->gpio->gpio_state, N82_GPIO_BB_SRDY);
++    } else {
++        gpio_set_off(s->gpio->gpio_state, N82_GPIO_BB_SRDY);
++    }
++    ipod_touch_sysic_set_pad(s->sysic, N82_GPIO_BB_SRDY_IRQ, level);
++}
++
++/* A peripheral has bytes for its DMA channel, or room for more, or no longer. */
++static void n45_dma_req(void *opaque, int id, int level)
+ {
+     pl080_set_dma_request(opaque, id, level);
+ }
+@@ -817,7 +896,8 @@
+     DeviceState *dev;
+     SysBusDevice *busdev;
+ 
+-    s->board = object_dynamic_cast(OBJECT(machine), TYPE_IPHONE_2G_MACHINE) ? &m68_board : &n45_board;
++    s->board = object_dynamic_cast(OBJECT(machine), TYPE_IPHONE_3G_MACHINE) ? &n82_board :
++               object_dynamic_cast(OBJECT(machine), TYPE_IPHONE_2G_MACHINE) ? &m68_board : &n45_board;
+ 
+     Object *cpuobj = object_new(machine->cpu_type);
+     s->cpu = ARM_CPU(cpuobj);
+@@ -885,13 +965,13 @@
+     allocate_ram(sysmem, "mpvd", N45_MPVD_BASE, 0x70000);
+     allocate_ram(sysmem, "h264bpd", N45_H264BPD_BASE, 0x1000);
+ 
+-    /* NOR: 1 MiB parallel CFI flash on -drive if=pflash */
++    /* NOR: 1 MiB on -drive if=pflash, parallel CFI flash or (N82, below) SPI flash */
+     DriveInfo *dinfo = drive_get(IF_PFLASH, 0, 0);
+     if (!dinfo) {
+         error_report("iPod-Touch-1G: the NOR image is required: -drive if=pflash,format=raw,file=nor.bin");
+         exit(1);
+     }
+-    if (!pflash_cfi02_register(N45_NOR_BASE, "nor", N45_NOR_SIZE, blk_by_legacy_dinfo(dinfo),
++    if (!s->board->spi_nor && !pflash_cfi02_register(N45_NOR_BASE, "nor", N45_NOR_SIZE, blk_by_legacy_dinfo(dinfo),
+                                4096, 1, 2, 0x00bf, 0x273f, 0x0, 0x0, 0x555, 0x2aa, 0)) {
+         error_report("iPod-Touch-1G: cannot register the NOR flash");
+         exit(1);
+@@ -922,6 +1002,10 @@
+         qdev_realize_and_unref(piezo, NULL, &error_fatal);
+         IPOD_TOUCH_TIMER(dev)->output_hook = ipod_touch_piezo_timer_output;
+         IPOD_TOUCH_TIMER(dev)->output_opaque = piezo;
++    } else if (s->board->bb_ifx) {
++        /* The vibration motor on timer 5 (/arm-io/timer/vibrator). */
++        IPOD_TOUCH_TIMER(dev)->output_hook = n82_motor;
++        IPOD_TOUCH_TIMER(dev)->output_opaque = ios_vibrator_line(OBJECT(machine));
+     }
+     memory_region_add_subregion(sysmem, N45_TIMER1_BASE, &IPOD_TOUCH_TIMER(dev)->iomem);
+     sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+@@ -945,9 +1029,11 @@
+     if (s->board->volup_gpio) {
+         /* The volume buttons are active low (buttons,m68 flags 0; AppleM68Buttons reads a low pad as held). */
+         qdev_prop_set_uint32(dev, "rest-high-pad", GPIO2PAD(s->board->volup_gpio));
+-        /* the ring switch is a level on the same pad: silent rests high */
++        /* the ring switch is a level on the same pad: silent rests high (low on the N82) */
+         qdev_prop_set_uint32(dev, "rest-high-mask", 1u << GPIO2PIN(s->board->volup_gpio) | 1u << GPIO2PIN(s->board->voldown_gpio) |
+-                             (s->ring_silent ? 1u << GPIO2PIN(s->board->ring_gpio) : 0));
++                             (s->ring_silent != s->board->ring_active_low ?
++                              1u << GPIO2PIN(s->board->ring_gpio) : 0) |
++                             (s->board->codec_irq_gpio ? 1u << GPIO2PIN(s->board->codec_irq_gpio) : 0));
+     }
+     s->gpio = IPOD_TOUCH_GPIO(dev);
+     memory_region_add_subregion(sysmem, N45_GPIO_BASE, &s->gpio->iomem);
+@@ -997,10 +1083,11 @@
+ 
+     /*
+      * The M68's baseband: the fake modem (hw/misc/ios_baseband*.c, docs/baseband/commcenter-1.0.md)
+-     * on UART1, its controls on the machine. baseband=off leaves UART1 a plain serial_hd(1).
++     * on UART1, its controls on the machine. baseband=off leaves UART1 a plain serial_hd(1). The N82's is the
++     * same modem on SPI2, in the framing of the 3GS (wired below, with the DMA controllers).
+      */
+     Chardev *modem = NULL;
+-    if (s->board == &m68_board && s->baseband) {
++    if (s->board->phone && s->baseband) {
+         static const char *const controls[] = {
+             "carrier", "mcc-mnc", "signal-dbm", "registered", "sim-present", "imsi", "iccid", "voicemail",
+             "answer-delay-ms", "incoming-call", "remote-answer", "remote-hangup", "incoming-sms",
+@@ -1012,16 +1099,24 @@
+         if (s->imei && s->imei[0]) {
+             object_property_set_str(OBJECT(dev), "imei", s->imei, &error_fatal);
+         }
+-        /* 1.x takes its time zone only from the network: lockdownd has no TimeZone to set. */
+-        qdev_prop_set_bit(dev, "nitz", true);
++        if (s->board->bb_ifx) {
++            qdev_prop_set_int32(dev, "ifx-version", s->board->bb_ifx);
++            qdev_prop_set_int32(dev, "ifx-max-data", s->board->bb_max_data);
++            qdev_prop_set_bit(dev, "gps", s->board->bb_gps);
++        } else {
++            /* 1.x takes its time zone only from the network: lockdownd has no TimeZone to set. */
++            qdev_prop_set_bit(dev, "nitz", true);
++        }
+         qdev_prop_set_uint64(dev, "rtc-epoch", s->rtc_epoch);   /* NITZ tells a pinned date, not the host's */
+         qdev_realize_and_unref(dev, NULL, &error_fatal);
+         for (int i = 0; i < ARRAY_SIZE(controls); i++) {
+             object_property_add_alias(OBJECT(machine), controls[i], OBJECT(dev), controls[i]);
+         }
+-        /* The M68's vibration motor hangs off the baseband (CommCenter's +xdrv=4). */
+-        qdev_connect_gpio_out_named(dev, "vibrator", 0, ios_vibrator_line(OBJECT(machine)));
+-        modem = ios_baseband_chardev(dev);
++        if (!s->board->bb_ifx) {
++            /* The M68's vibration motor hangs off the baseband (CommCenter's +xdrv=4). */
++            qdev_connect_gpio_out_named(dev, "vibrator", 0, ios_vibrator_line(OBJECT(machine)));
++            modem = ios_baseband_chardev(dev);
++        }
+     }
+ 
+     /* UARTs (Samsung, S5L interrupt semantics) */
+@@ -1033,17 +1128,17 @@
+         qdev_prop_set_bit(dev, "s5l8720-irq", true);
+         /* The M68's UART3: the CSR BlueCore that BTServer's BlueTool brings up (the N45 has no Bluetooth). */
+         qdev_prop_set_chr(dev, "chardev", i == 1 && modem ? modem :
+-                          i == 3 && s->board == &m68_board ? it_bt_csr_chardev(serial_hd(3)) : serial_hd(i));
++                          i == 3 && s->board->phone ? it_bt_csr_chardev(serial_hd(3)) : serial_hd(i));
+         qdev_prop_set_uint32(dev, "channel", i);
+         /* 16 deep on the M68's modem and Bluetooth ports: the S5L8900's UFSTAT receive count is four
+          * bits (0..15, a full flag above), so a deeper FIFO reads back as a wrapped,
+          * small count and the H5 driver stops reading mid-packet. (The console UARTs
+          * keep 256: only the host types into them.) */
+-        qdev_prop_set_uint32(dev, "rx-size", s->board == &m68_board && (i == 1 || i == 3) ? 16 : 256);
++        qdev_prop_set_uint32(dev, "rx-size", s->board->phone && (i == 1 || i == 3) ? 16 : 256);
+         qdev_prop_set_uint32(dev, "tx-size", 256);
+         /* The M68's baseband (UART1) and Bluetooth (UART3) ports flow-control on CTS. With
+          * nothing attached the far end reads ready, so a write goes out and finds no answer. */
+-        qdev_prop_set_bit(dev, "cts", s->board == &m68_board && (i == 1 || i == 3));
++        qdev_prop_set_bit(dev, "cts", s->board->phone && (i == 1 || i == 3));
+         /* 115200 8N1 would be 86.8 us per character (tx-char-ns=86800); left
+          * instant, since the guest's polled kprintf would otherwise take the
+          * whole boot to ~10x real time on this tree. */
+@@ -1053,10 +1148,31 @@
+         uart[i] = dev;
+     }
+ 
+-    /* SPI: nothing on SPI0, the LCD panel on SPI1, the Zephyr digitizer on SPI2 */
+-    ipod_touch_spi_create(N45_SPI0_BASE, n45_irq(s, N45_SPI0_IRQ), 0, "none", true);
+-    ipod_touch_spi_create(N45_SPI1_BASE, n45_irq(s, N45_SPI1_IRQ), 1, TYPE_S5L8900_LCD_PANEL, true);
+-    dev = ipod_touch_spi_create(N45_SPI2_BASE, n45_irq(s, N45_SPI2_IRQ), 2, s->board->touch, true);
++    /* SPI: nothing on SPI0, the LCD panel on SPI1, the Zephyr digitizer on SPI2; the N82 has the NOR and the panel
++     * on SPI0, each with its chip select pad, the digitizer on SPI1 and the modem on SPI2 */
++    if (s->board->spi_nor) {
++        static const struct { int nor, panel; } cs = { 0x0400, 0x0705 };
++
++        dev = ipod_touch_spi_create(N45_SPI0_BASE, n45_irq(s, N45_SPI0_IRQ), 0, "nor", true);
++        IPodTouchNORSPIState *nor = IPOD_TOUCH_SPI(dev)->nor;
++        ipod_touch_nor_spi_set_drive(nor, blk_by_legacy_dinfo(dinfo), &error_fatal);
++        DeviceState *panel = qdev_new(TYPE_S5L8900_LCD_PANEL_CS);
++        qdev_prop_set_uint8(panel, "cs", 1);
++        ssi_realize_and_unref(panel, IPOD_TOUCH_SPI(dev)->spi, &error_fatal);
++        qdev_connect_gpio_out(DEVICE(s->gpio), GPIO2PAD(cs.nor) * 8 + GPIO2PIN(cs.nor),
++                              qdev_get_gpio_in_named(DEVICE(nor), SSI_GPIO_CS, 0));
++        qdev_connect_gpio_out(DEVICE(s->gpio), GPIO2PAD(cs.panel) * 8 + GPIO2PIN(cs.panel),
++                              qdev_get_gpio_in_named(panel, SSI_GPIO_CS, 0));
++        dev = ipod_touch_spi_create(N45_SPI1_BASE, n45_irq(s, N45_SPI1_IRQ), 1, s->board->touch, true);
++        if (!s->modem) {
++            ipod_touch_spi_create(N45_SPI2_BASE, n45_irq(s, N45_SPI2_IRQ), 2, "none", true);
++        }
++    } else {
++        ipod_touch_spi_create(N45_SPI0_BASE, n45_irq(s, N45_SPI0_IRQ), 0, "none", true);
++        ipod_touch_spi_create(N45_SPI1_BASE, n45_irq(s, N45_SPI1_IRQ), 1, TYPE_S5L8900_LCD_PANEL, true);
++        dev = ipod_touch_spi_create(N45_SPI2_BASE, n45_irq(s, N45_SPI2_IRQ), 2, s->board->touch, true);
++    }
++    DeviceState *touch_spi = dev;
+     s->mt = IPOD_TOUCH_SPI(dev)->mt;
+     s->mt->sysic = s->sysic;       /* ATN straight into its GPIO-IC line (the N45's group 4 bit 27, devos50) */
+     s->mt->sysic_atn_group = s->board->touch_atn_irq / 32;
+@@ -1163,10 +1279,42 @@
+     /* From 1.1, the M68's Bluetooth driver has the DMAC fetch what the chip sends. It has to wait
+      * for each byte: without the UART's request, 2048 bytes that nobody sent arrived at once, and
+      * the driver panicked (1.1.1) or the interrupt never ended (1.1.3). */
+-    if (s->board == &m68_board) {
++    if (s->board->phone) {
+         pl080_attach_paced_peripheral(dmac[0], M68_UART3_RX_DMA_REQ_ID);
+         sysbus_connect_irq(SYS_BUS_DEVICE(uart[3]), 2,
+-                           qemu_allocate_irq(m68_uart_rx_dma_req, dmac[0], M68_UART3_RX_DMA_REQ_ID));
++                           qemu_allocate_irq(n45_dma_req, dmac[0], M68_UART3_RX_DMA_REQ_ID));
++    }
++    if (s->modem && s->board->bb_ifx) {
++        static const int ids[2] = { N82_SPI2_TX_DMA_REQ_ID, N82_SPI2_RX_DMA_REQ_ID };
++        static const struct { int gpio; const char *name; int n; } ctl[] = {
++            { N82_GPIO_BB_MRDY, "mrdy", 0 }, { N82_GPIO_BB_RADIO_ON, "ctl", 0 }, { N82_GPIO_BB_RST, "ctl", 1 },
++        };
++
++        dev = qdev_new(TYPE_IOS_BASEBAND_SPI);
++        object_property_set_link(OBJECT(dev), "modem", OBJECT(s->modem), &error_abort);
++        qdev_prop_set_uint32(dev, "base", N45_SPI2_BASE);
++        qdev_prop_set_bit(dev, "s5l8900", true);
++        sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
++        sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, N45_SPI2_BASE);
++        sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, n45_irq(s, N45_SPI2_IRQ));
++        for (int i = 0; i < 2; i++) {
++            pl080_attach_paced_peripheral(dmac[1], ids[i]);
++            qdev_connect_gpio_out_named(dev, "dma-req", i, qemu_allocate_irq(n45_dma_req, dmac[1], ids[i]));
++        }
++        for (int i = 0; i < ARRAY_SIZE(ctl); i++) {
++            qdev_connect_gpio_out(DEVICE(s->gpio), GPIO2PAD(ctl[i].gpio) * 8 + GPIO2PIN(ctl[i].gpio),
++                                  qdev_get_gpio_in_named(s->modem, ctl[i].name, ctl[i].n));
++        }
++        qdev_connect_gpio_out_named(s->modem, "srdy", 0, qemu_allocate_irq(n82_modem_srdy, s, 0));
++    }
++    /* The N82's touch driver sends the digitizer its firmware with DMA (spi1's dma-channels, on dmac1). */
++    if (s->board->touch_spi == 1) {
++        static const int ids[2] = { N82_SPI1_TX_DMA_REQ_ID, N82_SPI1_RX_DMA_REQ_ID };
++
++        for (int i = 0; i < 2; i++) {
++            pl080_attach_paced_peripheral(dmac[1], ids[i]);
++            qdev_connect_gpio_out_named(touch_spi, "dma-req", i, qemu_allocate_irq(n45_dma_req, dmac[1], ids[i]));
++        }
+     }
+ 
+     /* I2C0: accelerometer (and on the M68 the PMU and codec); I2C1: the N45's PMU and codec */
+@@ -1222,8 +1370,8 @@
+      * WM8758 codec at 0x1A beside it (the DT's audio0@1A), master of its port's frame clock from a 9.0036 MHz
+      * MCLK (AppleWM8758Audio's PLL table; hw/arm/ipod_touch_wm8758.c).
+      */
+-    I2CSlave *codec = i2c_slave_new("wm8758", 0x1A);
+-    qdev_prop_set_uint32(DEVICE(codec), "mclk-hz", 9003600);
++    I2CSlave *codec = i2c_slave_new(s->board->codec, s->board->codec_addr);
++    qdev_prop_set_uint32(DEVICE(codec), "mclk-hz", s->board->codec_mclk_hz);
+     i2c_slave_realize_and_unref(codec, i2c[s->board->pmu_i2c], &error_fatal);
+ 
+     /*
+@@ -1306,6 +1454,7 @@
+     qemu_register_reset(n45_cpu_reset, s);
+     qemu_input_handler_register(DEVICE(s->cpu), &n45_kbd_handler);
+     s->pwroff_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, n45_pwroff_tick, s);
++    s->rail_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, n45_rail_due, s);
+     s->btn_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, n45_button_release_due, s);
+     if (s->modem) {
+         s->modem_battery_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, m68_modem_battery, s);
+@@ -1649,7 +1798,8 @@
+     s->ring_silent = value;
+     if (s->gpio && s->board && s->board->ring_gpio) {
+         uint32_t bit = 1u << GPIO2PIN(s->board->ring_gpio);
+-        s->gpio->rest_high_mask = (s->gpio->rest_high_mask & ~bit) | (value ? bit : 0);   /* kept across a reboot */
++        s->gpio->rest_high_mask = (s->gpio->rest_high_mask & ~bit) |
++                                  (value != s->board->ring_active_low ? bit : 0);   /* kept across a reboot */
+         n45_button(s, s->board->ring_gpio, s->board->ring_irq, value);
+     }
+ }
+@@ -1695,6 +1845,17 @@
+     .class_init    = m68_machine_class_init,
+ };
+ 
++static void n82_machine_class_init(ObjectClass *klass, const void *data)
++{
++    MACHINE_CLASS(klass)->desc = "iPhone 3G (N82AP, S5L8900)";
++}
++
++static const TypeInfo n82_machine_info = {
++    .name          = TYPE_IPHONE_3G_MACHINE,
++    .parent        = TYPE_IPHONE_2G_MACHINE,
++    .class_init    = n82_machine_class_init,
++};
++
+ static const TypeInfo n45_machine_info = {
+     .name          = TYPE_IPOD_TOUCH_1G_MACHINE,
+     .parent        = TYPE_MACHINE,
+@@ -1708,6 +1869,7 @@
+ {
+     type_register_static(&n45_machine_info);
+     type_register_static(&m68_machine_info);
++    type_register_static(&n82_machine_info);
+ }
+ 
+ type_init(n45_machine_types)
+--- a/hw/arm/ipod_touch_nor_spi.c
++++ b/hw/arm/ipod_touch_nor_spi.c
+@@ -188,6 +188,28 @@
+     }
+ }
+ 
++void ipod_touch_nor_spi_set_drive(IPodTouchNORSPIState *s, BlockBackend *blk, Error **errp)
++{
++    if (blk_getlength(blk) != NOR_FLASH_SIZE) {
++        error_setg(errp, "the NOR must contain exactly %u bytes", NOR_FLASH_SIZE);
++        return;
++    }
++    if (blk_set_perm(blk, BLK_PERM_CONSISTENT_READ | BLK_PERM_WRITE, BLK_PERM_ALL, errp) < 0) {
++        return;
++    }
++    if (blk_attach_dev(blk, DEVICE(s)) < 0) {
++        error_setg(errp, "could not attach the NOR's drive");
++        return;
++    }
++    blk_ref(blk);
++    s->blk = blk;
++    blk_set_disable_request_queuing(s->blk, true);
++    initialize_nor(s);
++    if (s->nor_size != NOR_FLASH_SIZE) {
++        error_setg(errp, "could not read the NOR");
++    }
++}
++
+ /* A failed host write remains fatal to this embedded session, across reset. */
+ static bool nor_io_failed;
+ 
+--- a/hw/arm/ipod_touch_spi.c
++++ b/hw/arm/ipod_touch_spi.c
+@@ -12,7 +12,9 @@
+ 
+ static int apple_spi_word_size(IPodTouchSPIState *s)
+ {
+-    switch (R_CFG_WORD_SIZE(REG(s, R_CFG))) {
++    uint32_t cfg = REG(s, R_CFG);
++
++    switch (s->s5l8900 ? R_CFG_WORD_SIZE_8900(cfg) : R_CFG_WORD_SIZE(cfg)) {
+     case R_CFG_WORD_SIZE_8B:
+         return 1;
+     case R_CFG_WORD_SIZE_16B:
+@@ -114,6 +116,32 @@
+     return rx;
+ }
+ 
++/* The S5L8900's receive FIFO is 8 deep as well: iBoot takes its count from four bits of STATUS. */
++static bool apple_spi_rx_full(IPodTouchSPIState *s)
++{
++    return fifo8_num_used(&s->rx_fifo) >= (s->s5l8900 ? 8 : R_FIFO_RX_DEPTH);
++}
++
++/* A DMA controller moves the data (boards that connect the request lines). */
++static bool apple_spi_by_dma(IPodTouchSPIState *s)
++{
++    return s->s5l8900 && s->dma_req[0] && R_CFG_MODE(REG(s, R_CFG)) == R_CFG_MODE_DMA;
++}
++
++/*
++ * The controller asks for data only once it runs: a driver arms the DMA channel first. What it asks for arrives while
++ * this drives the line, so nothing may follow it in a handler.
++ */
++static void apple_spi_update_dma(IPodTouchSPIState *s)
++{
++    bool on = apple_spi_by_dma(s) && (REG(s, R_CTRL) & R_CTRL_RUN);
++
++    qemu_set_irq(s->dma_req[1], on && !fifo8_is_empty(&s->rx_fifo));
++    on = apple_spi_by_dma(s) && (REG(s, R_CTRL) & R_CTRL_RUN);
++    qemu_set_irq(s->dma_req[0], on && fifo8_num_free(&s->tx_fifo) >= 4 &&
++                                !(REG(s, R_RXCNT) > 0 && apple_spi_rx_full(s)));
++}
++
+ static void apple_spi_run(IPodTouchSPIState *s)
+ {
+     uint32_t tx;
+@@ -136,6 +164,9 @@
+     apple_spi_update_xfer_tx(s);
+ 
+     while ((REG(s, R_TXCNT) || drain_tx) && !fifo8_is_empty(&s->tx_fifo)) {
++        if (apple_spi_by_dma(s) && REG(s, R_RXCNT) > 0 && apple_spi_rx_full(s)) {
++            break;   /* the clock waits until the DMA has fetched what came in */
++        }
+         tx = (uint32_t)fifo8_pop(&s->tx_fifo);
+         rx = apple_spi_transfer(s, tx);
+         if (REG(s, R_TXCNT)) {
+@@ -143,7 +174,7 @@
+         }
+         apple_spi_update_xfer_tx(s);
+         if (REG(s, R_RXCNT) > 0) {
+-            if (fifo8_is_full(&s->rx_fifo)) {
++            if (apple_spi_rx_full(s)) {
+                 /* A full RX FIFO is a guest pacing error, not a QEMU bug: set
+                  * the overflow status bit and drop the byte instead of
+                  * aborting the whole process (the abort used to shadow this
+@@ -159,7 +190,7 @@
+     }
+ 
+     // fetch the remaining bytes by sending sentinel bytes.
+-    while (!fifo8_is_full(&s->rx_fifo) && (REG(s, R_RXCNT) > 0) && (REG(s, R_CFG) & R_CFG_AGD)) {
++    while (!apple_spi_rx_full(s) && (REG(s, R_RXCNT) > 0) && (REG(s, R_CFG) & R_CFG_AGD)) {
+         rx = apple_spi_transfer(s, 0xff);
+         /* The loop condition already guarantees the FIFO is not full here. */
+         fifo8_push(&s->rx_fifo, (uint8_t)rx);
+@@ -207,7 +238,7 @@
+             buf = fifo8_pop_bufptr(&s->rx_fifo, word_size, &num);
+             memcpy(&r, buf, num);
+ 
+-            if (fifo8_is_empty(&s->rx_fifo)) {
++            if (fifo8_is_empty(&s->rx_fifo) || apple_spi_by_dma(s)) {
+                 run = true;
+             }
+             break;
+@@ -233,6 +264,7 @@
+         apple_spi_run(s);
+     }
+     apple_spi_update_irq(s);
++    apple_spi_update_dma(s);
+     return r;
+ }
+ 
+@@ -277,6 +309,7 @@
+             break;
+         }
+         fifo8_push_all(&s->tx_fifo, (uint8_t *)&r, word_size);
++        run = apple_spi_by_dma(s);
+         break;
+     case R_CFG:
+         run = true;
+@@ -305,6 +338,7 @@
+     }
+ 
+     apple_spi_update_irq(s);
++    apple_spi_update_dma(s);
+ }
+ 
+ static const MemoryRegionOps spi_ops = {
+@@ -331,6 +365,8 @@
+      */
+     s->last_irq = 0;
+     qemu_set_irq(s->irq, 0);
++    qemu_set_irq(s->dma_req[0], 0);
++    qemu_set_irq(s->dma_req[1], 0);
+ }
+ 
+ static void ipod_touch_spi_realize(DeviceState *dev, struct Error **errp)
+@@ -350,10 +386,12 @@
+     sysbus_init_irq(sbd, &s->irq);
+     sysbus_init_irq(sbd, &s->cs_line);
+     qdev_init_gpio_in_named(dev, apple_spi_cs_set, SSI_GPIO_CS, 1);
++    qdev_init_gpio_out_named(dev, s->dma_req, "dma-req", 2);
+     char name[5];
+     snprintf(name, 5, "spi%d", s->base);
+     memory_region_init_io(&s->iomem, OBJECT(s), &spi_ops, s, name,
+                           SPI_MMIO_SIZE);
++    s->iomem.disable_reentrancy_guard = s->s5l8900;   /* its DMA requests are served at once, in its own handlers */
+     sysbus_init_mmio(sbd, &s->iomem);
+ 
+     fifo8_create(&s->tx_fifo, s->tx_fifo_depth);
+--- a/hw/arm/ipod_touch_timer.c
++++ b/hw/arm/ipod_touch_timer.c
+@@ -143,6 +143,20 @@
+     }
+ }
+ 
++/* The channel with a register at `addr`, and the number of its timer. */
++static IPodTouchTimerChannel *timer_channel(IPodTouchTimerState *s, hwaddr addr, unsigned *n)
++{
++    *n = addr / TIMER_STRIDE;
++    if (*n < TIMER_NUM_CHANNELS) {
++        return &s->chan[*n];
++    }
++    if (addr >= TIMER_5 && addr < TIMER_5 + TIMER_STRIDE) {
++        *n = 5;
++        return &s->timer5;
++    }
++    return NULL;
++}
++
+ static uint32_t timer_channel_read(const IPodTouchTimerChannel *c, hwaddr reg)
+ {
+     switch (reg) {
+@@ -157,6 +171,8 @@
+ 
+ static void s5l8900_timer1_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+ {
++    IPodTouchTimerChannel *c;
++    unsigned n;
+     //fprintf(stderr, "%s: writing 0x%08x to 0x%08x\n", __func__, value, addr);
+     IPodTouchTimerState *s = (struct IPodTouchTimerState *) opaque;
+     BQL_LOCK_GUARD();
+@@ -208,10 +224,8 @@
+          * pwm). Their interrupts are not modeled: no kernel seen enables one
+          * (3A101a only ever writes STATE 0 at boot and drives timer 1 as PWM).
+          */
+-        if (addr < TIMER_NUM_CHANNELS * TIMER_STRIDE) {
+-            unsigned n = addr / TIMER_STRIDE;
+-            IPodTouchTimerChannel *c = &s->chan[n];
+-
++        c = timer_channel(s, addr, &n);
++        if (c) {
+             timer_channel_write(c, addr % TIMER_STRIDE, value,
+                                 qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+             if (addr % TIMER_STRIDE == TIMER_STATE && s->output_hook) {
+@@ -301,6 +315,8 @@
+ 
+ static uint64_t s5l8900_timer1_read_locked(IPodTouchTimerState *s, hwaddr addr)
+ {
++    IPodTouchTimerChannel *c;
++    unsigned n;
+     switch (addr) {
+         case TIMER_IRQSTAT:
+             return s->irqstat; // ~0; // s->irqstat;
+@@ -308,8 +324,9 @@
+         if (addr == s->irqlatch) {
+             return 0xffffffff;
+         }
+-        if (addr < TIMER_NUM_CHANNELS * TIMER_STRIDE) {
+-            return timer_channel_read(&s->chan[addr / TIMER_STRIDE], addr % TIMER_STRIDE);
++        c = timer_channel(s, addr, &n);
++        if (c) {
++            return timer_channel_read(c, addr % TIMER_STRIDE);
+         }
+         break;
+     }
+@@ -366,6 +383,7 @@
+     s->next_planned_tick = 0;
+     s->base_time = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+     memset(s->chan, 0, sizeof(s->chan));
++    memset(&s->timer5, 0, sizeof(s->timer5));
+     if (s->st_timer) {
+         timer_del(s->st_timer);
+     }
+@@ -435,6 +453,25 @@
+     }
+ };
+ 
++static bool timer5_needed(void *opaque)
++{
++    IPodTouchTimerState *s = opaque;
++    static const IPodTouchTimerChannel zero;
++
++    return memcmp(&s->timer5, &zero, sizeof(zero));
++}
++
++static const VMStateDescription vmstate_timer5 = {
++    .name = "ipod_touch_timer/timer5",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .needed = timer5_needed,
++    .fields = (const VMStateField[]) {
++        VMSTATE_STRUCT(timer5, IPodTouchTimerState, 1, vmstate_timer_channel, IPodTouchTimerChannel),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
+ static const VMStateDescription vmstate_ipod_touch_timer = {
+     .name = "ipod_touch_timer",
+     .version_id = 2,
+@@ -463,6 +500,7 @@
+     },
+     .subsections = (const VMStateDescription * const []) {
+         &vmstate_timer_channels,
++        &vmstate_timer5,
+         NULL
+     }
+ };
+--- a/hw/arm/ipod_touch_wm8991.c
++++ b/hw/arm/ipod_touch_wm8991.c
+@@ -0,0 +1,165 @@
++/*
++ * Wolfson WM8991 audio codec, 2-wire control interface (iPhone 3G, I2C0 address 0x1B: the device tree's audio0@1B,
++ * AppleWM8991Audio). Registers are 16 bits wide behind an 8-bit address: a write is the address and the value's two
++ * bytes, a read the address, a repeated start and the two bytes. Register 0 reads the chip's ID and a write to it
++ * resets the file (WM8991 datasheet, "Control interface").
++ *
++ * The analog side is not modeled. "lrclk" is the frame clock the codec gives its I2S port when it is the master;
++ * nothing drives it here, so the port plays at its 44.1 kHz.
++ */
++#include "qemu/osdep.h"
++#include "hw/i2c/i2c.h"
++#include "hw/core/qdev-clock.h"
++#include "hw/core/qdev-properties.h"
++#include "migration/vmstate.h"
++#include "qom/object.h"
++
++#define TYPE_WM8991 "wm8991"
++OBJECT_DECLARE_SIMPLE_TYPE(WM8991State, WM8991)
++
++#define WM8991_NREGS 128
++#define WM8991_ID    0x8990
++
++#define WM8991_GPIO_STATUS   0x12
++#define WM8991_GPIO_POLARITY 0x17
++#define WM8991_IRQ           0x1000 /* in both */
++
++struct WM8991State {
++    I2CSlave i2c;
++    uint8_t nbytes;                 /* in this write, the address included */
++    uint8_t address;
++    uint8_t high;                   /* the value's first byte */
++    bool second;                    /* a read returned the high byte */
++    uint16_t reg[WM8991_NREGS];
++    uint32_t mclk_hz;
++    Clock *lrclk;
++};
++
++static void wm8991_defaults(WM8991State *s)
++{
++    static const struct { uint8_t reg; uint16_t value; } defaults[] = {
++        { 2, 0x6000 }, { 4, 0x4050 }, { 5, 0x4000 }, { 6, 0x01c8 }, { 8, 0x0040 }, { 9, 0x0040 }, { 10, 0x0004 },
++        { 11, 0x00c0 }, { 12, 0x00c0 }, { 14, 0x0100 }, { 15, 0x00c0 }, { 16, 0x00c0 }, { 19, 0x1000 },
++        { 20, 0x1010 }, { 21, 0x1010 }, { 22, 0x8000 }, { 23, 0x0800 }, { 24, 0x008b }, { 25, 0x008b },
++        { 26, 0x008b }, { 27, 0x008b }, { 30, 0x0066 }, { 31, 0x0022 }, { 32, 0x0079 }, { 33, 0x0079 },
++        { 34, 0x0003 }, { 35, 0x0003 }, { 37, 0x0100 }, { 58, 0x0180 },
++    };
++
++    memset(s->reg, 0, sizeof(s->reg));
++    s->reg[0] = WM8991_ID;
++    for (int i = 0; i < ARRAY_SIZE(defaults); i++) {
++        s->reg[defaults[i].reg] = defaults[i].value;
++    }
++}
++
++static int wm8991_event(I2CSlave *i2c, enum i2c_event event)
++{
++    WM8991State *s = WM8991(i2c);
++
++    if (event == I2C_START_SEND) {
++        s->nbytes = 0;
++    } else if (event == I2C_START_RECV) {
++        s->second = false;
++    }
++    return 0;
++}
++
++static int wm8991_send(I2CSlave *i2c, uint8_t data)
++{
++    WM8991State *s = WM8991(i2c);
++
++    switch (s->nbytes) {
++    case 0:
++        s->address = data;
++        break;
++    case 1:
++        s->high = data;
++        break;
++    case 2:
++        if (s->address == 0) {
++            wm8991_defaults(s);
++        } else if (s->address < WM8991_NREGS) {
++            s->reg[s->address] = s->high << 8 | data;
++        }
++        break;
++    default:
++        return 0;
++    }
++    s->nbytes++;
++    return 0;
++}
++
++static uint8_t wm8991_recv(I2CSlave *i2c)
++{
++    WM8991State *s = WM8991(i2c);
++    uint16_t value = s->address < WM8991_NREGS ? s->reg[s->address] : 0;
++
++    /* The interrupt output, which nothing raises here, as its polarity makes it look. iOS 4 asks until it does. */
++    if (s->address == WM8991_GPIO_STATUS && (s->reg[WM8991_GPIO_POLARITY] & WM8991_IRQ)) {
++        value |= WM8991_IRQ;
++    }
++    s->second = !s->second;
++    return s->second ? value >> 8 : value;
++}
++
++static void wm8991_reset(DeviceState *dev)
++{
++    WM8991State *s = WM8991(dev);
++
++    s->nbytes = s->address = s->high = 0;
++    s->second = false;
++    wm8991_defaults(s);
++}
++
++static void wm8991_init(Object *obj)
++{
++    WM8991(obj)->lrclk = qdev_init_clock_out(DEVICE(obj), "lrclk");
++}
++
++static const Property wm8991_properties[] = {
++    DEFINE_PROP_UINT32("mclk-hz", WM8991State, mclk_hz, 0),
++};
++
++static const VMStateDescription vmstate_wm8991 = {
++    .name = TYPE_WM8991,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_I2C_SLAVE(i2c, WM8991State),
++        VMSTATE_UINT8(nbytes, WM8991State),
++        VMSTATE_UINT8(address, WM8991State),
++        VMSTATE_UINT8(high, WM8991State),
++        VMSTATE_BOOL(second, WM8991State),
++        VMSTATE_UINT16_ARRAY(reg, WM8991State, WM8991_NREGS),
++        VMSTATE_CLOCK(lrclk, WM8991State),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
++static void wm8991_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    I2CSlaveClass *k = I2C_SLAVE_CLASS(klass);
++
++    dc->vmsd = &vmstate_wm8991;
++    device_class_set_legacy_reset(dc, wm8991_reset);
++    device_class_set_props(dc, wm8991_properties);
++    k->event = wm8991_event;
++    k->send = wm8991_send;
++    k->recv = wm8991_recv;
++}
++
++static const TypeInfo wm8991_info = {
++    .name          = TYPE_WM8991,
++    .parent        = TYPE_I2C_SLAVE,
++    .instance_size = sizeof(WM8991State),
++    .instance_init = wm8991_init,
++    .class_init    = wm8991_class_init,
++};
++
++static void wm8991_register_types(void)
++{
++    type_register_static(&wm8991_info);
++}
++
++type_init(wm8991_register_types)
+--- a/hw/arm/meson.build
++++ b/hw/arm/meson.build
+@@ -97,7 +97,7 @@
+ arm_ss.add(when: 'CONFIG_IPAD1', if_true: files('s5l8920.c', 's5l8920_pmgr.c', 's5l8920_dart.c', 's5l8920_pwm.c', 's5l8920_vxd.c', 's5l8920_vxd_h264.c', 's5l8920_jpeg.c'))
+ arm_ss.add(when: 'CONFIG_IPAD1', if_true: files('s5l8950.c', 'cs42l65.c', 'cs35l19.c'))
+ # Synopsys DWC OTG device core, PHY register file and host TCP bridge: shared by the S5L8720 and S5L8930 machines.
+-arm_ss.add(when: 'CONFIG_IPOD_TOUCH_1G', if_true: files('ipod_touch_1g.c', 's5l8900_fmc.c', 's5l8900_nand_ecc.c', 's5l8900_adm.c', 's5l8900_lcd_panel.c', 's5l8900_multitouch_z1.c', 'ipod_touch_wm8758.c', 'ipod_touch_piezo.c'))
++arm_ss.add(when: 'CONFIG_IPOD_TOUCH_1G', if_true: files('ipod_touch_1g.c', 's5l8900_fmc.c', 's5l8900_nand_ecc.c', 's5l8900_adm.c', 's5l8900_lcd_panel.c', 's5l8900_multitouch_z1.c', 'ipod_touch_wm8758.c', 'ipod_touch_wm8991.c', 'ipod_touch_piezo.c'))
+ # The NAND image store: the S5L8900 FMC's, the S5L8720 FMSS's and the S5L8930 IOP's files.
+ arm_ss.add(when: 'CONFIG_IPOD_TOUCH_1G', if_true: files('nand-image.c'))
+ arm_ss.add(when: 'CONFIG_IPOD_TOUCH_2G', if_true: files('nand-image.c'))
+--- a/hw/arm/s5l8900_lcd_panel.c
++++ b/hw/arm/s5l8900_lcd_panel.c
+@@ -50,9 +50,29 @@
+     .class_init = s5l8900_lcd_panel_class_init,
+ };
+ 
++static int s5l8900_lcd_panel_set_cs(SSIPeripheral *dev, bool level)
++{
++    S5L8900_LCD_PANEL(dev)->cur_cmd = 0;
++    return 0;
++}
++
++static void s5l8900_lcd_panel_cs_class_init(ObjectClass *klass, const void *data)
++{
++    SSIPeripheralClass *k = SSI_PERIPHERAL_CLASS(klass);
++    k->set_cs = s5l8900_lcd_panel_set_cs;
++    k->cs_polarity = SSI_CS_LOW;
++}
++
++static const TypeInfo s5l8900_lcd_panel_cs_type_info = {
++    .name = TYPE_S5L8900_LCD_PANEL_CS,
++    .parent = TYPE_S5L8900_LCD_PANEL,
++    .class_init = s5l8900_lcd_panel_cs_class_init,
++};
++
+ static void s5l8900_lcd_panel_register_types(void)
+ {
+     type_register_static(&s5l8900_lcd_panel_type_info);
++    type_register_static(&s5l8900_lcd_panel_cs_type_info);
+ }
+ 
+ type_init(s5l8900_lcd_panel_register_types)
+--- a/hw/arm/s5l8930_bbspi.c
++++ b/hw/arm/s5l8930_bbspi.c
+@@ -11,6 +11,11 @@
+  * the current frame's MISO still holds (built at RUN; the IFX reply never depends
+  * on the same frame's MOSI), TXDATA has room for the rest of TXCNT. MOSI goes to
+  * the modem when complete, and the TX chain is released with sink_done.
++ *
++ * The iPhone 3G's S5L8900 (property "s5l8900") has the same protocol with other plumbing: PL080 channels that wait
++ * for request lines ("dma-req": 0 room to send, 1 data received) and are armed before the frame, one count register
++ * for both directions, the word size two bits lower in CFG, and a clock that waits for CTRL RUN: the driver writes it
++ * when SRDY has come up.
+  */
+ #include "qemu/osdep.h"
+ #include "qemu/log.h"
+@@ -41,9 +46,13 @@
+ #define CFG_RXONLY      (1u << 0)   /* no TX half: the kernel's idle, pre-armed receive frame */
+ #define CFG_IE_COMPLETE (1u << 21)
+ #define ST_COMPLETE     (1u << 22)
++#define ST_RXREADY      (1u << 0)
++#define ST_TXEMPTY      (1u << 1)
+ 
+ #define FRAME_MAX   4096
+-#define BBSPI_IDLE_MS 2000          /* clock an idle receive pre-arm after this (bbspi_idle) */
++/* Clock an idle receive pre-arm after this (bbspi_idle): soon after a frame with data, and then ever later. */
++#define BBSPI_IDLE_MS     16
++#define BBSPI_IDLE_MAX_MS 256
+ 
+ struct IosBbSpiState {
+     SysBusDevice parent_obj;
+@@ -52,9 +61,12 @@
+     qemu_irq irq;
+     DeviceState *modem;          /* the ios-baseband device, set by the board */
+     DeviceState *cdma;           /* the CDMA engine whose channels feed the FIFOs */
++    qemu_irq dma_req[2];         /* or the request lines of a PL080 */
++    bool s5l8900;
+     uint32_t base;               /* MMIO base: the CDMA sees the FIFOs at base + 0x10/0x20 */
+     QEMUBH *kick;                /* resume stalled chains outside our own MMIO handlers */
+     QEMUTimer *idle;             /* an idle receive pre-arm left waiting too long */
++    uint32_t idle_ms;
+ 
+     uint32_t regs[0x100 / 4];
+     uint8_t tx[FRAME_MAX];
+@@ -65,7 +77,20 @@
+ 
+ static unsigned bbspi_ws(IosBbSpiState *s)
+ {
+-    return 1u << MIN((s->regs[R_CFG / 4] >> 15) & 3, 2);
++    return 1u << MIN((s->regs[R_CFG / 4] >> (s->s5l8900 ? 13 : 15)) & 3, 2);
++}
++
++/* Does the clock run? Once SRDY is up, in a frame. */
++static bool bbspi_clocked(IosBbSpiState *s)
++{
++    return s->modem && ios_baseband_spi_srdy(s->modem) && (s->regs[R_CFG / 4] & CFG_GO) &&
++           (!s->s5l8900 || (s->regs[R_CTRL / 4] & CTRL_RUN));
++}
++
++/* The bytes this transfer sends. */
++static uint32_t bbspi_tx_total(IosBbSpiState *s)
++{
++    return MIN(s->regs[(s->s5l8900 ? R_RXCNT : R_TXCNT) / 4] * bbspi_ws(s), FRAME_MAX);
+ }
+ 
+ static void bbspi_irq(IosBbSpiState *s)
+@@ -77,7 +102,7 @@
+ /* Both halves done (or this transfer has no TX half): the frame is complete. */
+ static void bbspi_check_done(IosBbSpiState *s)
+ {
+-    uint32_t t = s->regs[R_TXCNT / 4] * bbspi_ws(s);
++    uint32_t t = bbspi_tx_total(s);
+ 
+     if (s->rx_len && s->rx_pos >= s->rx_len && (!t || s->tx_len >= t) &&
+         !(s->regs[R_STATUS / 4] & ST_COMPLETE)) {
+@@ -93,6 +118,14 @@
+     } \
+ } while (0)
+ 
++/* A frame's header begins with the length of its data. */
++static void bbspi_saw(IosBbSpiState *s, const uint8_t *frame)
++{
++    if (frame[0] || (frame[1] & 0x0f)) {
++        s->idle_ms = BBSPI_IDLE_MS;
++    }
++}
++
+ /*
+  * The modem's frame for this transfer, built when the clock first runs (SRDY up), not
+  * at go: the kernel pre-arms a receive-only frame as its idle state, and the frame
+@@ -104,6 +137,7 @@
+ 
+     if (n && !s->rx_len && s->modem) {
+         ios_baseband_spi_xfer(s->modem, NULL, s->rx, n);
++        bbspi_saw(s, s->rx);
+         s->rx_len = n;
+         s->rx_pos = 0;
+         TRACE("frame: %u bytes, MISO hdr %02x %02x %02x %02x\n", n,
+@@ -123,11 +157,11 @@
+ 
+     TRACE("dma asks %s (srdy %d, rx %u/%u, tx %u)\n", to_device ? "tx" : "rx",
+           s->modem && ios_baseband_spi_srdy(s->modem), s->rx_pos, s->rx_len, s->tx_len);
+-    if (!s->modem || !ios_baseband_spi_srdy(s->modem) || !(s->regs[R_CFG / 4] & CFG_GO)) {
+-        return 0;                              /* the clock only runs in a frame, once SRDY is up */
++    if (!bbspi_clocked(s)) {
++        return 0;
+     }
+     if (to_device) {
+-        uint32_t t = MIN(s->regs[R_TXCNT / 4] * bbspi_ws(s), FRAME_MAX);
++        uint32_t t = bbspi_tx_total(s);
+ 
+         return t > s->tx_len ? t - s->tx_len : 0;
+     }
+@@ -135,20 +169,39 @@
+     return s->rx_len - s->rx_pos;
+ }
+ 
++/* Lower the request lines that have nothing more to ask for (safe in our own handlers, raising them is not). */
++static void bbspi_req_drop(IosBbSpiState *s)
++{
++    bool run = bbspi_clocked(s);
++
++    if (!run || s->tx_len >= bbspi_tx_total(s)) {
++        qemu_set_irq(s->dma_req[0], 0);
++    }
++    if (!run || s->rx_pos >= s->rx_len) {
++        qemu_set_irq(s->dma_req[1], 0);
++    }
++}
++
+ static uint64_t bbspi_read(void *opaque, hwaddr addr, unsigned size)
+ {
+     IosBbSpiState *s = opaque;
+     uint32_t r = 0;
+ 
+     if (addr != R_RXDATA) {
+-        TRACE("rd %02x = %08x\n", (unsigned)addr, addr < sizeof(s->regs) ? s->regs[addr / 4] : 0);
+-        return addr < sizeof(s->regs) ? s->regs[addr / 4] : 0;
++        r = addr < sizeof(s->regs) ? s->regs[addr / 4] : 0;
++        if (addr == R_STATUS && s->s5l8900) {
++            /* 2.x polls the first bit when the DMA is done with a frame, which is when all of it has moved. */
++            r |= ST_RXREADY | ST_TXEMPTY;
++        }
++        TRACE("rd %02x = %08x\n", (unsigned)addr, r);
++        return r;
+     }
+     for (unsigned i = 0; i < bbspi_ws(s) && s->rx_pos < s->rx_len; i++) {
+         r |= (uint32_t)s->rx[s->rx_pos++] << (8 * i);
+     }
+     if (s->rx_len && s->rx_pos == s->rx_len) {
+         TRACE("MISO drained\n");
++        bbspi_req_drop(s);
+     }
+     bbspi_check_done(s);
+     return r;
+@@ -173,6 +226,7 @@
+             s->tx_len = 0;
+             s->rx_len = s->rx_pos = 0;
+             s->regs[R_STATUS / 4] &= ~ST_COMPLETE;
++            bbspi_req_drop(s);
+         }
+         s->regs[R_CTRL / 4] = val & CTRL_RUN;
+         if (val & CTRL_RUN) {
+@@ -181,10 +235,12 @@
+              * while data flows): it waits for the modem to clock it, so ask for
+              * SRDY. A receive-only frame with RUN is the idle pre-arm: leave it.
+              */
+-            if (s->modem && (s->regs[R_CFG / 4] & CFG_GO) && !(s->regs[R_CFG / 4] & CFG_RXONLY)) {
++            if (bbspi_clocked(s)) {
++                /* nothing to ask for */
++            } else if (s->modem && (s->regs[R_CFG / 4] & CFG_GO) && !(s->regs[R_CFG / 4] & CFG_RXONLY)) {
+                 ios_baseband_spi_request(s->modem);
+             } else if (s->regs[R_CFG / 4] & CFG_GO) {
+-                timer_mod(s->idle, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + BBSPI_IDLE_MS);
++                timer_mod(s->idle, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + s->idle_ms);
+             }
+             bbspi_start(s);
+         }
+@@ -194,7 +250,7 @@
+         bbspi_irq(s);
+         break;
+     case R_TXDATA:
+-        t = MIN(s->regs[R_TXCNT / 4] * bbspi_ws(s), FRAME_MAX);
++        t = bbspi_tx_total(s);
+         for (unsigned i = 0; i < bbspi_ws(s) && s->tx_len < t; i++) {
+             s->tx[s->tx_len++] = val >> (8 * i);   /* bounded: the loop's tx_len < t <= FRAME_MAX */
+         }
+@@ -202,10 +258,12 @@
+             TRACE("MOSI hdr %02x %02x %02x %02x | %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
+                   s->tx[0], s->tx[1], s->tx[2], s->tx[3], s->tx[4], s->tx[5], s->tx[6],
+                   s->tx[7], s->tx[8], s->tx[9], s->tx[10], s->tx[11], s->tx[12], s->tx[13]);
++            bbspi_saw(s, s->tx);
+             ios_baseband_spi_xfer(s->modem, s->tx, NULL, t);
+             if (s->cdma) {
+                 s5l8930_cdma_sink_done(s->cdma, s->base + R_TXDATA, 4);
+             }
++            bbspi_req_drop(s);
+         }
+         bbspi_check_done(s);
+         break;
+@@ -218,6 +276,7 @@
+             TRACE("frame end: MISO read %u/%u, MOSI %u\n", s->rx_pos, s->rx_len, s->tx_len);
+             ios_baseband_spi_done(s->modem, s->rx_len && !s->rx_pos ? s->rx : NULL);
+             s->rx_len = s->rx_pos = 0;
++            bbspi_req_drop(s);
+         }
+         bbspi_irq(s);
+         break;
+@@ -245,6 +304,7 @@
+ 
+     memset(s->regs, 0, sizeof(s->regs));
+     s->tx_len = s->rx_len = s->rx_pos = 0;
++    s->idle_ms = BBSPI_IDLE_MS;
+     qemu_set_irq(s->irq, 0);
+ }
+ 
+@@ -259,6 +319,11 @@
+ 
+     if (s->cdma) {
+         s5l8930_cdma_kick(s->cdma);
++    } else {
++        /* The PL080 moves what is asked for at once, while the line rises. */
++        qemu_set_irq(s->dma_req[1], bbspi_avail(s, R_RXDATA, false) > 0);
++        qemu_set_irq(s->dma_req[0], bbspi_avail(s, R_TXDATA, true) > 0);
++        bbspi_req_drop(s);
+     }
+ }
+ 
+@@ -268,6 +333,9 @@
+  * of its credits drifts and it believes it has none, nobody moves and CommCenter
+  * resets the baseband about 45 s later (seen in N90 soaks). So clock an idle
+  * pre-arm now and then: an empty frame that carries a fresh grant.
++ *
++ * What the kernel has to say waits for that as well, a command's answer to the next command mostly. With 2 s every
++ * time, 4.2.1 on the iPhone 3G took a minute to show its carrier, and gave up on the exchange before it sleeps.
+  */
+ static void bbspi_idle(void *opaque)
+ {
+@@ -275,6 +343,7 @@
+ 
+     if (s->modem && (s->regs[R_CFG / 4] & CFG_GO) && (s->regs[R_CFG / 4] & CFG_RXONLY) &&
+         (s->regs[R_CTRL / 4] & CTRL_RUN) && !s->rx_len) {
++        s->idle_ms = MIN(s->idle_ms * 2, BBSPI_IDLE_MAX_MS);
+         ios_baseband_spi_request(s->modem);
+     }
+ }
+@@ -309,12 +378,14 @@
+     memory_region_init_io(&s->iomem, obj, &bbspi_ops, s, "ios-baseband-spi", 0x100);
+     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
+     sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++    qdev_init_gpio_out_named(DEVICE(obj), s->dma_req, "dma-req", 2);
+ }
+ 
+ static const Property bbspi_props[] = {
+     DEFINE_PROP_LINK("modem", IosBbSpiState, modem, TYPE_IOS_BASEBAND, DeviceState *),
+     DEFINE_PROP_LINK("cdma", IosBbSpiState, cdma, TYPE_S5L8930_CDMA, DeviceState *),
+     DEFINE_PROP_UINT32("base", IosBbSpiState, base, 0),
++    DEFINE_PROP_BOOL("s5l8900", IosBbSpiState, s5l8900, false),
+ };
+ 
+ static int bbspi_post_load(void *opaque, int version_id)
+--- a/hw/misc/ios_baseband.c
++++ b/hw/misc/ios_baseband.c
+@@ -243,6 +243,7 @@
+     ios_bb_tick(&s->bb, now);
+     iosbb_vibrator_update(s);
+     if (s->ifx_version) {
++        s->bb.sleep_due_ms = 0;                /* only a serial line breaks */
+         iosbb_srdy_update(s);
+     } else {
+         iosbb_flush(s);
+--- a/include/hw/arm/ipod_touch_1g.h
++++ b/include/hw/arm/ipod_touch_1g.h
+@@ -33,6 +33,8 @@
+ /* The iPhone: the same machine state, its board table chosen by type. */
+ #define TYPE_IPHONE_2G "iPhone-2G"
+ #define TYPE_IPHONE_2G_MACHINE MACHINE_TYPE_NAME(TYPE_IPHONE_2G)
++#define TYPE_IPHONE_3G "iPhone-3G"
++#define TYPE_IPHONE_3G_MACHINE MACHINE_TYPE_NAME(TYPE_IPHONE_3G)
+ 
+ /* VIC lines */
+ #define N45_TIMER1_IRQ      0x7
+@@ -93,21 +95,31 @@
+ } S5L8900I2SPort;
+ 
+ typedef struct S5L8900Board {
+-    const char *name;                /* "n45", "m68" */
+-    unsigned pmu_i2c;                /* the bus of the PCF50635 (0x73) and the WM8758 (0x1A) */
++    const char *name;                /* "n45", "m68", "n82" */
++    bool phone;                      /* a modem, Bluetooth on UART3, volume buttons and a ring switch */
++    bool spi_nor;                    /* the NOR on SPI0 beside the panel (N82), not on the memory bus */
++    unsigned pmu_i2c;                /* the bus of the PCF50635 (0x73) and the codec */
++    const char *codec;               /* the codec's model, its address and MCLK */
++    uint8_t codec_addr;
++    uint32_t codec_mclk_hz;
++    uint32_t codec_irq_gpio;         /* the pad of its interrupt line, which rests high (0: none) */
+     const char *als;                 /* the I2C0 light sensor's model (the DT's i2c0/als), its address and INT */
+     uint8_t als_addr;
+     unsigned als_irq;
+-    S5L8900I2SPort codec_i2s;        /* the WM8758's data port */
++    S5L8900I2SPort codec_i2s;        /* the codec's data port */
++    int bb_ifx, bb_max_data;         /* a modem on SPI2: the framing's version and data size (0: on UART1) */
++    bool bb_gps;                     /* the modem has the GPS */
+     S5L8900I2SPort bb_i2s;           /* the baseband's voice port (base 0: none) */
+     hwaddr i2s_ram_bases[2];         /* the other I2S windows: RAM, unmodeled (0: none) */
+     bool piezo;                      /* /arm-io/timer/buzzer */
+-    const char *touch;               /* the SPI2 peripheral: Zephyr2 or Zephyr1 */
++    const char *touch;               /* the digitizer: Zephyr2 or Zephyr1, on touch_spi */
++    unsigned touch_spi;              /* 1 (N82) or 2 */
+     unsigned touch_atn_irq;          /* GPIO-IC line of the digitizer's ATN */
+     int touch_cs_gpio;               /* its chip select pad (-1: none wired) */
+     uint32_t home_gpio, home_irq, power_gpio, power_irq;
+     uint32_t volup_gpio, volup_irq, voldown_gpio, voldown_irq;   /* 0: none */
+     uint32_t ring_gpio, ring_irq;                                 /* 0: none */
++    bool ring_active_low;            /* a low pad is the ring switch at silent */
+     unsigned nand_banks;             /* chip enables populated (the DT disk's reg mask) */
+     const char *accel_dt;            /* the DT accelerometer's "orientation" (ios_dt_mount) */
+     unsigned pwroff_hold_ms;         /* system_powerdown: how long Hold is held */
+@@ -158,6 +170,15 @@
+ #define N45_UART2_BASE        0x3CC08000
+ #define N45_UART3_BASE        0x3CC0C000
+ #define M68_UART3_RX_DMA_REQ_ID 13   /* on dmac0, as 1.1.1's driver configures the channel */
++#define N82_SPI1_TX_DMA_REQ_ID  12   /* on dmac1, the device tree's spi1 dma-channels: 0xb00 and 0x101a */
++#define N82_SPI1_RX_DMA_REQ_ID  13
++#define N82_SPI2_TX_DMA_REQ_ID  14   /* the modem's: 0xb80 and 0x101e */
++#define N82_SPI2_RX_DMA_REQ_ID  15
++#define N82_GPIO_BB_MRDY        0x1702
++#define N82_GPIO_BB_SRDY        0x1804
++#define N82_GPIO_BB_SRDY_IRQ    0x07   /* spi2 interrupts */
++#define N82_GPIO_BB_RADIO_ON    0x1507
++#define N82_GPIO_BB_RST         0x0700
+ #define N45_UART4_BASE        0x3CC10000
+ #define N45_IIS1_BASE         0x3CD00000
+ #define N45_I2S1_DMA_REQ_ID   2            /* dmac1 */
+@@ -222,6 +243,8 @@
+     LIS302DLState *accel;            /* the LIS302DL on I2C0; it keeps the attitude (accel-pitch/-roll/-pose) */
+     bool ring_silent;                /* M68: the ring/silent switch toward silent ("ring-switch") */
+     /* momentary buttons: when each went down, and releases held back to a minimum press */
++    QEMUTimer *rail_timer;           /* until the processor loses its power, and until it has it again */
++    bool rail_wake;                  /* something woke it in between */
+     QEMUTimer *btn_timer;
+     uint32_t btn_gpio[4], btn_irq[4];
+     int64_t btn_pressed_ns[4];
+--- a/include/hw/arm/ipod_touch_nor_spi.h
++++ b/include/hw/arm/ipod_touch_nor_spi.h
+@@ -47,5 +47,7 @@
+ 
+ bool ipod_touch_nor_io_failed(void);
+ void ipod_touch_nor_spi_open_overlay(IPodTouchNORSPIState *s, const char *path, Error **errp);
++/* The flash is this drive (-drive if=pflash), read and written in place. */
++void ipod_touch_nor_spi_set_drive(IPodTouchNORSPIState *s, BlockBackend *blk, Error **errp);
+ 
+ #endif
+\ No newline at end of file
+--- a/include/hw/arm/ipod_touch_spi.h
++++ b/include/hw/arm/ipod_touch_spi.h
+@@ -23,9 +23,12 @@
+ #define  R_CFG_AGD               (1 << 0)
+ #define  R_CFG_CPHA              (1 << 1)
+ #define  R_CFG_CPOL              (1 << 2)
++#define  R_CFG_MODE(_x)          (((_x) >> 5) & 0x3)   /* S5L8900: 1 = the CPU moves the data, 2 = DMA */
++#define  R_CFG_MODE_DMA          2
+ #define  R_CFG_IE_RXREADY        (1 << 7)
+ #define  R_CFG_IE_TXEMPTY        (1 << 8)
+ #define  R_CFG_WORD_SIZE(_x)     (((_x) >> 15) & 0x3)
++#define  R_CFG_WORD_SIZE_8900(_x) (((_x) >> 13) & 0x3)
+ #define  R_CFG_WORD_SIZE_8B      0
+ #define  R_CFG_WORD_SIZE_16B     1
+ #define  R_CFG_WORD_SIZE_32B     2
+@@ -75,6 +78,7 @@
+     qemu_irq irq;
+     uint32_t last_irq;
+     qemu_irq cs_line;
++    qemu_irq dma_req[2];   /* "dma-req": the S5L8900's request lines, 0 room to send, 1 data received */
+ 
+     uint32_t regs[SPI_MMIO_SIZE >> 2];
+     uint8_t base;          /* "index" property: controller number, names the bus */
+--- a/include/hw/arm/ipod_touch_timer.h
++++ b/include/hw/arm/ipod_touch_timer.h
+@@ -29,6 +29,7 @@
+ #define TIMER_PRESCALER 0x10
+ #define TIMER_NUM_CHANNELS 4     /* timers 0-3 at 0x00/0x20/0x40/0x60 */
+ #define TIMER_STRIDE 0x20
++#define TIMER_5 0xC0              /* its pin drives the iPhone 3G's vibration motor */
+ 
+ /*
+  * One of timers 0-3. The register meanings are the S5L8900 kernel's own
+@@ -78,8 +79,9 @@
+     void (*first_config_hook)(void *opaque);
+     void *first_config_opaque;
+     IPodTouchTimerChannel chan[TIMER_NUM_CHANNELS];
++    IPodTouchTimerChannel timer5;
+     uint32_t input_hz;     /* "input-hz" property: the timers' input clock (nclk) */
+-    /* Board hook run whenever a channel's output waveform changes (a piezo on it). */
++    /* Board hook run whenever a channel's output waveform changes (a piezo or a motor on it). */
+     void (*output_hook)(void *opaque, unsigned ch, const IPodTouchTimerOutput *out);
+     void *output_opaque;
+     uint64_t tick_interval;
+--- a/include/hw/arm/s5l8900_lcd_panel.h
++++ b/include/hw/arm/s5l8900_lcd_panel.h
+@@ -5,6 +5,8 @@
+ #include "hw/ssi/ssi.h"
+ 
+ #define TYPE_S5L8900_LCD_PANEL "s5l8900.lcdpanel"
++/* The same on a bus it shares (N82): it only listens while its chip select is low. */
++#define TYPE_S5L8900_LCD_PANEL_CS "s5l8900.lcdpanel-cs"
+ OBJECT_DECLARE_SIMPLE_TYPE(S5L8900LCDPanelState, S5L8900_LCD_PANEL)
+ 
+ typedef struct S5L8900LCDPanelState {

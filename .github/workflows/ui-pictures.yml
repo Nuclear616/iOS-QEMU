@@ -159,7 +159,7 @@ jobs:
         run: |
           python3 guest/make-catalog.py upstream-lighttouchmac/LightTouchMac/Resources/firmware-catalog.json build/catalog.json
           bash test/ui/setup.sh build/DerivedData/Build/Products/Release-iphonesimulator/UITest.app build/catalog.json build/lighttouch-guest-tools \
-            n88ap-7E18 k48ap-7B500 m68ap-1A543a n72ap-5H11a
+            n88ap-7E18 k48ap-7B500 m68ap-1A543a n82ap-7E18
 
       - name: Upload the pictures
         if: always()

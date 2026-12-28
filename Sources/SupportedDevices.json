@@ -207,6 +207,147 @@
   ]
  },
  {
+  "board": "n82ap",
+  "name": "iPhone 3G",
+  "versions": [
+   {
+    "version": "2.0",
+    "build": "5A347",
+    "status": "runs",
+    "id": "n82ap-5A347",
+    "setup": "download",
+    "size": 235957125,
+    "tried": true
+   },
+   {
+    "version": "2.0.1",
+    "build": "5B108",
+    "status": "runs",
+    "id": "n82ap-5B108",
+    "setup": "download",
+    "size": 261224227,
+    "tried": true
+   },
+   {
+    "version": "2.1",
+    "build": "5F136",
+    "status": "runs",
+    "id": "n82ap-5F136",
+    "setup": "download",
+    "size": 249341655,
+    "tried": true
+   },
+   {
+    "version": "2.2",
+    "build": "5G77",
+    "status": "runs",
+    "id": "n82ap-5G77",
+    "setup": "download",
+    "size": 258342348,
+    "tried": true
+   },
+   {
+    "version": "2.2.1",
+    "build": "5H11",
+    "status": "runs",
+    "id": "n82ap-5H11",
+    "setup": "download",
+    "size": 258359073,
+    "tried": true
+   },
+   {
+    "version": "3.0",
+    "build": "7A341",
+    "status": "runs",
+    "id": "n82ap-7A341",
+    "setup": "download",
+    "size": 241229233,
+    "tried": true
+   },
+   {
+    "version": "3.0.1",
+    "build": "7A400",
+    "status": "runs",
+    "id": "n82ap-7A400",
+    "setup": "download",
+    "size": 241274617,
+    "tried": true
+   },
+   {
+    "version": "3.1",
+    "build": "7C144",
+    "status": "runs",
+    "id": "n82ap-7C144",
+    "setup": "download",
+    "size": 253361339,
+    "tried": true
+   },
+   {
+    "version": "3.1.2",
+    "build": "7D11",
+    "status": "runs",
+    "id": "n82ap-7D11",
+    "setup": "download",
+    "size": 253340786,
+    "tried": true
+   },
+   {
+    "version": "3.1.3",
+    "build": "7E18",
+    "status": "runs",
+    "id": "n82ap-7E18",
+    "setup": "download",
+    "size": 239139281,
+    "tried": true
+   },
+   {
+    "version": "4.0",
+    "build": "8A293",
+    "status": "runs",
+    "id": "n82ap-8A293",
+    "setup": "download",
+    "size": 306274631,
+    "tried": true
+   },
+   {
+    "version": "4.0.1",
+    "build": "8A306",
+    "status": "runs",
+    "id": "n82ap-8A306",
+    "setup": "download",
+    "size": 320237975,
+    "tried": true
+   },
+   {
+    "version": "4.0.2",
+    "build": "8A400",
+    "status": "runs",
+    "id": "n82ap-8A400",
+    "setup": "download",
+    "size": 320216794,
+    "tried": true
+   },
+   {
+    "version": "4.1",
+    "build": "8B117",
+    "status": "runs",
+    "id": "n82ap-8B117",
+    "setup": "download",
+    "size": 323137556,
+    "tried": true
+   },
+   {
+    "version": "4.2.1",
+    "build": "8C148",
+    "status": "runs",
+    "id": "n82ap-8C148",
+    "setup": "download",
+    "size": 338579762,
+    "tried": true
+   }
+  ]
+ },
+ {
   "board": "n88ap",
   "name": "iPhone 3GS",
   "versions": [

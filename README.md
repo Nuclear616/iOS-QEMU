@@ -52,7 +52,7 @@ QEMU cannot be initialized twice, as it never releases all that it has. So both 
 
 ## Devices and versions
 
-The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touch 2G, with Cydia, 8 GB and current certificates. Much of this file is about that one. The app does not offer the iPod touches any more, but those that someone already has still work, and stay on the Home page until they get deleted. The other is [the emulator](https://github.com/samhenrigold/qemu-ios) of [Light Touch](https://github.com/samhenrigold/LightTouchMac) by Sam Henri Gold. It runs everything else on the **iOS Versions** page: from the first iPhone with iPhone OS 1.0 to 3.1.3 (all but 2.0.2) to the iPhone 3GS, the iPhone 4 and the iPad, and iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 on the iPhone 5.
+The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touch 2G, with Cydia, 8 GB and current certificates. Much of this file is about that one. The app does not offer the iPod touches any more, but those that someone already has still work, and stay on the Home page until they get deleted. The other is [the emulator](https://github.com/samhenrigold/qemu-ios) of [Light Touch](https://github.com/samhenrigold/LightTouchMac) by Sam Henri Gold. It runs everything else on the **iOS Versions** page: from the first iPhone with iPhone OS 1.0 to 3.1.3 (all but 2.0.2) and the iPhone 3G with 2.0 to 4.2.1 to the iPhone 3GS, the iPhone 4 and the iPad, and iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 on the iPhone 5.
 
 **Get** downloads the firmware from Apple, checks it, and turns it into a device on the iPhone itself, with Light Touch's converter. Where Apple does not offer a version, **Open** takes the file from you. Versions from 4.0 start once during that, to create the keys for their data, so they need JIT then. An iPhone runs all devices but the iPad, which needs an iPad.
 
@@ -64,7 +64,7 @@ The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touc
 | `engine/lighttouch/guest-tools.sh`, `guest` | Builds the small programs that run inside the devices |
 | `Sources/LightTouchDevices.swift` | Sets devices up and puts the arguments for the emulator together |
 | `engine/lighttouch/test` | Runs that same file on Linux |
-| `guest/make-catalog.py`, `guest/make-device-list.py` | Make the app's catalogs from Light Touch's, and `guest/more-firmware.json` for iOS 8 to 10 |
+| `guest/make-catalog.py`, `guest/make-device-list.py` | Make the app's catalogs from Light Touch's, and `guest/more-firmware.json` for the iPhone 3G and for iOS 8 to 10 |
 
 Versions marked **TESTED** were set up and started that way on Linux. Light Touch runs the others marked **NEW**, but nobody tried them with this app.
 
@@ -111,7 +111,9 @@ The **Build IPA with iOS QEMU Runtime** workflow compiles the two emulators and 
 ## Current limitations
 
 - Most versions were tested with the headless Linux build, and only some of them on a real iPhone.
-- On the first iPhone, iPhone OS 2 and 3 switch the processor off about a minute after the display, as the real one does. The Home button wakes it, but an alarm does not yet.
+- The first iPhone and the iPhone 3G switch their processor off about a minute after the display, as the real ones do (from iPhone OS 2 on). The Home button wakes them, but an alarm does not yet.
+- Ringtones and music are silent on these two, as the chip that decodes them is not emulated. The sounds of the system play.
+- iPhone OS 2.0.2 is missing on them. Nobody has published the keys of its files.
 - iPhone OS 1.1.4 sometimes stops at the Apple logo if the iPhone is busy at that moment. Starting it again helps.
 - Devices from before version 0.7 of the app have to be set up again for Cydia and the current certificates, and those with iOS 9 from before 0.10.1 for the packages of Cydia.
 - iOS 7 is new and only 7.1.2 has been tested. Its first start takes a few minutes, and it reacts slowly for the first two or three minutes after every start, while it does its own work in the background. Its Bluetooth is off.

@@ -17,6 +17,8 @@ const lighttouch_machine *qemu_ios_device_info_at(int index) {
     static const lighttouch_machine machines[] = {
         {.machine = "iPhone-2G", .board = "m68ap", .screen_width = 320, .screen_height = 480, .screen_scale = 1,
          .has_cellular = true, .panel_min = 64, .panel_max_width = 1024, .panel_max_height = 511, .panel_width_step = 2},
+        {.machine = "iPhone-3G", .board = "n82ap", .screen_width = 320, .screen_height = 480, .screen_scale = 1,
+         .has_cellular = true, .panel_min = 64, .panel_max_width = 1024, .panel_max_height = 511, .panel_width_step = 2},
         {.machine = "iPod-Touch-1G", .board = "n45ap", .screen_width = 320, .screen_height = 480, .screen_scale = 1,
          .panel_min = 64, .panel_max_width = 1024, .panel_max_height = 511, .panel_width_step = 2},
     };

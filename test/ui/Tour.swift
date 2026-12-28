@@ -49,12 +49,17 @@ final class Tour: XCTestCase {
         XCTAssertTrue(app.staticTexts["CYDIA"].exists)
     }
 
-    /// Waits until the version is set up, and shows what the app says if it does not get there.
+    /// Waits until the version is set up.
     private func waitForStart(_ version: String) {
         if app.buttons["Start " + version].firstMatch.waitForExistence(timeout: 300) { return }
-        picture("Not ready")
-        for text in app.staticTexts.allElementsBoundByIndex.prefix(40) { print("SHOWN", text.label) }
         XCTFail("\(version) is not ready.")
+    }
+
+    /// Shows what the app says if a test does not get to its end.
+    override func tearDown() {
+        guard testRun?.hasSucceeded == false else { return }
+        picture("Problem")
+        for text in app.staticTexts.allElementsBoundByIndex.prefix(40) { print("SHOWN", text.label) }
     }
 
     /// The row of a device's page that leads to its files. A row is one button, whose name has all that the row says.
