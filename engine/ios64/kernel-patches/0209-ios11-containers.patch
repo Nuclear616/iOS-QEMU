@@ -1,0 +1,155 @@
+iOS 11: which folder belongs to a program
+
+App extensions ask the sandbox for their own container and end at once if it
+has none. lsd registers the containers by signing identifier, as on a device;
+the stand-in now remembers and returns them.
+---
+diff --git a/bsd/kern/sweet_amfi.c b/bsd/kern/sweet_amfi.c
+index 92741e1..616f5a0 100644
+--- a/bsd/kern/sweet_amfi.c
++++ b/bsd/kern/sweet_amfi.c
+@@ -25,6 +25,7 @@
+ #if defined(ARM64_BOARD_CONFIG_SWEET)
+ #include <kern/debug.h>
+ #include <kern/kalloc.h>
++#include <kern/locks.h>
+ #include <kern/startup.h>
+ #include <libkern/OSAtomic.h>
+ #include <libkern/amfi/amfi.h>
+@@ -388,6 +389,125 @@ sweet_sandbox_extension_consume(user_addr_t arg)
+ 	return a.handle ? copyout(&handle, (user_addr_t)a.handle, sizeof(handle)) : 0;
+ }
+ 
++/*
++ * Containers (iOS 11): lsd and containermanagerd say which folder belongs to a
++ * signing identifier (op 13: { identifier, path or NULL, is it an app group }),
++ * and the program with that identifier is asked for by its pid (op 4: { pid,
++ * path buffer, its size }). An app extension whose own folder is unknown gives
++ * up at its start ("plug-in has invalid sandbox or container").
++ */
++struct sweet_container {
++	struct sweet_container *next;
++	char                   *identifier;
++	char                   *path;
++	size_t                  identifier_size, path_size;
++};
++
++static LCK_GRP_DECLARE(sweet_container_grp, "sweet containers");
++static LCK_MTX_DECLARE(sweet_container_lock, &sweet_container_grp);
++static struct sweet_container *sweet_containers;
++
++static int
++sweet_sandbox_set_container(user_addr_t arg)
++{
++	user64_addr_t a[3];
++	char *identifier = NULL, *path = NULL;
++	size_t identifier_size = 0, path_size = 0;
++	struct sweet_container *c, **link;
++	int error = copyin(arg, a, sizeof(a));
++
++	if (error || a[0] == 0 || a[2] != 0) {
++		return error;
++	}
++	identifier = kalloc_data(MAXPATHLEN, Z_WAITOK | Z_ZERO);
++	path = kalloc_data(MAXPATHLEN, Z_WAITOK | Z_ZERO);
++	if (identifier == NULL || path == NULL) {
++		error = ENOMEM;
++		goto out;
++	}
++	error = copyinstr((user_addr_t)a[0], identifier, MAXPATHLEN, &identifier_size);
++	if (error == 0 && a[1] != 0) {
++		error = copyinstr((user_addr_t)a[1], path, MAXPATHLEN, &path_size);
++	}
++	if (error) {
++		goto out;
++	}
++	c = path_size > 1 ? kalloc_type(struct sweet_container, Z_WAITOK | Z_ZERO) : NULL;
++	if (c != NULL) {
++		c->identifier_size = identifier_size;
++		c->path_size = path_size;
++		c->identifier = kalloc_data(identifier_size, Z_WAITOK | Z_ZERO | Z_NOFAIL);
++		c->path = kalloc_data(path_size, Z_WAITOK | Z_ZERO | Z_NOFAIL);
++		memcpy(c->identifier, identifier, identifier_size);
++		memcpy(c->path, path, path_size);
++	}
++	lck_mtx_lock(&sweet_container_lock);
++	for (link = &sweet_containers; *link != NULL; link = &(*link)->next) {
++		if (strcmp((*link)->identifier, identifier) == 0) {
++			break;
++		}
++	}
++	struct sweet_container *old = *link;
++	if (old != NULL) {
++		*link = old->next;
++	}
++	if (c != NULL) {
++		c->next = sweet_containers;
++		sweet_containers = c;
++	}
++	lck_mtx_unlock(&sweet_container_lock);
++	if (old != NULL) {
++		kfree_data(old->identifier, old->identifier_size);
++		kfree_data(old->path, old->path_size);
++		kfree_type(struct sweet_container, old);
++	}
++out:
++	if (identifier) {
++		kfree_data(identifier, MAXPATHLEN);
++	}
++	if (path) {
++		kfree_data(path, MAXPATHLEN);
++	}
++	return error;
++}
++
++static int
++sweet_sandbox_container_path(user_addr_t arg)
++{
++	user64_addr_t a[3];
++	char *path;
++	size_t size = 0;
++	int error = copyin(arg, a, sizeof(a));
++
++	if (error) {
++		return error;
++	}
++	path = kalloc_data(MAXPATHLEN, Z_WAITOK | Z_ZERO);
++	if (path == NULL) {
++		return ENOMEM;
++	}
++	proc_t p = proc_find((int)a[0]);
++	const char *identifier = p != PROC_NULL ? cs_identity_get(p) : NULL;
++	if (identifier != NULL) {
++		lck_mtx_lock(&sweet_container_lock);
++		for (struct sweet_container *c = sweet_containers; c != NULL; c = c->next) {
++			if (strcmp(c->identifier, identifier) == 0) {
++				size = c->path_size;
++				memcpy(path, c->path, size);
++				break;
++			}
++		}
++		lck_mtx_unlock(&sweet_container_lock);
++	}
++	if (p != PROC_NULL) {
++		proc_rele(p);
++	}
++	error = size == 0 ? ENOENT : a[1] == 0 || a[2] < size ? ERANGE :
++	    copyout(path, (user_addr_t)a[1], size);
++	kfree_data(path, MAXPATHLEN);
++	return error;
++}
++
+ extern bool sweet_old_userland(void);  /* osfmk/ipc/mach_msg.c */
+ 
+ static int
+@@ -421,7 +541,10 @@ sweet_sandbox_syscall(struct proc *p, int call, user_addr_t arg)
+ 			return error;
+ 		}
+ 		return 0;
++	case 0xd:       /* set container path */
++		return sweet_old_userland() ? sweet_sandbox_set_container(arg) : 0;
+ 	case 4:         /* container path (audit token / pid) */
++		return sweet_old_userland() ? sweet_sandbox_container_path(arg) : ENOENT;
+ 	case 0x43:      /* container expected */
+ 		return ENOENT;
+ 	default:
