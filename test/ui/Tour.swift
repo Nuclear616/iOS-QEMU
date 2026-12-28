@@ -100,8 +100,11 @@ final class Tour: XCTestCase {
         text.typeText("\n10.1.2.3 test.example")
         picture("Files 4 Text")
         app.buttons["Apply"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Edit as Text"].firstMatch.waitForExistence(timeout: 20))
+        // The page of the file is under that of its text all the time.
+        XCTAssertTrue(app.buttons["Apply"].firstMatch.waitForNonExistence(timeout: 20))
+        sleep(1)
         app.buttons["Back"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Edit as Text"].firstMatch.waitForNonExistence(timeout: 20))
         app.swipeUp(velocity: .fast)
         visible("New Folder").tap()
         let name = app.alerts.textFields.firstMatch
