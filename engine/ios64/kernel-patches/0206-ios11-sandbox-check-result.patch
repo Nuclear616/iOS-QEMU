@@ -1,0 +1,44 @@
+iOS 11: write the result of sandbox_check()
+
+This kernel has no sandbox, and its stand-in answers sandbox_check() with
+success. iOS 11 passes the address of a result that it does not initialize and
+expects the kernel to fill it in; without that launchd refuses services at
+random ("not privileged"), and the window server finds no display.
+---
+diff --git a/bsd/kern/sweet_amfi.c b/bsd/kern/sweet_amfi.c
+index d3a95da..92741e1 100644
+--- a/bsd/kern/sweet_amfi.c
++++ b/bsd/kern/sweet_amfi.c
+@@ -388,6 +388,8 @@ sweet_sandbox_extension_consume(user_addr_t arg)
+ 	return a.handle ? copyout(&handle, (user_addr_t)a.handle, sizeof(handle)) : 0;
+ }
+ 
++extern bool sweet_old_userland(void);  /* osfmk/ipc/mach_msg.c */
++
+ static int
+ sweet_sandbox_syscall(struct proc *p, int call, user_addr_t arg)
+ {
+@@ -402,6 +404,23 @@ sweet_sandbox_syscall(struct proc *p, int call, user_addr_t arg)
+ 		return sweet_sandbox_extension_issue(arg);
+ 	case 6:         /* extension consume */
+ 		return sweet_sandbox_extension_consume(arg);
++	case 2:         /* sandbox_check */
++	case 0x1c:      /* reference */
++	case 0x22:      /* protected volume */
++		if (sweet_old_userland()) {
++			/*
++			 * iOS 11 passes the address of an uninitialized result
++			 * first. There is no sandbox, so: nothing is denied.
++			 */
++			user64_addr_t result_addr = 0;
++			uint64_t result = 0;
++			int error = copyin(arg, &result_addr, sizeof(result_addr));
++			if (error == 0 && result_addr != 0) {
++				error = copyout(&result, (user_addr_t)result_addr, sizeof(result));
++			}
++			return error;
++		}
++		return 0;
+ 	case 4:         /* container path (audit token / pid) */
+ 	case 0x43:      /* container expected */
+ 		return ENOENT;
