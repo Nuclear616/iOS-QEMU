@@ -1,0 +1,70 @@
+Input devices: let iOS 12 and earlier open them
+
+iOS 11's backboardd opens an event service through the CFPlugIn its registry
+entry names (IOCFPlugInTypes), which IOHIDFamily's personality adds on a
+device; without it no touch and no button arrived. And a search for usages,
+such as the ambient light sensor's, finds only services with those usages: the
+touch screen, buttons and keyboard were taken for three light sensors.
+---
+diff --git a/iokit/Kernel/arm/hid/IOHIDEventService.h b/iokit/Kernel/arm/hid/IOHIDEventService.h
+index 4e79ad5..0fe240d 100644
+--- a/iokit/Kernel/arm/hid/IOHIDEventService.h
++++ b/iokit/Kernel/arm/hid/IOHIDEventService.h
+@@ -36,6 +36,7 @@ public:
+ 
+ 	virtual bool            start(IOService *provider) APPLE_KEXT_OVERRIDE;
+ 	virtual void            free(void) APPLE_KEXT_OVERRIDE;
++	virtual bool            matchPropertyTable(OSDictionary *table, SInt32 *score) APPLE_KEXT_OVERRIDE;
+ 
+ 	virtual bool            open(IOService *client, IOOptionBits options, void *context, Action action);
+ 	virtual void            close(IOService *forClient, IOOptionBits options = 0) APPLE_KEXT_OVERRIDE;
+diff --git a/iokit/Kernel/arm/hid/SweetHID.cpp b/iokit/Kernel/arm/hid/SweetHID.cpp
+index 4ce12e1..acd9462 100644
+--- a/iokit/Kernel/arm/hid/SweetHID.cpp
++++ b/iokit/Kernel/arm/hid/SweetHID.cpp
+@@ -98,10 +98,45 @@ IOHIDEventService::start(IOService *provider)
+ 
+ 	/* What IOHIDFamily's "IOHIDEventServiceUserClient" personality merges in. */
+ 	setProperty("HIDServiceSupport", kOSBooleanTrue);
++	/* iOS 12 and earlier open the service through the CFPlugIn named here. */
++	OSDictionary *plugins = OSDictionary::withCapacity(1);
++	OSString *plugin = OSString::withCString("IOHIDFamily.kext/PlugIns/IOHIDLib.plugin");
++	if (plugins && plugin) {
++		plugins->setObject("0516B563-B15B-11DA-96EB-0014519758EF", plugin);
++		setProperty("IOCFPlugInTypes", plugins);
++	}
++	OSSafeReleaseNULL(plugins);
++	OSSafeReleaseNULL(plugin);
+ 	setProperty("IOUserClientClass", "IOHIDEventServiceUserClient");
+ 	return true;
+ }
+ 
++/*
++ * A search that names usages (an ambient light sensor's, for one) finds only
++ * services with them, as in IOHIDFamily's MatchPropertyTable().
++ */
++bool
++IOHIDEventService::matchPropertyTable(OSDictionary *table, SInt32 *score)
++{
++	const struct { const char *key; UInt32 value; } own[] = {
++		{ kIOHIDPrimaryUsagePageKey, getPrimaryUsagePage() },
++		{ kIOHIDPrimaryUsageKey, getPrimaryUsage() },
++		{ kIOHIDDeviceUsagePageKey, getPrimaryUsagePage() },
++		{ kIOHIDDeviceUsageKey, getPrimaryUsage() },
++	};
++
++	if (!super::matchPropertyTable(table, score)) {
++		return false;
++	}
++	for (unsigned int i = 0; i < sizeof(own) / sizeof(own[0]); i++) {
++		OSNumber *wanted = OSDynamicCast(OSNumber, table->getObject(own[i].key));
++		if (wanted && wanted->unsigned32BitValue() != own[i].value) {
++			return false;
++		}
++	}
++	return true;
++}
++
+ void
+ IOHIDEventService::free(void)
+ {

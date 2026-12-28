@@ -1,0 +1,49 @@
+Battery: tell its level again and again
+
+SpringBoard on iOS 11 takes the battery's level from the notification of a
+change alone, and the stand-in sent one only before SpringBoard was there: the
+status bar showed an empty battery. A gauge reports every sample.
+---
+diff --git a/iokit/Kernel/arm/SweetBattery.cpp b/iokit/Kernel/arm/SweetBattery.cpp
+index 9969739..76cdeeb 100644
+--- a/iokit/Kernel/arm/SweetBattery.cpp
++++ b/iokit/Kernel/arm/SweetBattery.cpp
+@@ -222,6 +222,9 @@ SweetBattery::poll(void)
+ 	valid = valid && mv >= 2800 && mv <= 4600;
+ 	if (!valid) {
+ 		publish(100, 4200, 0, true, true, false, true, false, false);
++		/* iOS 11's SpringBoard takes the level from the notification only; a
++		 * real gauge sends one with every sample, whether it changed or not. */
++		messageClients(kIOPMMessageBatteryStatusHasChanged);
+ 		return;
+ 	}
+ 	bool external = (usb & 0x10u) != 0;
+@@ -267,18 +270,16 @@ SweetBattery::start(IOService *provider)
+ 	fReal = real == 1 && sweet_spmi_init() == 0;
+ 	/* Publish a complete source BEFORE registerService wakes powerd. */
+ 	poll();
+-	if (fReal) {
+-		fLoop = IOWorkLoop::workLoop();
+-		fTimer = IOTimerEventSource::timerEventSource(this, &SweetBattery::timerFired);
+-		if (fLoop && fTimer && fLoop->addEventSource(fTimer) == kIOReturnSuccess) {
+-			fTimerAdded = true;
+-			fRunning = true;
+-			fTimer->setTimeoutMS(30000);
+-		} else {
+-			fReal = false;
+-			poll();
+-			IOLog("SWEET BATTERY: timer unavailable; static fallback\n");
+-		}
++	fLoop = IOWorkLoop::workLoop();
++	fTimer = IOTimerEventSource::timerEventSource(this, &SweetBattery::timerFired);
++	if (fLoop && fTimer && fLoop->addEventSource(fTimer) == kIOReturnSuccess) {
++		fTimerAdded = true;
++		fRunning = true;
++		fTimer->setTimeoutMS(10000);
++	} else {
++		fReal = false;
++		poll();
++		IOLog("SWEET BATTERY: timer unavailable; static fallback\n");
+ 	}
+ 	registerService();
+ 	return true;
