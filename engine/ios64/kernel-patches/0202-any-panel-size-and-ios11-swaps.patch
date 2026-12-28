@@ -1,0 +1,235 @@
+Any panel size, and the picture record of iOS 11
+
+The panel and the touch screen took 1080x2400 for granted, shown as an iPhone X.
+Now the boot framebuffer's size counts: 1080x2400 is still shown as an iPhone X,
+every other size (640x1136 for the iPhone 5s) as it is. IOMobileFramebuffer of
+iOS 11 sends a shorter record with three layers when it shows a picture.
+---
+diff --git a/bsd/dev/sweet_vinput.c b/bsd/dev/sweet_vinput.c
+index 3edf330..6fa2623 100644
+--- a/bsd/dev/sweet_vinput.c
++++ b/bsd/dev/sweet_vinput.c
+@@ -46,6 +46,7 @@ extern void sweet_hid_touch(int finger, int down, int x, int y);
+ extern void sweet_hid_keyboard(int usage, int down);
+ void sweet_vinput_init(void);
+ void sweet_vinput_display_power(int on);
++void sweet_panel_size(uint32_t *width, uint32_t *height, uint32_t *logical_w, uint32_t *logical_h);
+ 
+ /* virtio-mmio transport registers (virtio 1.x, section 4.2.2) */
+ #define VIRTIO_MAGIC            0x000
+@@ -105,8 +106,28 @@ void sweet_vinput_display_power(int on);
+ #define QUEUE_SIZE              64u
+ #define STS_QUEUE_SIZE          8u
+ #define POLL_MS                 10
+-#define PANEL_W                 1080
+-#define PANEL_H                 2400
++/*
++ * The panel's size, which is that of the boot framebuffer, and the size that
++ * iOS is told. A 1080x2400 panel is presented as an iPhone X, 1125x2436 (see
++ * SweetFramebuffer.cpp); every other size is presented as it is.
++ */
++void
++sweet_panel_size(uint32_t *width, uint32_t *height, uint32_t *logical_w, uint32_t *logical_h)
++{
++	PE_Video video;
++	int native = 0;
++
++	PE_current_console(&video);
++	*width = *logical_w = (uint32_t)video.v_width;
++	*height = *logical_h = (uint32_t)video.v_height;
++	PE_parse_boot_argn("sweetfb_native", &native, sizeof(native));
++	if (!native && *width == 1080 && *height == 2400) {
++		*logical_w = 1125;
++		*logical_h = 2436;
++	}
++}
++
++static uint32_t panel_w, panel_h;
+ 
+ struct vq_desc {
+ 	uint64_t addr;
+@@ -322,9 +343,9 @@ vi_event(struct vinput *v, const struct input_event *e)
+ 		break;
+ 	case EV_ABS:
+ 		if (e->code == ABS_X && v->abs_max[0]) {
+-			v->x = (int)((uint64_t)e->value * PANEL_W / ((uint64_t)v->abs_max[0] + 1));
++			v->x = (int)((uint64_t)e->value * panel_w / ((uint64_t)v->abs_max[0] + 1));
+ 		} else if (e->code == ABS_Y && v->abs_max[1]) {
+-			v->y = (int)((uint64_t)e->value * PANEL_H / ((uint64_t)v->abs_max[1] + 1));
++			v->y = (int)((uint64_t)e->value * panel_h / ((uint64_t)v->abs_max[1] + 1));
+ 		}
+ 		break;
+ 	case EV_SYN:
+@@ -425,6 +446,8 @@ sweet_vinput_init(void)
+ 	}
+ 	vin_started = true;
+ 	PE_parse_boot_argn("sweetvinput", &enabled, sizeof(enabled));
++	uint32_t logical_w, logical_h;
++	sweet_panel_size(&panel_w, &panel_h, &logical_w, &logical_h);
+ 	if (!enabled ||
+ 	    SecureDTLookupEntry(NULL, "/sweet-vblk", &node) != kSuccess ||
+ 	    SecureDTGetProperty(node, "reg", (void const **)&reg, &size) != kSuccess ||
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+index d301a13..0804062 100644
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -38,6 +38,8 @@
+ 
+ extern "C" int sweet_console_muted;     /* osfmk/console/serial_console.c */
+ extern "C" void sweet_vinput_display_power(int on);    /* bsd/dev/sweet_vinput.c */
++extern "C" void sweet_panel_size(uint32_t *width, uint32_t *height,
++    uint32_t *logical_w, uint32_t *logical_h);          /* bsd/dev/sweet_vinput.c */
+ 
+ #if defined(SWEET)
+ #include <IOKit/IOService.h>
+@@ -67,6 +69,9 @@ enum {
+ 
+ #define SWEET_FB_SWAP_REC_SIZE          0x46c
+ #define SWEET_FB_LAYERS                 4
++/* The record of iOS 11 has three layers and none of the later fields */
++#define SWEET_FB_SWAP_REC_SIZE_11       0x268
++#define SWEET_FB_LAYERS_11              3
+ #define SWEET_FB_NOTIFY_TYPES           8
+ #define SWEET_FB_NOTIFY_VSYNC           5
+ #define SWEET_FB_VSYNC_US               16667
+@@ -79,8 +84,6 @@ enum {
+  * centered 1080x2400 part of it is shown on the 1080x2400 panel.
+  * Boot-arg sweetfb_native=1 presents the real panel size instead.
+  */
+-#define SWEET_FB_LOGICAL_W              1125
+-#define SWEET_FB_LOGICAL_H              2436
+ #define SWEET_FB_FORMAT_BGRA            0x42475241
+ 
+ class IOMobileFramebuffer : public IOService {
+@@ -168,14 +171,8 @@ AppleCLCD::start(IOService *provider)
+ 		IOLog("SWEET FB: no boot framebuffer\n");
+ 		return false;
+ 	}
+-	int native = 0;
+-	PE_parse_boot_argn("sweetfb_native", &native, sizeof(native));
+-	fLogicalW = fWidth;
+-	fLogicalH = fHeight;
+-	if (!native && fWidth <= SWEET_FB_LOGICAL_W && fHeight <= SWEET_FB_LOGICAL_H) {
+-		fLogicalW = SWEET_FB_LOGICAL_W;
+-		fLogicalH = SWEET_FB_LOGICAL_H;
+-	}
++	uint32_t panelW, panelH;
++	sweet_panel_size(&panelW, &panelH, &fLogicalW, &fLogicalH);
+ 	fOffX = (int32_t)(fLogicalW - fWidth) / 2;
+ 	fOffY = (int32_t)(fLogicalH - fHeight) / 2;
+ 	fLock = IOLockAlloc();
+@@ -475,6 +472,18 @@ IOMobileFramebufferUserClient::notify(uint32_t type, const uint64_t *values, uin
+ 	    kIOUserNotifyOptionCanDrop);
+ }
+ 
++/* A swap record of iOS 11 in the form that iOS 16 uses */
++static void
++sweet_fb_swap_from_11(uint8_t *rec, const uint8_t *old)
++{
++	bzero(rec, SWEET_FB_SWAP_REC_SIZE);
++	memcpy(rec, old, 0x54);
++	memcpy(rec + 0x54, old + 0x54, 4 * SWEET_FB_LAYERS_11);          /* surfaces */
++	memcpy(rec + 0x64, old + 0x60, 16 * SWEET_FB_LAYERS_11);         /* from */
++	memcpy(rec + 0xc4, old + 0xa8, 16 * SWEET_FB_LAYERS_11);         /* to */
++	memcpy(rec + 0x104, old + 0xd8, 4);                              /* layers in use */
++}
++
+ static uint64_t sweet_fb_logged;        /* selectors already logged (< 64) */
+ 
+ IOReturn
+@@ -499,6 +508,12 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
+ 		break;
+ 	case kSweetFBSwapEnd: {
+ 		uint8_t rec[SWEET_FB_SWAP_REC_SIZE];
++		if (args->structureInputDescriptor == NULL &&
++		    args->structureInputSize == SWEET_FB_SWAP_REC_SIZE_11) {
++			sweet_fb_swap_from_11(rec, (const uint8_t *)args->structureInput);
++			fFB->swap(rec);
++			break;
++		}
+ 		if (args->structureInputDescriptor != NULL ||
+ 		    args->structureInputSize < SWEET_FB_SWAP_REC_SIZE) {
+ 			ret = kIOReturnBadArgument;
+@@ -522,7 +537,8 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
+ 		outCount = 1;
+ 		break;
+ 	case kSweetFBGetDotPitch:
+-		out[0] = SWEET_FB_DOT_PITCH;
++		/* The iPhones with 640 and 750 pixels have 326 per inch */
++		out[0] = fFB->fLogicalW <= 750 ? 326 : SWEET_FB_DOT_PITCH;
+ 		outCount = 1;
+ 		break;
+ 	case kSweetFBNotifications:
+diff --git a/iokit/Kernel/arm/hid/SweetHID.cpp b/iokit/Kernel/arm/hid/SweetHID.cpp
+index 2c1a9c9..4ce12e1 100644
+--- a/iokit/Kernel/arm/hid/SweetHID.cpp
++++ b/iokit/Kernel/arm/hid/SweetHID.cpp
+@@ -31,6 +31,8 @@
+ #include "IOHIDUsageTables.h"
+ 
+ extern "C" uint64_t mach_absolute_time(void);
++extern "C" void sweet_panel_size(uint32_t *width, uint32_t *height,
++    uint32_t *logical_w, uint32_t *logical_h);          /* bsd/dev/sweet_vinput.c */
+ 
+ /* One open client: the user client and its event callback. */
+ class IOHIDEventServiceClient : public OSObject {
+@@ -387,7 +389,7 @@ protected:
+ 	virtual UInt32 getProductID() APPLE_KEXT_OVERRIDE { return 2; }
+ private:
+ 	IOLock *fLock;
+-	int fLogicalW, fLogicalH, fOffX, fOffY;
++	int fPanelW, fPanelH, fLogicalW, fLogicalH, fOffX, fOffY;
+ 	bool fDown[SWEET_TOUCH_FINGERS];
+ 	bool fEdge[SWEET_TOUCH_FINGERS];
+ 	IOFixed fX[SWEET_TOUCH_FINGERS];
+@@ -476,12 +478,17 @@ SweetHIDTouch::start(IOService *provider)
+ 	if (!fLock || !IOHIDEventService::start(provider)) {
+ 		return false;
+ 	}
+-	int native = 0;
+-	PE_parse_boot_argn("sweetfb_native", &native, sizeof(native));
+-	fLogicalW = native ? 1080 : 1125;
+-	fLogicalH = native ? 2400 : 2436;
+-	fOffX = (fLogicalW - 1080) / 2;
+-	fOffY = (fLogicalH - 2400) / 2;
++	uint32_t width, height, logicalW, logicalH;
++	sweet_panel_size(&width, &height, &logicalW, &logicalH);
++	fPanelW = (int)width;
++	fPanelH = (int)height;
++	fLogicalW = (int)logicalW;
++	fLogicalH = (int)logicalH;
++	fOffX = (fLogicalW - fPanelW) / 2;
++	fOffY = (fLogicalH - fPanelH) / 2;
++	if (fPanelW == 0 || fPanelH == 0) {
++		return false;
++	}
+ 	/* The digitizer covers the main display (backboardd maps it 1:1). */
+ 	setProperty("DisplayIntegrated", kOSBooleanTrue);
+ 	setProperty("SurfaceWidth", (unsigned long long)(68 << 16), 32);	/* mm, 16.16 */
+@@ -502,12 +509,12 @@ SweetHIDTouch::touch(int finger, bool down, int x, int y)
+ 	if (finger < 0 || finger >= SWEET_TOUCH_FINGERS) {
+ 		return;
+ 	}
+-	x = x < 0 ? 0 : (x > 1079 ? 1079 : x);
+-	y = y < 0 ? 0 : (y > 2399 ? 2399 : y);
++	x = x < 0 ? 0 : (x > fPanelW - 1 ? fPanelW - 1 : x);
++	y = y < 0 ? 0 : (y > fPanelH - 1 ? fPanelH - 1 : y);
+ 
+ 	IOLockLock(fLock);
+ 	bool was = fDown[finger];
+-	/* Panel pixels -> the presented 1125x2436 display (SweetFramebuffer.cpp). */
++	/* Panel pixels -> the presented display (SweetFramebuffer.cpp). */
+ 	IOFixed nx = (IOFixed)(((int64_t)(x + fOffX) << 16) / fLogicalW);
+ 	IOFixed ny = (IOFixed)(((int64_t)(y + fOffY) << 16) / fLogicalH);
+ 	bool moved = down && (nx != fX[finger] || ny != fY[finger]);
+@@ -516,8 +523,8 @@ SweetHIDTouch::touch(int finger, bool down, int x, int y)
+ 		return;
+ 	}
+ 	if (!was && down) {
+-		fEdge[finger] = x < SWEET_TOUCH_EDGE_PX || x > 1079 - SWEET_TOUCH_EDGE_PX ||
+-		    y < SWEET_TOUCH_EDGE_PX || y > 2399 - SWEET_TOUCH_EDGE_PX;
++		fEdge[finger] = x < SWEET_TOUCH_EDGE_PX || x > fPanelW - 1 - SWEET_TOUCH_EDGE_PX ||
++		    y < SWEET_TOUCH_EDGE_PX || y > fPanelH - 1 - SWEET_TOUCH_EDGE_PX;
+ 	}
+ 
+ 	collection = IOHIDEvent::digitizerEvent(now, 0, kIOHIDDigitizerTransducerTypeHand, false, 0, 0, 0);

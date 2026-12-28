@@ -1,0 +1,221 @@
+Programs of iOS 11: messages, threads, workers and process creation
+
+With the boot-arg old_userland=1 system programs may send with mach_msg_trap(),
+and worker threads are told a QoS class. Always: the kernel makes the stack of a
+thread when asked to, and takes iOS 11's shorter posix_spawn attributes.
+---
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 69b513f..bfc47a6 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -3488,6 +3488,16 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ 			 * This is a bit fragile: <rdar://problem/16427422>
+ 			 */
+ 
++			if (px_args.attr_size ==
++			    offsetof(struct _posix_spawnattr, psa_max_addr) + 4 * sizeof(user_addr_t)) {
++				/*
++				 * The attributes of iOS 11 are shorter: they are the
++				 * same up to the role, and its four pointers follow.
++				 */
++				px_sa_offset = offsetof(struct _posix_spawnattr, psa_max_addr);
++				memset(px_sa.psa_subcpuprefs, 0xff /* CPU_SUBTYPE_ANY */,
++				    sizeof(px_sa.psa_subcpuprefs));
++			}
+ 			if ((error = copyin(px_args.attrp, &px_sa, px_sa_offset)) != 0) {
+ 				goto bad;
+ 			}
+diff --git a/bsd/pthread/pthread_workqueue.c b/bsd/pthread/pthread_workqueue.c
+index 0fc2bce..7513fdc 100644
+--- a/bsd/pthread/pthread_workqueue.c
++++ b/bsd/pthread/pthread_workqueue.c
+@@ -79,6 +79,8 @@
+ #include <pthread/workqueue_internal.h>
+ #include <pthread/workqueue_trace.h>
+ 
++extern bool sweet_old_userland(void);   /* osfmk/ipc/mach_msg.c */
++
+ #include <os/log.h>
+ 
+ static void workq_unpark_continue(void *uth, wait_result_t wr) __dead2;
+@@ -1112,6 +1114,29 @@ workq_thread_set_type(struct uthread *uth, uint16_t flags)
+ 	uth->uu_workq_flags |= flags;
+ }
+ 
++/*
++ * The QoS that a worker thread is told: the kernel's own number, or up to
++ * iOS 11 the qos_class_t.
++ */
++static uint32_t
++workq_upcall_qos(uint32_t qos)
++{
++	static const uint8_t class[] = {
++		[THREAD_QOS_UNSPECIFIED] = 0x00,
++		[THREAD_QOS_MAINTENANCE] = 0x05,
++		[THREAD_QOS_BACKGROUND] = 0x09,
++		[THREAD_QOS_UTILITY] = 0x11,
++		[THREAD_QOS_LEGACY] = 0x15,
++		[THREAD_QOS_USER_INITIATED] = 0x19,
++		[THREAD_QOS_USER_INTERACTIVE] = 0x21,
++	};
++
++	if (sweet_old_userland()) {
++		return qos < sizeof(class) ? class[qos] : 0x21;
++	}
++	return qos | WQ_FLAG_THREAD_PRIO_QOS;
++}
++
+ 
+ #define WORKQ_UNPARK_FOR_DEATH_WAS_IDLE 0x1
+ 
+@@ -1148,7 +1173,7 @@ workq_unpark_for_death_and_unlock(proc_t p, struct workqueue *wq,
+ 		assert(kr == KERN_SUCCESS);
+ 	}
+ 
+-	uint32_t flags = WQ_FLAG_THREAD_NEWSPI | qos | WQ_FLAG_THREAD_PRIO_QOS;
++	uint32_t flags = WQ_FLAG_THREAD_NEWSPI | workq_upcall_qos(qos);
+ 	thread_t th = get_machthread(uth);
+ 	vm_map_t vmap = get_task_map(proc_task(p));
+ 
+@@ -3373,8 +3398,7 @@ workq_thread_return(struct proc *p, struct workq_kernreturn_args *uap,
+ 			if (uth->uu_workq_flags & UT_WORKQ_OUTSIDE_QOS) {
+ 				upcall_flags |= WQ_FLAG_THREAD_OUTSIDEQOS;
+ 			} else {
+-				upcall_flags |= uth->uu_workq_pri.qos_req |
+-				    WQ_FLAG_THREAD_PRIO_QOS;
++				upcall_flags |= workq_upcall_qos(uth->uu_workq_pri.qos_req);
+ 			}
+ 		}
+ 		error = pthread_functions->workq_handle_stack_events(p, th,
+@@ -4621,8 +4645,7 @@ workq_setup_and_run(proc_t p, struct uthread *uth, int setup_flags)
+ 		 * register, this is where the thread priority used to be stored
+ 		 * anyway.
+ 		 */
+-		upcall_flags |= uth->uu_save.uus_workq_park_data.qos |
+-		    WQ_FLAG_THREAD_PRIO_QOS;
++		upcall_flags |= workq_upcall_qos(uth->uu_save.uus_workq_park_data.qos);
+ 	}
+ 
+ 	if (uth->uu_workq_thport == MACH_PORT_NULL) {
+diff --git a/bsd/pthread/sweet_libpthread/kern/kern_support.c b/bsd/pthread/sweet_libpthread/kern/kern_support.c
+index 5a6b687..041ae99 100644
+--- a/bsd/pthread/sweet_libpthread/kern/kern_support.c
++++ b/bsd/pthread/sweet_libpthread/kern/kern_support.c
+@@ -244,6 +244,44 @@ _pthread_priority_to_policy(pthread_priority_t priority,
+ 	return true;
+ }
+ 
++/* A guard page, the stack and the pthread_t above it, which is returned */
++static int
++bsdthread_create_stack(struct proc *p, mach_vm_size_t stack_size,
++		user_addr_t *user_pthread)
++{
++	vm_map_t vmap = pthread_kern->current_map();
++	mach_vm_offset_t stackaddr = pthread_kern->proc_get_stack_addr_hint(p);
++	mach_vm_size_t guardsize = vm_map_page_size(vmap);
++	mach_vm_size_t pthread_size = vm_map_round_page_mask(
++			pthread_kern->proc_get_pthsize(p) + PTHREAD_T_OFFSET,
++			vm_map_page_mask(vmap));
++	mach_vm_size_t allocsize;
++	kern_return_t kret;
++
++	if (stack_size > (1ULL << 30)) {
++		return EINVAL;
++	}
++	stack_size = vm_map_round_page_mask(stack_size, vm_map_page_mask(vmap));
++	allocsize = guardsize + stack_size + pthread_size;
++	kret = mach_vm_map(vmap, &stackaddr, allocsize, page_size - 1,
++			VM_MAKE_TAG(VM_MEMORY_STACK) | VM_FLAGS_ANYWHERE, NULL, 0, FALSE,
++			VM_PROT_DEFAULT, VM_PROT_ALL, VM_INHERIT_DEFAULT);
++	if (kret != KERN_SUCCESS) {
++		kret = mach_vm_allocate(vmap, &stackaddr, allocsize,
++				VM_MAKE_TAG(VM_MEMORY_STACK) | VM_FLAGS_ANYWHERE);
++	}
++	if (kret != KERN_SUCCESS) {
++		return ENOMEM;
++	}
++	kret = mach_vm_protect(vmap, stackaddr, guardsize, FALSE, VM_PROT_NONE);
++	if (kret != KERN_SUCCESS) {
++		(void)mach_vm_deallocate(vmap, stackaddr, allocsize);
++		return ENOMEM;
++	}
++	*user_pthread = stackaddr + guardsize + stack_size + PTHREAD_T_OFFSET;
++	return 0;
++}
++
+ /**
+  * bsdthread_create system call.  Used by pthread_create.
+  */
+@@ -263,6 +301,7 @@ _bsdthread_create(struct proc *p,
+ 	unsigned int policy, importance;
+ 	uint32_t tsd_offset;
+ 	bool start_suspended = (flags & PTHREAD_START_SUSPENDED);
++	user_addr_t stack_top = user_stack;
+ 
+ 	if (pthread_kern->proc_get_register(p) == 0) {
+ 		return EINVAL;
+@@ -291,8 +330,16 @@ _bsdthread_create(struct proc *p,
+ 	}
+ 
+ 	if ((flags & PTHREAD_START_CUSTOM) == 0) {
+-		error = EINVAL;
+-		goto out;
++		/*
++		 * Up to iOS 11 the kernel makes the stack and the pthread_t of a
++		 * thread with default attributes: user_stack is the stack's size,
++		 * and the thread is told that size.
++		 */
++		error = bsdthread_create_stack(p, user_stack, &user_pthread);
++		if (error) {
++			goto out;
++		}
++		stack_top = user_pthread;
+ 	}
+ 
+ 	PTHREAD_TRACE(pthread_thread_create|DBG_FUNC_NONE, 0, 0, 0, 3);
+@@ -356,7 +403,7 @@ _bsdthread_create(struct proc *p,
+ 			.x[4] = (uint64_t)user_stack,   /* golang wants this */
+ 			.x[5] = (uint64_t)flags,
+ 
+-			.sp   = (uint64_t)user_stack,
++			.sp   = (uint64_t)stack_top,
+ 		};
+ 
+ 		(void)pthread_kern->thread_set_wq_state64(th, (thread_state_t)&state);
+diff --git a/osfmk/ipc/mach_msg.c b/osfmk/ipc/mach_msg.c
+index 9771464..e92c3c2 100644
+--- a/osfmk/ipc/mach_msg.c
++++ b/osfmk/ipc/mach_msg.c
+@@ -556,6 +556,22 @@ mach_msg_copyin_data_vectors(
+ static TUNABLE(bool, allow_legacy_mach_msg, "allow_legacy_mach_msg", false);
+ #endif /* DEVELOPMENT || DEBUG */
+ 
++extern bool sweet_old_userland(void);
++
++/*
++ * Boot-arg old_userland=1: the programs come from an iOS before mach_msg2 and
++ * today's libpthread (iOS 11). Its system programs still send with
++ * mach_msg_trap(), and worker threads expect a QoS class
++ * (bsd/pthread/pthread_workqueue.c).
++ */
++static TUNABLE(bool, old_userland, "old_userland", false);
++
++bool
++sweet_old_userland(void)
++{
++	return old_userland;
++}
++
+ extern char *proc_name_address(struct proc *p);
+ 
+ CA_EVENT(mach_msg_trap_event,
+@@ -625,6 +641,9 @@ mach_msg_legacy_allowed(mach_msg_user_header_t *header)
+ 		return true;
+ 	}
+ #endif
++	if (old_userland) {
++		return true;
++	}
+ 	if (task_get_platform_binary(task)) {
+ 		/* Platform binaries must use mach_msg2_trap() */
+ 		return false;
