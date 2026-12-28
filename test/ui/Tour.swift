@@ -58,8 +58,10 @@ final class Tour: XCTestCase {
     /// Shows what the app says if a test does not get to its end.
     override func tearDown() {
         guard testRun?.hasSucceeded == false else { return }
-        picture("Problem")
-        for text in app.staticTexts.allElementsBoundByIndex.prefix(40) { print("SHOWN", text.label) }
+        picture("Problem in " + name.filter(\.isLetter))
+        // A page on top of the others comes last.
+        let shown = app.staticTexts.allElementsBoundByIndex.map(\.label)
+        for text in shown.prefix(20) + shown.dropFirst(20).suffix(40) { print("SHOWN", text) }
     }
 
     /// The row of a device's page that leads to its files. A row is one button, whose name has all that the row says.
