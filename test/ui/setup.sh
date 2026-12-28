@@ -26,11 +26,20 @@ print(next(e["source"]["url"] for e in entries if e["id"] == sys.argv[2]))' "$SI
     # Shows what the app does if it takes too long to open the disk.
     (
         until grep -aq "SETUP_TEST opens the disk" "$WORK/log"; do sleep 1; done
-        sleep 25
-        grep -aq "SETUP_TEST opened the disk\|SETUP_TEST failed" "$WORK/log" && exit
-        pid="$(pgrep -f 'UITest.app/UITest' | tail -n 1)"
-        sample "$pid" 2 -file "$WORK/sample" > /dev/null 2>&1 || true
-        grep -v "^ *$" "$WORK/sample" | head -n 150 | cut -c1-220
+        for turn in 1 2 3 4; do
+            sleep 8
+            grep -aq "SETUP_TEST opened the disk\|SETUP_TEST failed" "$WORK/log" && exit
+            pid="$(pgrep -f 'UITest.app/UITest' | tail -n 1)"
+            sample "$pid" 2 -file "$WORK/sample" > /dev/null 2>&1 || true
+            # Only the thread that does it
+            python3 - "$WORK/sample" <<'PYTHON'
+import re, sys
+text = open(sys.argv[1], errors="replace").read().split("Call graph:")[-1]
+for thread in re.split(r"\n(?= +\d+ Thread_)", text):
+    if "StoredDisk" in thread or "DeviceDisk" in thread:
+        print("\n".join(line[:200] for line in thread.split("\n")[:60]))
+PYTHON
+        done
         sleep 60
         kill "$pid" || true
     ) &
