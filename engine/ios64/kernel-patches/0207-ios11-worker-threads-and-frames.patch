@@ -1,0 +1,159 @@
+iOS 11: worker threads, frames and the IOSurface limits
+
+- An idle worker thread that has to go returns from __workq_kernreturn(), and
+  libpthread then ends it. The newer way (starting the thread once more with a
+  special count) looked like a worker that was asked for: libdispatch counted
+  one request too many as done, asked for no more threads, and nearly every
+  service stopped answering after a while.
+- Requests for a thread of a workloop stay active until libdispatch deletes
+  them; it doesn't renew them.
+- The record of a frame starts 0x18 bytes later than the offsets in
+  IOMobileFramebuffer's object, and backboardd asks whether it may draw into a
+  surface again (selector 80). "No" to every such question kept it asking.
+- The IOSurface limits have 0x14 bytes.
+---
+diff --git a/bsd/kern/kern_event.c b/bsd/kern/kern_event.c
+index 849316c..e263316 100644
+--- a/bsd/kern/kern_event.c
++++ b/bsd/kern/kern_event.c
+@@ -137,6 +137,7 @@ SECURITY_READ_ONLY_EARLY(vm_packing_params_t) kn_kq_packing_params =
+     VM_PACKING_PARAMS(KNOTE_KQ_PACKED);
+ 
+ extern mach_port_name_t ipc_entry_name_mask(mach_port_name_t name); /* osfmk/ipc/ipc_entry.h */
++extern bool sweet_old_userland(void); /* osfmk/ipc/mach_msg.c */
+ extern int cansignal(struct proc *, kauth_cred_t, struct proc *, int); /* bsd/kern/kern_sig.c */
+ 
+ #define KEV_EVTID(code) BSDDBG_CODE(DBG_BSD_KEVENT, (code))
+@@ -2439,8 +2440,12 @@ out:
+ 		/*
+ 		 * Thread Request knotes need an explicit touch to be active again,
+ 		 * so delivering an event needs to also consume it.
++		 *
++		 * Up to iOS 11 they stay active until libdispatch deletes them.
+ 		 */
+-		kn->kn_flags |= EV_CLEAR;
++		if (!sweet_old_userland()) {
++			kn->kn_flags |= EV_CLEAR;
++		}
+ 		return result | FILTER_ACTIVE;
+ 	}
+ 	return result;
+diff --git a/bsd/pthread/pthread_workqueue.c b/bsd/pthread/pthread_workqueue.c
+index 7513fdc..128da6d 100644
+--- a/bsd/pthread/pthread_workqueue.c
++++ b/bsd/pthread/pthread_workqueue.c
+@@ -1177,6 +1177,25 @@ workq_unpark_for_death_and_unlock(proc_t p, struct workqueue *wq,
+ 	thread_t th = get_machthread(uth);
+ 	vm_map_t vmap = get_task_map(proc_task(p));
+ 
++	if (sweet_old_userland()) {
++		/*
++		 * Up to iOS 11 a thread ends itself when __workq_kernreturn()
++		 * returns. It would take the upcall below for a worker that it
++		 * requested, and count that request as done.
++		 */
++		if (!first_use) {
++			unix_syscall_return(0);
++			__builtin_unreachable();
++		}
++		/* never was in userspace: nothing there to clean up but the stack */
++		pthread_functions->workq_destroy_threadstack(p, vmap,
++		    uth->uu_workq_stackaddr);
++		workq_thread_terminate(p, uth);
++		thread_terminate(th);
++		thread_bootstrap_return();
++		__builtin_unreachable();
++	}
++
+ 	if (!first_use) {
+ 		flags |= WQ_FLAG_THREAD_REUSE;
+ 	}
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+index 0804062..bdfaf08 100644
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -65,6 +65,7 @@ enum {
+ 	kSweetFBIsMainDisplay           = 18,
+ 	kSweetFBGetDotPitch             = 28,
+ 	kSweetFBNotifications           = 72,
++	kSweetFBSurfaceIsReplaceable    = 80,           /* iOS 11 */
+ };
+ 
+ #define SWEET_FB_SWAP_REC_SIZE          0x46c
+@@ -477,14 +478,14 @@ static void
+ sweet_fb_swap_from_11(uint8_t *rec, const uint8_t *old)
+ {
+ 	bzero(rec, SWEET_FB_SWAP_REC_SIZE);
+-	memcpy(rec, old, 0x54);
+-	memcpy(rec + 0x54, old + 0x54, 4 * SWEET_FB_LAYERS_11);          /* surfaces */
+-	memcpy(rec + 0x64, old + 0x60, 16 * SWEET_FB_LAYERS_11);         /* from */
+-	memcpy(rec + 0xc4, old + 0xa8, 16 * SWEET_FB_LAYERS_11);         /* to */
+-	memcpy(rec + 0x104, old + 0xd8, 4);                              /* layers in use */
++	memcpy(rec + 0x50, old + 0x38, 4);                               /* number */
++	memcpy(rec + 0x54, old + 0x3c, 4 * SWEET_FB_LAYERS_11);          /* surfaces */
++	memcpy(rec + 0x64, old + 0x48, 16 * SWEET_FB_LAYERS_11);         /* from */
++	memcpy(rec + 0xc4, old + 0x90, 16 * SWEET_FB_LAYERS_11);         /* to */
++	memcpy(rec + 0x104, old + 0xc0, 4);                              /* layers in use */
+ }
+ 
+-static uint64_t sweet_fb_logged;        /* selectors already logged (< 64) */
++static uint64_t sweet_fb_logged[2];     /* selectors already logged (< 128) */
+ 
+ IOReturn
+ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+@@ -492,6 +493,7 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
+     __unused void *reference)
+ {
+ 	IOReturn ret = kIOReturnSuccess;
++	uint64_t arg0 = args->scalarInputCount > 0 ? args->scalarInput[0] : 0;
+ 	uint64_t out[2] = { 0, 0 };
+ 	uint32_t outCount = 0;
+ 
+@@ -554,6 +556,21 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
+ 			    args->scalarInput[0] ? "on" : "off");
+ 		}
+ 		break;
++	case kSweetFBSurfaceIsReplaceable:
++		/*
++		 * May the program draw into the surface again? Frames are copied,
++		 * so only the latest one has to stay as it is.
++		 */
++		out[0] = 1;
++		outCount = 1;
++		IOLockLock(fFB->fLock);
++		for (uint32_t layer = 0; arg0 != 0 && layer < SWEET_FB_LAYERS; layer++) {
++			if (get32(fFB->fPending, 0x54 + 4 * layer) == (uint32_t)arg0) {
++				out[0] = 0;
++			}
++		}
++		IOLockUnlock(fFB->fLock);
++		break;
+ 	case kSweetFBRequestPowerChange:
+ 		if (args->scalarInputCount >= 1) {
+ 			bool off = args->scalarInput[0] == 0;
+@@ -584,10 +601,8 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
+ 	if (args->structureOutputDescriptor == NULL && args->structureOutput != NULL) {
+ 		bzero(args->structureOutput, args->structureOutputSize);
+ 	}
+-	if (selector >= 64 || !(sweet_fb_logged & (1ULL << selector))) {
+-		if (selector < 64) {
+-			sweet_fb_logged |= 1ULL << selector;
+-		}
++	if (selector < 128 && !(sweet_fb_logged[selector / 64] & (1ULL << (selector % 64)))) {
++		sweet_fb_logged[selector / 64] |= 1ULL << (selector % 64);
+ 		char name[32];
+ 		proc_selfname(name, sizeof(name));
+ 		IOLog("SWEET FB: %s sel %u in %u/%u out %u/%u -> 0x%x\n", name, selector,
+diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
+index b4937f9..68ae8bb 100644
+--- a/iokit/Kernel/arm/SweetSurface.cpp
++++ b/iokit/Kernel/arm/SweetSurface.cpp
+@@ -834,7 +834,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
+ 			put32(limits, 0x10, SWEET_SURFACE_MAX_DIM);
+ 		}
+ 		sweet_surf_log_once("sel", selector);
+-		return sweet_struct_out(args, limits, sizeof(limits));
++		return sweet_struct_out(args, limits, sweet_old_userland() ? 0x14 : sizeof(limits));
+ 	}
+ 	case kSweetSurfaceCreate:
+ 		return create(args);
