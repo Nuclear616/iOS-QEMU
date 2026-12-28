@@ -50,6 +50,8 @@ if [ "$1" = pad ]; then
     grep -aE "PAD_TEST|error:|failed" build/pad.log | cut -c1-300 | head -n 20 || true
     grep -aq "PAD_TEST passed" build/pad.log || { tail -n 30 build/pad.log | cut -c1-300; result=1; }
     grep -c ENGINE "$OUT/pad-engine.txt" || true
+    # The simulator knows no battery, which counts as plugged in and full.
+    grep -a "ENGINE power in 100" "$OUT/pad-engine.txt" || { echo "The device was not told about the battery."; result=1; }
     xcrun simctl delete "$device"
     exit "$result"
 fi

@@ -89,6 +89,7 @@ void qemu_ios_ui_touch(int slot, int phase, double x, double y) {
 
 void qemu_ios_ui_touch2(int phase, double x, double y) {}
 void qemu_ios_ui_button(int button, bool down) { printf("ENGINE button %d %s\n", button, down ? "down" : "up"); }
+void qemu_ios_ui_power(bool plugged_in, int level) { printf("ENGINE power %s %d\n", plugged_in ? "in" : "out", level); }
 void qemu_ios_ui_pause(void) { puts("ENGINE paused"); }
 void qemu_ios_ui_resume(void) { puts("ENGINE resumed"); }
 void qemu_ios_ui_quit(void) { atomic_store(&stops, true); }
