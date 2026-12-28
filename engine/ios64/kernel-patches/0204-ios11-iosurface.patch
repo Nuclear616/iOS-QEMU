@@ -5,7 +5,7 @@ port methods, and reads the surface's description from another layout.
 Used with the boot-arg old_userland=1.
 ---
 diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
-index 7f90c56..36d7fe9 100644
+index 7f90c56..b4937f9 100644
 --- a/iokit/Kernel/arm/SweetSurface.cpp
 +++ b/iokit/Kernel/arm/SweetSurface.cpp
 @@ -48,6 +48,21 @@ enum {
@@ -110,7 +110,7 @@ index 7f90c56..36d7fe9 100644
  	uint8_t *out = (uint8_t *)IOMallocZeroData(SWEET_SURFACE_RESULT_SIZE);
  	if (out == NULL) {
  		ret = kIOReturnNoMemory;
-@@ -728,12 +795,45 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
+@@ -728,12 +795,44 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
  {
  	uint64_t arg0 = args->scalarInputCount > 0 ? args->scalarInput[0] : 0;
  
@@ -133,9 +133,8 @@ index 7f90c56..36d7fe9 100644
 +		case kSweetSurfaceOldCreatePort:
 +			selector = kSweetSurfaceCreatePort;
 +			break;
-+		case kSweetSurfaceLookupFromPort:
 +		case kSweetSurfaceCreatePort:
-+			selector = ~0U;         /* numbers that iOS 11 uses for something else */
++			selector = ~0U;         /* something else on iOS 11 */
 +			break;
 +		default:
 +			break;
@@ -156,7 +155,7 @@ index 7f90c56..36d7fe9 100644
  		sweet_surf_log_once("sel", selector);
  		return sweet_struct_out(args, limits, sizeof(limits));
  	}
-@@ -861,6 +961,52 @@ IOSurfaceRootUserClient::trapRelease(void *id, void *, void *, void *, void *, v
+@@ -861,6 +960,52 @@ IOSurfaceRootUserClient::trapRelease(void *id, void *, void *, void *, void *, v
  	return ref != NULL ? kIOReturnSuccess : kIOReturnNotFound;
  }
  
