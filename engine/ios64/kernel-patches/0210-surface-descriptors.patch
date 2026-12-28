@@ -6,7 +6,7 @@ descriptor is prepared. iOS 11 reads surface values into such a buffer when
 the first one was too small.
 ---
 diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
-index 27256c6..f8426a5 100644
+index 27256c6..41e43bf 100644
 --- a/iokit/Kernel/arm/SweetSurface.cpp
 +++ b/iokit/Kernel/arm/SweetSurface.cpp
 @@ -679,9 +679,16 @@ sweet_struct_out(IOExternalMethodArguments *args, const void *buf, uint32_t len)
@@ -29,27 +29,29 @@ index 27256c6..f8426a5 100644
  	}
  	if (args->structureOutput == NULL || len > args->structureOutputSize) {
  		return kIOReturnNoSpace;
-@@ -749,7 +756,10 @@ IOSurfaceRootUserClient::create(IOExternalMethodArguments *args)
+@@ -749,7 +756,12 @@ IOSurfaceRootUserClient::create(IOExternalMethodArguments *args)
  		if (copy == NULL) {
  			return kIOReturnNoMemory;
  		}
--		args->structureInputDescriptor->readBytes(0, copy, len);
-+		if (args->structureInputDescriptor->prepare() == kIOReturnSuccess) {
-+			args->structureInputDescriptor->readBytes(0, copy, len);
-+			args->structureInputDescriptor->complete();
++		if (args->structureInputDescriptor->prepare() != kIOReturnSuccess) {
++			IOFreeData(copy, len);
++			return kIOReturnVMError;
 +		}
+ 		args->structureInputDescriptor->readBytes(0, copy, len);
++		args->structureInputDescriptor->complete();
  		buf = copy;
  	}
  	OSObject *obj = (buf != NULL && len > 0) ? OSUnserializeXML(buf, len) : NULL;
-@@ -1062,7 +1072,10 @@ IOSurfaceRootUserClient::oldValues(IOExternalMethodArguments *args, uint32_t sel
+@@ -1062,7 +1074,12 @@ IOSurfaceRootUserClient::oldValues(IOExternalMethodArguments *args, uint32_t sel
  		if (copy == NULL) {
  			return kIOReturnNoMemory;
  		}
--		args->structureInputDescriptor->readBytes(0, copy, len);
-+		if (args->structureInputDescriptor->prepare() == kIOReturnSuccess) {
-+			args->structureInputDescriptor->readBytes(0, copy, len);
-+			args->structureInputDescriptor->complete();
++		if (args->structureInputDescriptor->prepare() != kIOReturnSuccess) {
++			IOFreeData(copy, len);
++			return kIOReturnVMError;
 +		}
+ 		args->structureInputDescriptor->readBytes(0, copy, len);
++		args->structureInputDescriptor->complete();
  		in = copy;
  	}
  	size = len;
