@@ -70,7 +70,8 @@ jobs:
       - name: Collect
         run: |
           mkdir -p out
-          cp dxb/fakeroot/System/Library/Kernels/kernel.* out/
+          # The folder next to it is what the kernel was linked from
+          find dxb/fakeroot/System/Library/Kernels -maxdepth 1 -type f -name 'kernel.*' -exec cp {} out/ \;
           cp asoft/LICENSE out/LICENSE.patches
           cp dxb/xnu/APPLE_LICENSE out/ || true
           ls -la out
