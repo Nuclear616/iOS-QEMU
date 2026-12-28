@@ -1,0 +1,261 @@
+iOS 11's values of an IOSurface: set, read, remove, and the colour description
+
+Users keep attachments (colour space, crop, ...) as values of the surface. The
+stand-in ignored them and had none, but iOS 11's Core Video expects at least
+the creation properties there (CVPixelBufferCreateWithIOSurface hands them to
+CFDictionaryApplyFunction): SpringBoard crashed on its first wallpaper.
+---
+diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
+index 68ae8bb..27256c6 100644
+--- a/iokit/Kernel/arm/SweetSurface.cpp
++++ b/iokit/Kernel/arm/SweetSurface.cpp
+@@ -37,6 +37,8 @@
+ #include <libkern/c++/OSArray.h>
+ #include <libkern/c++/OSDictionary.h>
+ #include <libkern/c++/OSNumber.h>
++#include <libkern/c++/OSSerialize.h>
++#include <libkern/c++/OSString.h>
+ #include <libkern/c++/OSUnserialize.h>
+ #include <sys/proc.h>
+ 
+@@ -57,8 +59,12 @@ enum {
+ 	kSweetSurfaceOldUnlock          = 3,
+ 	kSweetSurfaceOldWrapImage       = 6,
+ 	kSweetSurfaceOldWrapMemory      = 7,
++	kSweetSurfaceOldSetValue        = 9,
++	kSweetSurfaceOldGetValue        = 10,
++	kSweetSurfaceOldRemoveValue     = 11,
+ 	kSweetSurfaceOldIncrementUse    = 14,
+ 	kSweetSurfaceOldDecrementUse    = 15,
++	kSweetSurfaceOldSetBulkAttachments = 26,
+ 	kSweetSurfaceOldLookupFromPort  = 33,
+ 	kSweetSurfaceOldCreatePort      = 34,
+ };
+@@ -80,9 +86,15 @@ enum {
+ #define SWEET_SURFACE_MAX_DIM           16384
+ #define SWEET_SURFACE_MAX_ALLOC         (256u << 20)
+ #define SWEET_SURFACE_MAX_PROPS         (64u << 10)
++#define SWEET_SURFACE_MAX_VALUE         (1u << 20)
+ #define SWEET_SURFACE_ROW_ALIGN         64
+ #define SWEET_SURFACE_TIMESTAMPS        0x800   /* offset in the state page */
+ #define SWEET_SURFACE_STATE_SEED        0xc     /* u32 in the state page */
++/* iOS 11: the seed and the size of the values, and the colour description */
++#define SWEET_SURFACE_OLD_VALUES_SEED   0x18
++#define SWEET_SURFACE_OLD_VALUES_SIZE   0x20
++#define SWEET_SURFACE_OLD_BULK          0x30
++#define SWEET_SURFACE_OLD_BULK_SIZE     0x5c
+ #define kIOSurfaceLockReadOnly          0x1
+ 
+ static IOLock       *sweet_surface_lock;
+@@ -104,6 +116,7 @@ SweetSurface::free()
+ 	OSSafeReleaseNULL(kernelMap);
+ 	OSSafeReleaseNULL(memory);
+ 	OSSafeReleaseNULL(state);
++	OSSafeReleaseNULL(values);
+ 	OSObject::free();
+ }
+ 
+@@ -229,6 +242,10 @@ sweet_surface_alloc(void)
+ 		return NULL;
+ 	}
+ 	bzero(s->state->getBytesNoCopy(), page_size);
++	if (sweet_old_userland()) {
++		/* Never 0, or users take it for a surface without values: a guess for their buffer. */
++		*(uint32_t *)((uint8_t *)s->state->getBytesNoCopy() + SWEET_SURFACE_OLD_VALUES_SIZE) = 4096;
++	}
+ 	return s;
+ }
+ 
+@@ -443,6 +460,8 @@ public:
+ 	IOReturn trapUnlock(void *id, void *options, void *seedOut, void *, void *, void *);
+ 	IOReturn trapRelease(void *id, void *, void *, void *, void *, void *);
+ 	IOReturn oldLock(IOExternalMethodArguments *args, bool unlock);
++	IOReturn oldValues(IOExternalMethodArguments *args, uint32_t selector);
++	IOReturn oldSetBulkAttachments(IOExternalMethodArguments *args);
+ };
+ 
+ OSDefineMetaClassAndStructors(IOSurfaceRootUserClient, IOUserClient);
+@@ -765,6 +784,12 @@ IOSurfaceRootUserClient::create(IOExternalMethodArguments *args)
+ 			bzero(mem->getBytesNoCopy(), s->allocSize);
+ 			s->memory = mem;
+ 			s->mapCache = kIOMapDefaultCache;
++			if (sweet_old_userland()) {
++				s->values = OSDictionary::withCapacity(2);
++				if (s->values != NULL) {
++					s->values->setObject("CreationProperties", props);
++				}
++			}
+ 			if (!sweet_surface_publish(s)) {
+ 				ret = kIOReturnNoResources;
+ 			}
+@@ -805,6 +830,12 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
+ 		case kSweetSurfaceOldWrapImage:
+ 		case kSweetSurfaceOldWrapMemory:
+ 			return kIOReturnUnsupported;
++		case kSweetSurfaceOldSetValue:
++		case kSweetSurfaceOldGetValue:
++		case kSweetSurfaceOldRemoveValue:
++			return oldValues(args, selector);
++		case kSweetSurfaceOldSetBulkAttachments:
++			return oldSetBulkAttachments(args);
+ 		case kSweetSurfaceOldIncrementUse:
+ 		case kSweetSurfaceOldDecrementUse:
+ 			return kIOReturnSuccess;
+@@ -1006,6 +1037,145 @@ IOSurfaceRootUserClient::oldLock(IOExternalMethodArguments *args, bool unlock)
+ 	return ret;
+ }
+ 
++/*
++ * iOS 11's values of a surface (IOSurfaceSetValue, -CopyValue, -RemoveValue):
++ * { id, 0 } and then a serialized [value, key] or [values], or a key, "" for
++ * all. Set and remove return the new seed, get { 0, seed } and the serialized
++ * value. Users read them again when the seed in the state page differs.
++ */
++IOReturn
++IOSurfaceRootUserClient::oldValues(IOExternalMethodArguments *args, uint32_t selector)
++{
++	const uint8_t *in = (const uint8_t *)args->structureInput;
++	uint32_t len = args->structureInputSize, id, size = 0;
++	uint8_t *copy = NULL;
++	OSObject *obj = NULL;
++	OSSerialize *text = NULL;
++	IOReturn ret = kIOReturnBadArgument;
++
++	if (args->structureInputDescriptor != NULL) {
++		len = (uint32_t)args->structureInputDescriptor->getLength();
++		if (len > SWEET_SURFACE_MAX_VALUE) {
++			return kIOReturnBadArgument;
++		}
++		copy = (uint8_t *)IOMallocData(len);
++		if (copy == NULL) {
++			return kIOReturnNoMemory;
++		}
++		args->structureInputDescriptor->readBytes(0, copy, len);
++		in = copy;
++	}
++	size = len;
++	if (in == NULL || len < 9 ||
++	    (selector != kSweetSurfaceOldSetValue && in[len - 1] != 0 && memchr(in + 8, 0, len - 8) == NULL)) {
++		if (copy != NULL) {
++			IOFreeData(copy, size);
++		}
++		return kIOReturnBadArgument;
++	}
++	memcpy(&id, in, sizeof(id));
++	SweetSurface *s = sweet_surface_held(fLock, fRefs, id);
++	if (s == NULL) {
++		if (copy != NULL) {
++			IOFreeData(copy, size);
++		}
++		return kIOReturnNotFound;
++	}
++	if (selector == kSweetSurfaceOldSetValue) {
++		obj = OSUnserializeXML((const char *)in + 8, len - 8);
++	}
++
++	uint8_t *state = (uint8_t *)s->state->getBytesNoCopy();
++	uint32_t out[2] = { 0, 0 };
++	const char *key = (const char *)in + 8;
++	IOLockLock(sweet_surface_lock);
++	if (s->values == NULL) {
++		s->values = OSDictionary::withCapacity(2);
++	}
++	OSArray *pair = OSDynamicCast(OSArray, obj);
++	if (s->values == NULL) {
++		ret = kIOReturnNoMemory;
++	} else if (selector == kSweetSurfaceOldGetValue) {
++		OSObject *value = key[0] != 0 ? s->values->getObject(key) : s->values;
++		text = value != NULL ? OSSerialize::binaryWithCapacity(4096) : NULL;
++		ret = value == NULL ? kIOReturnNotFound :
++		    text != NULL && value->serialize(text) ? kIOReturnSuccess : kIOReturnNoMemory;
++	} else if (selector == kSweetSurfaceOldRemoveValue) {
++		if (key[0] != 0) {
++			s->values->removeObject(key);
++		} else {
++			s->values->flushCollection();
++		}
++		ret = kIOReturnSuccess;
++	} else if (pair != NULL && pair->getCount() >= 1) {
++		OSString *name = OSDynamicCast(OSString, pair->getObject(1));
++		OSDictionary *all = OSDynamicCast(OSDictionary, pair->getObject(0));
++		if (name != NULL) {
++			ret = s->values->setObject(name, pair->getObject(0)) ? kIOReturnSuccess : kIOReturnNoMemory;
++		} else if (all != NULL) {
++			ret = s->values->merge(all) ? kIOReturnSuccess : kIOReturnNoMemory;
++		}
++	}
++	if (ret == kIOReturnSuccess && selector != kSweetSurfaceOldGetValue) {
++		OSIncrementAtomic((volatile SInt32 *)(state + SWEET_SURFACE_OLD_VALUES_SEED));
++	}
++	out[1] = *(volatile uint32_t *)(state + SWEET_SURFACE_OLD_VALUES_SEED);
++	IOLockUnlock(sweet_surface_lock);
++
++	if (ret == kIOReturnSuccess && selector != kSweetSurfaceOldGetValue) {
++		ret = sweet_struct_out(args, &out[1], sizeof(out[1]));
++	} else if (ret == kIOReturnSuccess) {
++		uint32_t total = (uint32_t)sizeof(out) + text->getLength();
++		uint8_t *buf = (uint8_t *)IOMallocData(total);
++		if (buf == NULL) {
++			ret = kIOReturnNoMemory;
++		} else {
++			memcpy(buf, out, sizeof(out));
++			memcpy(buf + sizeof(out), text->text(), total - sizeof(out));
++			ret = sweet_struct_out(args, buf, total);
++			IOFreeData(buf, total);
++		}
++	}
++	OSSafeReleaseNULL(text);
++	OSSafeReleaseNULL(obj);
++	s->release();
++	if (copy != NULL) {
++		IOFreeData(copy, size);
++	}
++	return ret;
++}
++
++/* iOS 11: { description[0x60], size, which fields, id }, in the state page for all */
++IOReturn
++IOSurfaceRootUserClient::oldSetBulkAttachments(IOExternalMethodArguments *args)
++{
++	static const uint8_t field[][2] = {
++		{ 0x00, 0x20 }, { 0x20, 0x10 }, { 0x30, 8 }, { 0x38, 1 }, { 0x39, 1 }, { 0x3a, 1 }, { 0x3b, 1 },
++		{ 0x3c, 1 }, { 0x3d, 1 }, { 0x3e, 1 }, { 0x3f, 1 }, { 0x40, 0x18 }, { 0x58, 4 },
++	};
++	const uint8_t *in = (const uint8_t *)args->structureInput;
++	uint64_t mask;
++	uint32_t id;
++
++	if (in == NULL || args->structureInputSize < 0x78) {
++		return kIOReturnBadArgument;
++	}
++	memcpy(&mask, in + 0x68, sizeof(mask));
++	memcpy(&id, in + 0x70, sizeof(id));
++	SweetSurface *s = sweet_surface_held(fLock, fRefs, id);
++	if (s == NULL) {
++		return kIOReturnNotFound;
++	}
++	uint8_t *bulk = (uint8_t *)s->state->getBytesNoCopy() + SWEET_SURFACE_OLD_BULK;
++	for (unsigned int i = 0; i < sizeof(field) / sizeof(field[0]); i++) {
++		if (mask & (1ULL << i)) {
++			memcpy(bulk + field[i][0], in + field[i][0], field[i][1]);
++		}
++	}
++	s->release();
++	return kIOReturnSuccess;
++}
++
+ static IOExternalTrap sweet_surface_traps[] = {
+ 	[kSweetSurfaceTrapIncrementUse]  = { NULL, (IOTrap) & IOSurfaceRootUserClient::trapUseCount },
+ 	[kSweetSurfaceTrapDecrementUse]  = { NULL, (IOTrap) & IOSurfaceRootUserClient::trapUseCount },
+diff --git a/iokit/Kernel/arm/SweetSurface.h b/iokit/Kernel/arm/SweetSurface.h
+index fbcdfac..b47a12d 100644
+--- a/iokit/Kernel/arm/SweetSurface.h
++++ b/iokit/Kernel/arm/SweetSurface.h
+@@ -39,6 +39,7 @@ public:
+ 	IOOptionBits              mapCache;     /* cache mode for user mappings */
+ 	IOBufferMemoryDescriptor *state;        /* shared state page, read-only for users */
+ 	IOMemoryMap              *kernelMap;    /* lazily created for kernel copies */
++	OSDictionary             *values;       /* iOS 11's IOSurfaceSetValue */
+ 
+ 	bool init() APPLE_KEXT_OVERRIDE { return OSObject::init(); }
+ 	void free() APPLE_KEXT_OVERRIDE;
