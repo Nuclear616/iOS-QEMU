@@ -100,10 +100,10 @@ final class Tour: XCTestCase {
         text.typeText("\n10.1.2.3 test.example")
         picture("Files 4 Text")
         app.buttons["Apply"].firstMatch.tap()
-        // The page of the file is under that of its text all the time.
+        // The page of the file is under that of its text all the time, and each page has a button that goes back.
         XCTAssertTrue(app.buttons["Apply"].firstMatch.waitForNonExistence(timeout: 20))
         sleep(1)
-        app.buttons["Back"].firstMatch.tap()
+        visible("Back").tap()
         XCTAssertTrue(app.buttons["Edit as Text"].firstMatch.waitForNonExistence(timeout: 20))
         app.swipeUp(velocity: .fast)
         visible("New Folder").tap()
@@ -114,7 +114,7 @@ final class Tour: XCTestCase {
         sleep(1)
         XCTAssertFalse(app.alerts.firstMatch.exists)
         for _ in 0..<4 where !app.buttons["Save Changes"].firstMatch.isHittable {
-            app.buttons["Back"].firstMatch.tap()
+            visible("Back").tap()
             sleep(1)
         }
         picture("Files 5 Changed")
