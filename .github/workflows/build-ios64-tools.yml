@@ -32,13 +32,16 @@ jobs:
       - name: Install the build tools
         run: |
           export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
-          brew install -q autoconf autoconf-archive automake bash bison cmake coreutils docbook docbook-xsl dpkg fakeroot \
+          # one by one: with a single unknown name brew would install none of them
+          for f in autoconf autoconf-archive automake bash bison cmake coreutils docbook docbook-xsl dpkg fakeroot \
             file-formula findutils flex gawk gettext gnu-sed gnu-tar gnupg gpatch grep groff ldid-procursus libtool m4 make \
-            ncurses openssl@3 perl pkgconf po4a wget xz xmlto zstd || true
-          brew install -q triehash || true
-          for t in triehash; do
-            command -v $t || { printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/$t >/dev/null; sudo chmod +x /usr/local/bin/$t; }
+            ncurses openssl@3 pkgconf po4a wget xz xmlto zstd; do
+            brew list "$f" >/dev/null 2>&1 || brew install -q "$f" >/dev/null 2>&1 || echo "::warning::no $f"
           done
+          # triehash is for package lists only, which aren't made here
+          printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/triehash >/dev/null; sudo chmod +x /usr/local/bin/triehash
+          sudo mkdir -p /usr/local/share/xsl && sudo ln -sfn "$(brew --prefix)/opt/docbook-xsl/docbook-xsl" /usr/local/share/xsl/docbook
+          ls -d /usr/local/share/xsl/docbook/
 
       - name: Build
         shell: bash
