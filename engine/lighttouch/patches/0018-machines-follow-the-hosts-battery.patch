@@ -311,7 +311,15 @@ An unplugged device sleeps after a while, which those with a cable never did:
      s->pace = 1;
 --- a/hw/arm/s5l8950.c
 +++ b/hw/arm/s5l8950.c
-@@ -118,6 +118,7 @@
+@@ -9,6 +9,7 @@
+ #include "qemu/osdep.h"
+ #include "hw/arm/ios-boot-args.h"
+ #include "qapi/error.h"
++#include "qapi/visitor.h"
+ #include "qemu/error-report.h"
+ #include "qemu/guest-random.h"
+ #include "qemu/log.h"
+@@ -118,6 +119,7 @@
  };
  
  static void a6_pmu_button(DeviceState *dev, bool hold);
@@ -319,7 +327,7 @@ An unplugged device sleeps after a while, which those with a cable never did:
  static bool a6_pmu_take_suspend(DeviceState *dev);
  static void a6_pmu_cancel_resume(DeviceState *dev);
  static void a6_pmu_reassert(DeviceState *dev);
-@@ -290,6 +291,9 @@
+@@ -290,6 +292,9 @@
      DeviceState *baseband_usb;
      USBBus *hsic_bus;
      Chardev *gauge;
@@ -329,7 +337,7 @@ An unplugged device sleeps after a while, which those with a cable never did:
      uint32_t level[6], software[6], mask[6], destination[A6_IRQS];
      /* destination's bits 0-2 (AP CPU 0, AP CPU 1, the IOP) per word of sources */
      uint32_t routed[3][6];
-@@ -1315,13 +1319,17 @@
+@@ -1315,13 +1320,17 @@
                qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 1000000);
  }
  
@@ -348,7 +356,7 @@ An unplugged device sleeps after a while, which those with a cable never did:
      }
  }
  
-@@ -1332,7 +1340,7 @@
+@@ -1332,7 +1341,7 @@
      memset(s->mask, 0xff, sizeof(s->mask));
      memset(s->ipi, 0, sizeof(s->ipi));
      memset(s->ipi_mask, 0, sizeof(s->ipi_mask));
@@ -357,7 +365,7 @@ An unplugged device sleeps after a while, which those with a cable never did:
      memset(s->pmgr, 0, sizeof(s->pmgr));
      s->pmgr_transition_done = 0;
      s->pmgr_transition_pending = false;
-@@ -1365,7 +1373,7 @@
+@@ -1365,7 +1374,7 @@
      memset(s->mask, 0xff, sizeof(s->mask));
      memset(s->ipi, 0, sizeof(s->ipi));
      memset(s->ipi_mask, 0, sizeof(s->ipi_mask));
@@ -366,7 +374,7 @@ An unplugged device sleeps after a while, which those with a cable never did:
      for (unsigned i = 0; i < A6_IRQS; i++) {
          a6_set_destination(s, i, 1);
      }
-@@ -1813,6 +1821,7 @@
+@@ -1813,6 +1822,7 @@
      qdev_prop_set_bit(DEVICE(pmu), "d1881", s->board->a5);
      qdev_prop_set_bit(DEVICE(pmu), "adc-probe", s->pmu_adc_probe);
      qdev_prop_set_bit(DEVICE(pmu), "battery-swi", s->battery_probe);
@@ -374,7 +382,7 @@ An unplugged device sleeps after a while, which those with a cable never did:
      i2c_slave_realize_and_unref(pmu, s->i2c[0]->bus, &error_fatal);
      qdev_connect_gpio_out(DEVICE(pmu), 0, qdev_get_gpio_in(gpio, s->board->pmu_pin));
      s->ap_off_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, a6_ap_cut, s);
-@@ -1855,6 +1864,8 @@
+@@ -1855,6 +1865,8 @@
          otg->builtin_host = !otg->server_host && !getenv("IT_USB_TCP");
          otg->host_charge = true;
          otg->withhold_charge = false;
@@ -383,7 +391,7 @@ An unplugged device sleeps after a while, which those with a cable never did:
          sysbus_realize_and_unref(SYS_BUS_DEVICE(usb), &error_fatal);
          memory_region_add_subregion(memory, 0x36100000, &otg->iomem);
          /* The baseband's native UART2 TX platform function polls the UART
-@@ -1961,7 +1972,7 @@
+@@ -1961,7 +1973,7 @@
          s->gauge = qemu_chardev_new(NULL, TYPE_CHARDEV_S5L8930_HDQ, NULL, NULL,
                                      &error_fatal);
          s5l8930_hdq_set_capacity(s->gauge, 1440);
@@ -392,7 +400,7 @@ An unplugged device sleeps after a while, which those with a cable never did:
          exynos4210_uart_create(0x32a00000, 16, 5, s->gauge,
                                 qemu_allocate_irq(a6_irq, s, 26), true);
      }
-@@ -2301,6 +2312,51 @@
+@@ -2301,6 +2313,51 @@
  {
      S5L8950_MACHINE(obj)->battery_probe = value;
  }
@@ -444,7 +452,7 @@ An unplugged device sleeps after a while, which those with a cable never did:
  static void a6_set_audio_ports_probe(Object *obj, bool value, Error **errp)
  {
      if (S5L8950_MACHINE(obj)->cpu[0]) {
-@@ -2443,6 +2499,10 @@
+@@ -2443,6 +2500,10 @@
                                     a6_set_backlight_probe);
      object_class_property_add_bool(klass, "battery-probe", a6_get_battery_probe,
                                     a6_set_battery_probe);
@@ -455,7 +463,7 @@ An unplugged device sleeps after a while, which those with a cable never did:
      object_class_property_add_str(klass, "timer-status", a6_get_timer_status,
                                    NULL);
      object_class_property_add_bool(klass, "button-home", a6_get_button_home,
-@@ -2512,6 +2572,8 @@
+@@ -2512,6 +2573,8 @@
      s->audio_ports_probe = true;
      s->backlight_probe = true;
      s->battery_probe = true;
@@ -464,7 +472,7 @@ An unplugged device sleeps after a while, which those with a cable never did:
      s->hsic_ready_probe = true;
      guest_pkg_init(&S5L8950_MACHINE(obj)->pkg, obj);
      guest_pb_init(&S5L8950_MACHINE(obj)->pb, obj, "iphone5");
-@@ -2632,6 +2694,15 @@
+@@ -2632,6 +2695,15 @@
          a6_pmu_set_ap_power(s, true);
      }
  }
