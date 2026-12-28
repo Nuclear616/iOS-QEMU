@@ -1,0 +1,19 @@
+A new IOSurface has values to read
+
+iOS 11 reads a surface's values again when their seed differs from the one it
+read last, 0 at first. A surface nobody had set a value on still had the seed 0,
+so CoreVideo got none at all and crashed (SpringBoard, taking the picture of an
+app that goes to the background).
+---
+diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
+--- a/iokit/Kernel/arm/SweetSurface.cpp
++++ b/iokit/Kernel/arm/SweetSurface.cpp
+@@ -245,6 +245,8 @@ sweet_surface_alloc(void)
+ 	if (sweet_old_userland()) {
+ 		/* Never 0, or users take it for a surface without values: a guess for their buffer. */
+ 		*(uint32_t *)((uint8_t *)s->state->getBytesNoCopy() + SWEET_SURFACE_OLD_VALUES_SIZE) = 4096;
++		/* Not 0 either: that is what users start from, so they would never read the first values. */
++		*(uint32_t *)((uint8_t *)s->state->getBytesNoCopy() + SWEET_SURFACE_OLD_VALUES_SEED) = 1;
+ 	}
+ 	return s;
+ }
