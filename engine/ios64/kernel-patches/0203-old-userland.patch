@@ -5,10 +5,30 @@ and worker threads are told a QoS class. Always: the kernel makes the stack of a
 thread when asked to, and takes iOS 11's shorter posix_spawn attributes.
 ---
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
-index 69b513f..bfc47a6 100644
+index 69b513f..7cade44 100644
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -3488,6 +3488,16 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+@@ -112,6 +112,8 @@
+ #include <sys/ubc_internal.h>           /* ubc_map() */
+ #include <sys/spawn.h>
+ #include <sys/spawn_internal.h>
++
++extern bool sweet_old_userland(void);  /* osfmk/ipc/mach_msg.c */
+ #include <sys/process_policy.h>
+ #include <sys/codesign.h>
+ #include <sys/random.h>
+@@ -3450,7 +3452,9 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ 
+ 	if (uap->adesc != USER_ADDR_NULL) {
+ 		if (is_64) {
+-			error = copyin(uap->adesc, &px_args, sizeof(px_args));
++			/* iOS 11's descriptor ends after the persona. */
++			error = copyin(uap->adesc, &px_args, sweet_old_userland() ?
++			    offsetof(struct user__posix_spawn_args_desc, posix_cred_info_size) : sizeof(px_args));
+ 		} else {
+ 			struct user32__posix_spawn_args_desc px_args32;
+ 
+@@ -3488,6 +3492,16 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
  			 * This is a bit fragile: <rdar://problem/16427422>
  			 */
  
@@ -98,7 +118,7 @@ index 0fc2bce..7513fdc 100644
  
  	if (uth->uu_workq_thport == MACH_PORT_NULL) {
 diff --git a/bsd/pthread/sweet_libpthread/kern/kern_support.c b/bsd/pthread/sweet_libpthread/kern/kern_support.c
-index 5a6b687..041ae99 100644
+index 5a6b687..ca79b7e 100644
 --- a/bsd/pthread/sweet_libpthread/kern/kern_support.c
 +++ b/bsd/pthread/sweet_libpthread/kern/kern_support.c
 @@ -244,6 +244,44 @@ _pthread_priority_to_policy(pthread_priority_t priority,
@@ -154,7 +174,7 @@ index 5a6b687..041ae99 100644
  
  	if (pthread_kern->proc_get_register(p) == 0) {
  		return EINVAL;
-@@ -291,8 +330,16 @@ _bsdthread_create(struct proc *p,
+@@ -291,8 +330,19 @@ _bsdthread_create(struct proc *p,
  	}
  
  	if ((flags & PTHREAD_START_CUSTOM) == 0) {
@@ -170,10 +190,13 @@ index 5a6b687..041ae99 100644
 +			goto out;
 +		}
 +		stack_top = user_pthread;
++		/* libpthread frees from user_pthread - stack size - guard page on */
++		user_stack = vm_map_round_page_mask(user_stack,
++				vm_map_page_mask(pthread_kern->current_map())) + PTHREAD_T_OFFSET;
  	}
  
  	PTHREAD_TRACE(pthread_thread_create|DBG_FUNC_NONE, 0, 0, 0, 3);
-@@ -356,7 +403,7 @@ _bsdthread_create(struct proc *p,
+@@ -356,7 +406,7 @@ _bsdthread_create(struct proc *p,
  			.x[4] = (uint64_t)user_stack,   /* golang wants this */
  			.x[5] = (uint64_t)flags,
  

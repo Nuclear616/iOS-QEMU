@@ -1,0 +1,120 @@
+Log of calls that fail
+
+Boot-arg sweettrace=<program>,<program>... (or all): system calls, Mach traps
+and kernel requests that return an error to one of these programs are written
+to the console. For finding out what an older iOS expects of the kernel.
+---
+diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
+index 7fd9be1..52f0b9b 100644
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -79,6 +79,8 @@ __XNU_PRIVATE_EXTERN    int             syscalls_log[SYS_MAXSYSCALL];
+ extern int mach_trap_count;
+ #endif
+ 
++extern void sweet_trace(const char *kind, int number, int result);  /* osfmk/ipc/mach_msg.c */
++
+ /*
+  * Function:	unix_syscall
+  *
+@@ -206,6 +208,10 @@ skip_syscall:
+ 
+ 	arm_prepare_syscall_return(callp, state, uthread, error);
+ 
++	if (error > 0 && error != ENOENT && error != EINTR && error != EAGAIN && error != ETIMEDOUT) {
++		sweet_trace("call", code, error);
++	}
++
+ 	uthread->uu_flag &= ~UT_NOTCANCELPT;
+ 	uthread->syscall_code = 0;
+ 
+diff --git a/osfmk/arm64/bsd_arm64.c b/osfmk/arm64/bsd_arm64.c
+index 6cb830d..f00e094 100644
+--- a/osfmk/arm64/bsd_arm64.c
++++ b/osfmk/arm64/bsd_arm64.c
+@@ -58,6 +58,7 @@
+ #endif
+ 
+ extern void throttle_lowpri_io(int);
++extern void sweet_trace(const char *kind, int number, int result);  /* osfmk/ipc/mach_msg.c */
+ extern arm_debug_state64_t *find_or_allocate_debug_state64(thread_t thread);
+ void mach_syscall(struct arm_saved_state*);
+ typedef kern_return_t (*mach_call_t)(void *);
+@@ -291,6 +292,12 @@ skip_machcall:
+ 
+ 	arm_set_mach_syscall_ret(state, retval);
+ 
++	if (retval != KERN_SUCCESS && !mach_trap_table[call_number].mach_trap_returns_port &&
++	    retval != MACH_RCV_TIMED_OUT && retval != MACH_RCV_INTERRUPTED &&
++	    retval != KERN_OPERATION_TIMED_OUT && retval != KERN_ABORTED) {
++		sweet_trace("trap", call_number, retval);
++	}
++
+ 	throttle_lowpri_io(1);
+ 
+ #if DEBUG || DEVELOPMENT
+diff --git a/osfmk/ipc/mach_msg.c b/osfmk/ipc/mach_msg.c
+index e92c3c2..e624c6b 100644
+--- a/osfmk/ipc/mach_msg.c
++++ b/osfmk/ipc/mach_msg.c
+@@ -572,6 +572,38 @@ sweet_old_userland(void)
+ 	return old_userland;
+ }
+ 
++/*
++ * Boot-arg sweettrace=<program>,<program>... or sweettrace=all: logs the system
++ * calls, Mach traps and kernel requests that return an error to a program.
++ */
++static TUNABLE_STR(sweet_trace_names, 128, "sweettrace", "");
++extern char *proc_best_name(struct proc *p);
++extern void sweet_trace(const char *kind, int number, int result);
++
++void
++sweet_trace(const char *kind, int number, int result)
++{
++	const char *list = sweet_trace_names;
++	const char *name;
++	size_t len;
++
++	if (__probable(list[0] == '\0')) {
++		return;
++	}
++	name = proc_best_name(current_proc());
++	if (strcmp(list, "all") != 0) {
++		len = strlen(name);
++		while (strncmp(list, name, len) != 0 || (list[len] != ',' && list[len] != '\0')) {
++			list = strchr(list, ',');
++			if (list == NULL) {
++				return;
++			}
++			list++;
++		}
++	}
++	printf("TRACE %s: %s %d -> 0x%x\n", name, kind, number, result);
++}
++
+ extern char *proc_name_address(struct proc *p);
+ 
+ CA_EVENT(mach_msg_trap_event,
+diff --git a/osfmk/kern/ipc_kobject.c b/osfmk/kern/ipc_kobject.c
+index f15fe77..5619c01 100644
+--- a/osfmk/kern/ipc_kobject.c
++++ b/osfmk/kern/ipc_kobject.c
+@@ -380,6 +380,8 @@ ipc_kobject_init_reply(
+  *	Conditions:
+  *		Nothing locked.
+  */
++extern void sweet_trace(const char *kind, int number, int result);  /* osfmk/ipc/mach_msg.c */
++
+ static kern_return_t
+ ipc_kobject_server_internal(
+ 	__unused ipc_port_t port,
+@@ -469,6 +471,8 @@ skip_kobjcall:
+ 		 */
+ 		ipc_kmsg_free(reply);
+ 		reply = IKM_NULL;
++	} else if (ipc_kobject_reply_status(reply) != KERN_SUCCESS) {
++		sweet_trace("request", request_msgh_id, ipc_kobject_reply_status(reply));
+ 	}
+ 
+ 	*replyp = reply;
