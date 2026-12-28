@@ -2090,11 +2090,12 @@
              if v.exists(sbPrefs) { owners.append((user.uid, sbPrefs)) }
              if let l = try SystemEdits.seedLanguage(
                  v,
-@@ -364,11 +368,13 @@
+@@ -364,11 +368,14 @@
                  formats: SystemEdits.regionFormats(v)
              ) {
                  derived["language"] = "\(l.language), region \(l.locale), keyboards \(l.keyboards)"
-+                owners.append((0, "private/var/" + SystemEdits.timeZoneLink))
++                let zone = "private/var/" + SystemEdits.timeZoneLink          // iPhone OS 1.0 has none
++                if v.exists(zone) { owners.append((0, zone)) }
              }
              let (report, record, owned) = try Self.bake(
                  v,
@@ -2104,7 +2105,7 @@
                  fit: c.fit,
                  log: c.log
              )
-@@ -381,6 +387,13 @@
+@@ -381,6 +388,13 @@
                  jb.lines.forEach(c.log)
                  derived["jailbreak"] = jb.lines
                  owners += jb.root.map { (0, $0) }
@@ -2118,7 +2119,7 @@
              }
              c.guestPackage = record
              owners += owned.map { (0, $0) }
-@@ -392,6 +405,7 @@
+@@ -392,6 +406,7 @@
          for (uid, paths) in Dictionary(grouping: owners, by: \.0) {
              c.log("\(uid):\(uid) patched \(try hfs.setOwner(paths.map(\.1), uid: uid, gid: uid)) catalog record(s)")
          }
@@ -2126,7 +2127,7 @@
          c.log("\(try hfs.normalize(after: newest, to: newest)) catalog records dated as of the IPSW's newest file")
      }
  
-@@ -423,10 +437,11 @@
+@@ -423,10 +438,11 @@
          _ v: any VolumeFiles,
          helpers: URL,
          gles: Bool,
@@ -2139,7 +2140,7 @@
      {
          var front = false
          var report: [String: Any] = [:]
-@@ -440,15 +455,17 @@
+@@ -440,15 +456,17 @@
          } else {
              report["gles"] = "gles off; software LayerKit"
          }
@@ -2534,15 +2535,16 @@
              .first { FileManager.default.fileExists(atPath: $0.path) }
      }
  
-@@ -464,6 +484,7 @@
+@@ -464,6 +484,8 @@
              formats: SystemEdits.regionFormats(v)
          ) {
              report["language"] = "\(l.language), region \(l.locale), keyboards \(l.keyboards)"
-+            owners.append((0, "private/var/" + SystemEdits.timeZoneLink))
++            let zone = "private/var/" + SystemEdits.timeZoneLink          // iPhone OS 1.0 has none
++            if v.exists(zone) { owners.append((0, zone)) }
          }
          let media = "private/var/mobile/Media"
          if tools {
-@@ -482,6 +503,18 @@
+@@ -482,6 +504,18 @@
              report["cydia"] = jb.cydia
              report["cydia_modes"] = jb.modes
              owners += jb.root.map { (0, $0) } + jb.mobile.map { (501, $0) }
@@ -2561,7 +2563,7 @@
          }
          if opt["appsync"] == true {  // patch-appsync-dylib.sh
              let (line, job) = try SystemEdits.installAppSync(
-@@ -504,6 +537,7 @@
+@@ -504,6 +538,7 @@
          } else {  // Older incompatible helper inputs: bake its keys into mobile’s SpringBoard preferences
              report["prefs"] = try Self.bakePrefs(v, dir: Self.prefs)
          }
@@ -2569,7 +2571,7 @@
          // install_web_proxy: the PAC, and the Wi-Fi service on the system volume's /private/var
          if opt["web_proxy"] ?? true {
              try c.fit.check(FitCheck.webProxy(fw), required: false, outcome: "kept: the PAC is unused")
-@@ -511,10 +545,33 @@
+@@ -511,10 +546,33 @@
              owners += try SystemEdits.installPAC(v, dirs: [sc]).map { (UInt32(0), $0) }
              try SystemEdits.seedPlist(v, sc + "/preferences.plist", SystemEdits.wifiProxyPrefs)
              owners.append((0, sc + "/preferences.plist"))
@@ -2603,7 +2605,7 @@
          // mkpkg.seed: the loader and the seed package; it_boot loads the package's jobs (com.qemu.it-agent), so
          // the baked copies it provides are removed. Owners after it, for only what is left.
          // On 2.x and 3.0 the package carries only the GL front end's hook.
-@@ -548,6 +605,14 @@
+@@ -548,6 +606,14 @@
  
      /// One Fit for the iPod's baked guest tools: each proven with FitCheck.loads (sbdlicon only if the helpers have it).
      static func guestToolsFit(_ fw: FitCheck.Firmware, helpers: URL) throws -> FitCheck.Fit {
