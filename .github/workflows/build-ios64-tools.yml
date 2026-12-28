@@ -1,0 +1,65 @@
+name: Build the 64-bit base tools
+
+# iOS 11 runs 64-bit programs only, and the packages under Cydia in its own repository (dpkg, bash, tar, ...) are 32-bit.
+# This builds them for arm64 from their official sources with the recipes of the Procursus project
+# (https://github.com/ProcursusTeam/Procursus), for iOS 9 and later.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/build-ios64-tools.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  tools:
+    runs-on: macos-15
+    timeout-minutes: 180
+    env:
+      PROCURSUS: b6185221bf1ce3dda8b4baeee61e75e3f7c7d399
+      PACKAGES: >-
+        coreutils bash sed grep findutils diffutils gzip bzip2 tar xz dpkg debianutils
+        shell-cmds system-cmds uikittools ldid firmware-sbin profile.d
+    steps:
+      - name: Get the recipes
+        run: |
+          git init -q procursus && cd procursus
+          git remote add origin https://github.com/ProcursusTeam/Procursus
+          git fetch -q --depth 1 origin "$PROCURSUS" && git checkout -q FETCH_HEAD
+
+      - name: Install the build tools
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          brew install -q autoconf autoconf-archive automake bash bison cmake coreutils docbook docbook-xsl dpkg fakeroot \
+            file-formula findutils flex gawk gettext gnu-sed gnu-tar gnupg gpatch grep groff ldid-procursus libtool m4 make \
+            ncurses openssl@3 perl pkgconf po4a wget xz xmlto zstd || true
+          brew install -q triehash || true
+          for t in triehash; do
+            command -v $t || { printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/$t >/dev/null; sudo chmod +x /usr/local/bin/$t; }
+          done
+
+      - name: Build
+        shell: bash
+        run: |
+          B=$(brew --prefix); P=
+          for f in make coreutils gnu-sed gnu-tar grep findutils gpatch gawk libtool m4; do P="$P$B/opt/$f/libexec/gnubin:"; done
+          for f in bash bison flex gettext file-formula ncurses groff gpatch perl; do P="$P$B/opt/$f/bin:"; done
+          export PATH="$P$B/bin:$PATH" XML_CATALOG_FILES="$B/etc/xml/catalog"
+          umask 022; cd procursus; mkdir -p ../out; make --version | head -1; bash --version | head -1; xcodebuild -version
+          for p in $PACKAGES; do
+            echo "::group::$p"
+            if make "$p-package" MEMO_TARGET=iphoneos-arm64 MEMO_CFVER=1200 NO_PGP=1 -j"$(sysctl -n hw.ncpu)" > "../out/$p.log" 2>&1; then
+              echo "BUILT $p"; else echo "FAILED $p"; tail -40 "../out/$p.log"; fi
+            echo "::endgroup::"
+          done
+          find . -name '*.deb' -path '*build_dist*' -exec cp {} ../out/ \;
+          ls -la ../out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios64-tools
+          path: out
+          retention-days: 30
