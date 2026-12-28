@@ -5,7 +5,7 @@ has none. lsd registers the containers by signing identifier, as on a device;
 the stand-in now remembers and returns them.
 ---
 diff --git a/bsd/kern/sweet_amfi.c b/bsd/kern/sweet_amfi.c
-index 92741e1..616f5a0 100644
+index 92741e1..53b8a0d 100644
 --- a/bsd/kern/sweet_amfi.c
 +++ b/bsd/kern/sweet_amfi.c
 @@ -25,6 +25,7 @@
@@ -118,7 +118,7 @@ index 92741e1..616f5a0 100644
 +		return ENOMEM;
 +	}
 +	proc_t p = proc_find((int)a[0]);
-+	const char *identifier = p != PROC_NULL ? cs_identity_get(p) : NULL;
++	const char *identifier = p != NULL ? cs_identity_get(p) : NULL;
 +	if (identifier != NULL) {
 +		lck_mtx_lock(&sweet_container_lock);
 +		for (struct sweet_container *c = sweet_containers; c != NULL; c = c->next) {
@@ -130,7 +130,7 @@ index 92741e1..616f5a0 100644
 +		}
 +		lck_mtx_unlock(&sweet_container_lock);
 +	}
-+	if (p != PROC_NULL) {
++	if (p != NULL) {
 +		proc_rele(p);
 +	}
 +	error = size == 0 ? ENOENT : a[1] == 0 || a[2] < size ? ERANGE :
