@@ -91,6 +91,12 @@ The rest of this section is about iPhone OS 2.1.1. There, it puts Cydia 1.1.27 a
 
 `guest/make-cydia.py` packs this when the app gets built, from Saurik's own packages with the hashes in `guest/cydia-packages.txt`. It changes two places in Cydia, which otherwise quits at once on iPhone OS 2 and after the emulator was closed at a bad time. It also skips the step that moves folders to another partition, keeps APT's cache in a folder which the iPod empties when it starts, and gives this Cydia a version above all others, as a complete upgrade would otherwise replace it with one that quits at once. Where that already happened, starting the iPod with a new version of the app repairs it, and keeps the other packages.
 
+## Battery
+
+A device shows the battery of the iPhone that the app runs on: how full it is, and whether it is plugged in (`Sources/GuestPower.swift`, `engine/lighttouch/patches/0018-machines-follow-the-hosts-battery.patch`). Plugging the iPhone in brings the emulated one the charging sound and lock screen. As the real ones, an unplugged device sleeps soon after it was locked, and the home button wakes it. It then takes a few seconds until it is in the network again. Below 5 percent it still shows 5, so that it does not turn itself off.
+
+The converter told the first two iPhones to hide the charger, since their cable was always plugged in. A device from before version 0.19 gets that changed when it starts for the first time.
+
 ## Internet
 
 The guest sees an open Wi-Fi network named **QEMU**, which shares the connection of the device through QEMU's user networking. Choose it once in the guest's Settings → Wi-Fi. The guest can open connections, but nothing can connect to it from outside.

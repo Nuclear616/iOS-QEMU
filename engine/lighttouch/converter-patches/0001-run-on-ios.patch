@@ -2746,6 +2746,22 @@
          var fits: [FitCheck.Fit] = []
          for n in guestTools {
              let u = helpers.appendingPathComponent(n)
+@@ -596,13 +662,12 @@
+         return named.map(\.key).joined(separator: ", ") + " baked (no helpers)"
+     }
+ 
+-    /// bakePrefs' keys and values, it_prefs' SETTINGS and defaults() for SpringBoard: also the AC-power UI hidden
+-    /// (SBHideACPower: no charging chime, plug or charging lock screen; the emulated cable is always in),
++    /// bakePrefs' keys and values, it_prefs' SETTINGS and defaults() for SpringBoard: also
+     /// Auto-Brightness off (SBEnableALS) and Battery % off (SBShowBatteryPercentage, 3.x+).
+     static var prefsBaked: [(key: String, value: Any)] {
+         [
+             (reorderTip, true), ("SBBacklightLevel2", 1.0), ("SBBacklightLevel", 1.0),
+-            ("SBAutoLockTime", -1), ("SBAutoDimTime", -1), ("SBHideACPower", true),
++            ("SBAutoLockTime", -1), ("SBAutoDimTime", -1),
+             ("SBEnableALS", false), ("SBShowBatteryPercentage", false)
+         ]
+     }
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/NANDImage/PageNANDImage.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/NANDImage/PageNANDImage.swift
 @@ -196,6 +196,15 @@
@@ -4421,6 +4437,26 @@
      /// cydo, which Cydia runs for every root operation (dpkg, the /etc/apt/sources.list.d/cydia.list link), keeps its
      /// set-user-ID bit: tar, not root, drops it, so the catalog gets the archive's mode.
      @Test func cydoKeepsItsSetUserIDMode() throws {
+--- a/Packages/FirmwareKit/Tests/FirmwareKitTests/N72Tests.swift
++++ b/Packages/FirmwareKit/Tests/FirmwareKitTests/N72Tests.swift
+@@ -278,7 +278,7 @@
+             try Data("\0SBBacklightLevel\0SBAutoLockTime\0SBHideACPower\0SBEnableALS\0".utf8).write(to: sb)
+             #expect(
+                 try N72Board.bakePrefs(MountedVolume(root: m), dir: N72Board.prefs)
+-                    == "SBBacklightLevel, SBAutoLockTime, SBHideACPower, SBEnableALS baked (no helpers)"
++                    == "SBBacklightLevel, SBAutoLockTime, SBEnableALS baked (no helpers)"
+             )
+             d = try baked()
+             #expect(
+@@ -286,7 +286,7 @@
+                     && d[N72Board.reorderTip] == nil
+             )
+             #expect(
+-                d["SBHideACPower"] as? Bool == true && d["SBEnableALS"] as? Bool == false
++                d["SBHideACPower"] == nil && d["SBEnableALS"] as? Bool == false
+                     && d["SBShowBatteryPercentage"] == nil
+             )
+ 
 --- a/Packages/HostRuntime/Package.swift
 +++ b/Packages/HostRuntime/Package.swift
 @@ -3,7 +3,7 @@

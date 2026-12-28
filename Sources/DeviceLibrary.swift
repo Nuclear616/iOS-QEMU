@@ -21,6 +21,8 @@ final class DeviceLibrary: ObservableObject {
     /// How the last thing that was done to a device ended
     @Published private(set) var message: (id: String, text: String)?
     private var task: Task<Void, Never>?
+    /// Devices that showPower() has been tried with, also if it couldn't write that down
+    private var preparedPower: Set<String> = []
 
     init() {
         try? LightTouchDevices.remove(Self.workFolder)
@@ -450,6 +452,10 @@ final class DeviceLibrary: ObservableObject {
             }
             let folder = Self.folder(of: id)
             let base = folder.appendingPathComponent("base", isDirectory: true)
+            if !preparedPower.contains(id),
+               LightTouchDevices.hidesPower(base: base, changes: folder.appendingPathComponent("changes")) {
+                return showPower(id) { [weak self] in self?.start(id, board: board, store: store) }
+            }
             if LightTouchDevices.hasWaitingPackages(base: base, serial: Self.console(of: id)) {
                 return installPackages(id) { [weak self] in self?.start(id, board: board, store: store) }
             }
@@ -473,7 +479,7 @@ final class DeviceLibrary: ObservableObject {
             if !Self.canOpenFiles(board: board), let known = Board(rawValue: board),
                let version = try DeviceLock.read(base: base)?.productVersion { helped = (version, known) }
             let engine = LightTouchGuestEngine(panelSize: machine.screenPixels, helped: helped)
-            engine.startAudioAndCamera()
+            engine.startParts()
             // Cydia offers to restart the device, which ends here with one that gets its packages before it starts.
             store.show(engine) { [weak self, weak store] in
                 guard let self, let store,
@@ -505,6 +511,26 @@ final class DeviceLibrary: ObservableObject {
             guard let self else { return }
             finished(id, result)
             if case .success = result { start() }
+        }
+    }
+
+    /// Lets a device from before version 0.19 show that it is plugged in, then starts it.
+    private func showPower(_ id: String, then start: @escaping @MainActor () -> Void) {
+        preparedPower.insert(id)
+        message = nil
+        job = Job(id: id, step: "Preparing the battery display", fraction: 0)
+        task = Task { [weak self] in
+            let result = await Self.run { _ in
+                let folder = Self.folder(of: id)
+                try await LightTouchDevices.showPower(
+                    base: folder.appendingPathComponent("base", isDirectory: true),
+                    changes: folder.appendingPathComponent("changes", isDirectory: true),
+                    work: Self.workFolder.appendingPathComponent("disk", isDirectory: true))
+            } report: { _, _ in }
+            guard let self else { return }
+            finished(id, result)
+            // Without that, the device works as before.
+            start()
         }
     }
 

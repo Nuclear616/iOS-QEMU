@@ -24,6 +24,7 @@ static struct {
     void (*touch)(int slot, int phase, double x, double y);
     void (*touch2)(int phase, double x, double y);
     void (*button)(int button, bool down);
+    void (*power)(bool plugged_in, int level);
     void (*pause)(void);
     void (*resume)(void);
     void (*quit)(void);
@@ -53,6 +54,7 @@ static const engine_symbol symbols[] = {
     {"qemu_ios_ui_touch", (void **)&engine.touch},
     {"qemu_ios_ui_touch2", (void **)&engine.touch2},
     {"qemu_ios_ui_button", (void **)&engine.button},
+    {"qemu_ios_ui_power", (void **)&engine.power},
     {"qemu_ios_ui_pause", (void **)&engine.pause},
     {"qemu_ios_ui_resume", (void **)&engine.resume},
     {"qemu_ios_ui_quit", (void **)&engine.quit},
@@ -246,6 +248,14 @@ void lighttouch_send_button(qemu_ios_button button, bool down) {
     if (is_running()) {
         engine.button(button, down);
     }
+}
+
+bool lighttouch_set_power(bool plugged_in, int level) {
+    bool running = is_running();
+    if (running) {
+        engine.power(plugged_in, level);
+    }
+    return running;
 }
 
 void lighttouch_set_paused(bool paused) {

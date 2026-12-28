@@ -94,6 +94,7 @@ final class LightTouchGuestEngine: GuestEngine {
     private lazy var copier = FrameCopier(panelSize: panelSize)
     private var audio: GuestAudio?
     private var camera: GuestCamera?
+    private var power: GuestPower?
     /// The version, if the device has the helper for its files.
     private let helped: (version: String, board: Board)?
 
@@ -103,9 +104,10 @@ final class LightTouchGuestEngine: GuestEngine {
 
     var state: qemu_ios_engine_state { qemu_ios_engine_state(UInt32(lighttouch_state())) }
 
-    func startAudioAndCamera() {
+    @MainActor func startParts() {
         audio = GuestAudio()
         camera = GuestCamera()
+        power = GuestPower()
     }
 
     func frame(after sequence: UInt64) -> (image: CGImage, sequence: UInt64)? {
@@ -133,6 +135,7 @@ final class LightTouchGuestEngine: GuestEngine {
         audio = nil
         camera?.stop()
         camera = nil
+        power = nil
         lighttouch_request_stop()
     }
 }

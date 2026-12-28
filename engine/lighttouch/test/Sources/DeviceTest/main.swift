@@ -133,6 +133,16 @@ case "packages" where command.count == 6:
         base: base, changes: url(1).appendingPathComponent("changes", isDirectory: true), bootroms: url(2),
         serial: url(1).appendingPathComponent("packages.log"), boot: { try boot($0, engine: engine) })
     print("done")
+case "power" where command.count == 3:
+    let base = url(1).appendingPathComponent("base", isDirectory: true)
+    let changes = url(1).appendingPathComponent("changes", isDirectory: true)
+    let start = Date()
+    if LightTouchDevices.hidesPower(base: base, changes: changes) {
+        try await LightTouchDevices.showPower(base: base, changes: changes, work: url(2))
+        print(String(format: "changed in %.2f s", -start.timeIntervalSinceNow))
+    } else {
+        print("nothing to do")
+    }
 case "repair" where command.count == 2:
     let start = Date()
     print(try N45FTL.repair(nand: url(1)) ? "repaired" : "nothing to do", String(format: "in %.2f s", -start.timeIntervalSinceNow))

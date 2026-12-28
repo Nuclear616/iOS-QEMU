@@ -185,6 +185,7 @@ enum LightTouchDevices {
         if isPhone5(entry.board), let authority = options.authority {
             try authority.write(to: options.out.appendingPathComponent(authorityFile))
         }
+        try Data().write(to: options.out.appendingPathComponent(showsPowerFile))
         try manager.moveItem(at: options.out, to: destination)
     }
 
@@ -288,6 +289,41 @@ enum LightTouchDevices {
         // itself.
         let hasPackages = FileManager.default.fileExists(atPath: base.appendingPathComponent(A6Packages.file).path)
         return hasPackages ? argv.map { $0 == "-no-shutdown" ? "-no-reboot" : $0 } : argv
+    }
+
+    // MARK: The battery
+
+    /// Tells that the device shows whether it is plugged in. Before version 0.19 of the app, the first iPhones and iPods
+    /// were set up to hide it, as their cable was always there.
+    private static let showsPowerFile = "shows-power"
+
+    /// Whether showPower() has to change the device in the folder at base before it starts
+    static func hidesPower(base: URL, changes: URL) -> Bool {
+        guard let board = (try? DeviceLock.read(base: base))?.board,
+              ["m68ap", "n45ap", "n72ap", "n82ap"].contains(board) else { return false }
+        return ![base, changes].contains {
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent(showsPowerFile).path)
+        }
+    }
+
+    /// Lets a device show whether it is plugged in. It is only tried once.
+    static func showPower(base: URL, changes: URL, work: URL) async throws {
+        defer {
+            try? remove(work)
+            try? FileManager.default.createDirectory(at: changes, withIntermediateDirectories: true)
+            try? Data().write(to: changes.appendingPathComponent(showsPowerFile))
+        }
+        let disk = try DeviceDisk(base: base, changes: changes, work: work)
+        var changed = false
+        for user in ["mobile", "root"] {
+            let path = "/private/var/\(user)/Library/Preferences/com.apple.springboard.plist"
+            guard let data = try? disk.read(path),
+                  var settings = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  settings.removeValue(forKey: "SBHideACPower") != nil else { continue }
+            try disk.write(PropertyListSerialization.data(fromPropertyList: settings, format: .xml, options: 0), to: path)
+            changed = true
+        }
+        if changed { try await disk.save() }
     }
 
     // MARK: Packages on iOS 9

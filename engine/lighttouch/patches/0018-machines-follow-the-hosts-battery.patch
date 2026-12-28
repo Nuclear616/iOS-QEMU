@@ -1,0 +1,493 @@
+From: iOS QEMU
+Subject: [PATCH] machines follow the host's battery
+
+qemu_ios_ui_power() tells the running machine whether the host is plugged in and how full its battery is. It sets the
+properties that the machines have for that, which some of them only had for the start or not at all:
+
+- iPhone 4S and 5: usb-cable and battery-level. Before, their gauge always read full and charging.
+- iPhone 2G and 3G: battery-level, and the cable can be plugged in without a host on it: the built-in one then answers,
+  as these only charge from a computer that has configured them.
+- iPhone 3GS: battery-level also reaches the gauge, which has the level there. The D1755 has its charge status in
+  register 6 and the bits that forbid charging in register 0x0d, each next to what the model already knew. It showed a
+  plug instead of the bolt, as when it is full.
+
+An unplugged device sleeps after a while, which those with a cable never did:
+
+- The timer of the A5's second core stays on across that, as the kernel does not turn it on again. The iPhone 4S did not
+  wake up.
+- The iPad and the iPhone 4 keep their panel dark until the first swap. They showed the picture from the start for some
+  seconds.
+
+--- a/contrib/ios-app/qemu-ios-ui.c
++++ b/contrib/ios-app/qemu-ios-ui.c
+@@ -778,6 +778,42 @@
+     qemu_ios_ui_input_later(ios_button_bh, b);
+ }
+ 
++/* --- battery and charger ------------------------------------------------ */
++
++struct ios_power {
++    bool plugged_in;
++    int level;
++};
++
++static void ios_power_bh(void *opaque)
++{
++    struct ios_power *p = opaque;
++    Object *machine = qdev_get_machine();
++    const char *cable = object_property_find(machine, "usb-cable") ? "usb-cable" : "usb-attached";
++
++    if (object_property_find(machine, "battery-level")) {
++        object_property_set_int(machine, "battery-level", p->level, &error_warn);
++    }
++    if (object_property_find(machine, cable) &&
++        object_property_get_bool(machine, cable, &error_warn) != p->plugged_in) {
++        object_property_set_bool(machine, cable, p->plugged_in, &error_warn);
++    }
++    g_free(p);
++}
++
++void qemu_ios_ui_power(bool plugged_in, int level)
++{
++    struct ios_power *p;
++
++    if (!qemu_ios_ui_ready()) {
++        return;
++    }
++    p = g_new(struct ios_power, 1);
++    p->plugged_in = plugged_in;
++    p->level = MAX(0, MIN(level, 100));
++    qemu_ios_ui_input_later(ios_power_bh, p);
++}
++
+ /* --- generic host input sequence ---------------------------------------- */
+ /* All event application and ownership are under the BQL. Publication is atomic;
+  * the host only observes the most recently submitted sequence ID/status. */
+--- a/contrib/ios-app/qemu-ios-ui.h
++++ b/contrib/ios-app/qemu-ios-ui.h
+@@ -118,6 +118,12 @@
+  */
+ void qemu_ios_ui_button(int button, bool down);
+ 
++/*
++ * The host's own battery, 0-100 percent, and whether it is plugged in: the emulated device gets the same. Any thread;
++ * nothing happens for a value that its machine doesn't have.
++ */
++void qemu_ios_ui_power(bool plugged_in, int level);
++
+ /* Generic button/single-touch sequences in virtual milliseconds, not wall
+  * time. Arrays have count elements; transitions must be balanced and ordered.
+  * A new submission cancels/releases the prior sequence. Manual input cancels
+--- a/contrib/macos-app/make-dylib-macos.sh
++++ b/contrib/macos-app/make-dylib-macos.sh
+@@ -89,6 +89,7 @@
+ _qemu_ios_ui_compass
+ _qemu_ios_ui_usb_charger
+ _qemu_ios_ui_orientation
++_qemu_ios_ui_power
+ _qemu_ios_camera_wanted
+ _qemu_ios_camera_frame
+ _qemu_ios_audio_capture_start
+--- a/hw/arm/ipad1.c
++++ b/hw/arm/ipad1.c
+@@ -690,6 +690,7 @@
+     qemu_devices_reset(type);
+     if (s->resumed) {
+         s->resumed = false;
++        s5l8930_display_resume(s->display);
+         for (int n = 0; n < 3; n++) {
+             address_space_stl_le(&address_space_memory, S5L8930_I2C_BASE(n) + 0x08, 0x30,
+                                  MEMTXATTRS_UNSPECIFIED, NULL);
+--- a/hw/arm/ipod_touch_1g.c
++++ b/hw/arm/ipod_touch_1g.c
+@@ -1253,8 +1253,10 @@
+     DeviceState *usb_otg_dev = dev;
+     s->usb_otg = S5L8900USBOTG(dev);
+     synopsys_usb_set_tcp_addr(s->usb_otg, s->usb_tcp_addr);
+-    /* No bridge, no cable: the PMU and the core's session comparators agree from power-on. */
++    /* No bridge, no cable: the PMU and the core's session comparators agree from power-on. The built-in host is at
++     * the other end of the one that gets plugged in later, else the power source gets no current from it ("ext 0"). */
+     s->usb_attached &= (s->usb_tcp_addr && s->usb_tcp_addr[0]) || getenv("IT_USB_TCP");
++    s->usb_otg->builtin_host = !s->usb_otg->server_host && !s->usb_attached;
+     s->usb_otg->cable_attached = s->usb_attached;
+     sysbus_realize(SYS_BUS_DEVICE(dev), &error_fatal);
+     memory_region_add_subregion(sysmem, N45_USBOTG_BASE, &S5L8900USBOTG(dev)->iomem);
+@@ -1574,6 +1576,33 @@
+     }
+ }
+ 
++static void n45_get_battery_level(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
++{
++    IPodTouch1GMachineState *s = IPOD_TOUCH_1G_MACHINE(obj);
++    int64_t value = 0;
++
++    if (s->pmu) {
++        pcf50633_update_battery(s->pmu);
++        value = pcf50633_level_for_adc(s->pmu->adc_values[4]);
++    }
++    visit_type_int(v, name, &value, errp);
++}
++
++static void n45_set_battery_level(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
++{
++    IPodTouch1GMachineState *s = IPOD_TOUCH_1G_MACHINE(obj);
++    int64_t value;
++
++    if (!visit_type_int(v, name, &value, errp)) {
++        return;
++    }
++    if (value < 0 || value > 100) {
++        error_setg(errp, "battery-level must be between 0 and 100");
++    } else if (s->pmu) {
++        pcf50633_set_battery_level(s->pmu, value);
++    }
++}
++
+ static void n45_get_tvout_workaround(Object *obj, Visitor *v, const char *name,
+                                      void *opaque, Error **errp)
+ {
+@@ -1773,6 +1802,8 @@
+         "Guest-controlled LCD backlight is off; not PMU standby or shutdown");
+     IPOD_TOUCH_1G_MACHINE(obj)->usb_wrangler_quirk = true;
+     IPOD_TOUCH_1G_MACHINE(obj)->usb_attached = true;
++    object_property_add(obj, "battery-level", "int", n45_get_battery_level, n45_set_battery_level, NULL, NULL);
++    object_property_set_description(obj, "battery-level", "Battery charge, 0-100 percent, while the machine runs");
+     object_property_add_bool(obj, "usb-attached", n45_get_usb_attached, n45_set_usb_attached);
+     object_property_set_description(obj, "usb-attached",
+         "The cable is in (default on while usb-tcp-addr names a host); settable at run time to plug/unplug");
+--- a/hw/arm/ipod_touch_pcf50633_pmu.c
++++ b/hw/arm/ipod_touch_pcf50633_pmu.c
+@@ -158,7 +158,7 @@
+ 
+ static bool pmu_charge_active(Pcf50633State *s)
+ {
+-    return s->usb_cable && !(s->regs[0x0a] & 0x0c) &&
++    return s->usb_cable && !(s->regs[s->shutdown_reg] & 0x0c) &&
+            s->charging_mode != 2 &&
+            (s->charging_mode == 1 || s->adc_values[4] < 870);
+ }
+@@ -379,15 +379,6 @@
+         case 0x76:
+             res = 0; // unknown register
+             break;
+-        case PMU_PWRSRC_STATUS + 1:
+-            /* 7E18 c05ff4a0 tests status byte 1 bits 1/2 for charging.
+-             * Report an active charging phase while external USB power is
+-             * available and the guest has not disabled charging (0x0a[3:2]). */
+-            res = s->regs[reg] & ~6;
+-            if (pmu_charge_active(s)) {
+-                res |= 2;
+-            }
+-            break;
+         default:
+             // Falls through to the register file, which is what the RTC offset
+             // at PMU_RTC_OFFSET (0x64..0x67) wants: zero until the guest writes
+@@ -412,6 +403,17 @@
+         // cable (usb-attached on the 2G, a usb-tcp-addr on the 1G).
+         res = (res & ~s->usb_status_bits) | (s->usb_cable ? s->usb_status_bits : 0);
+     }
++    if (!s->rtc_bcd && reg == s->usb_status_reg + 1) {
++        /* 7E18 c05ff4a0 tests status byte 1 bits 1/2 for charging: 0x05 of the
++         * D1759, 0x06 of the D1755, where the iPhone 3GS showed a plug instead
++         * of the bolt without them. Report an active charging phase while
++         * external USB power is available and the guest has not disabled
++         * charging (bits 3:2 of the register with the power command, 0x0a or 0x0d). */
++        res &= ~6;
++        if (pmu_charge_active(s)) {
++            res |= 2;
++        }
++    }
+     if (s->battery_swi_bits && reg == s->battery_swi_reg) {
+         /* The battery's SWI line, a PMU GPIO input ("battery-swi-reg"/"-bits"), idles high
+          * with a healthy pack. configd's AppleHDQGasGauge reads it before talking HDQ and,
+--- a/hw/arm/s5l8920.c
++++ b/hw/arm/s5l8920.c
+@@ -285,6 +285,7 @@
+     DeviceState *iopcore;
+     IPodTouchMultitouchState *mt;
+     synopsys_usb_state *usb_otg;
++    Chardev *gauge;
+     Pcf50633State *pmu;
+     LIS302DLState *accel;
+     char *kboot_path;
+@@ -702,6 +703,15 @@
+     }
+ }
+ 
++/* The iPhone 3GS's level and charge state are its gauge's; the PMU only has the voltage. */
++static void s5l8920_update_gauge(S5L8920MachineState *s)
++{
++    if (s->gauge) {
++        s5l8930_hdq_set_battery(s->gauge, s->battery_level < 0 ? 80 : s->battery_level,
++                                s->usb_attached && s->battery_charging != 2);
++    }
++}
++
+ static void s5l8920_init(MachineState *machine)
+ {
+     S5L8920MachineState *s = S5L8920_MACHINE(machine);
+@@ -806,7 +816,8 @@
+             /* the bq27540 behind HDQ-over-UART, as the iPad's (a 16-byte FIFO, s5l8930_hdq.c) */
+             chr = qemu_chardev_new(NULL, TYPE_CHARDEV_S5L8930_HDQ, NULL, NULL, &error_abort);
+             s5l8930_hdq_set_capacity(chr, s->board->gauge_mah);
+-            s5l8930_hdq_set_battery(chr, 80, true);
++            s->gauge = chr;
++            s5l8920_update_gauge(s);
+             fifo = 16;
+         }
+         if (i == s->board->bt_uart) {
+@@ -1147,6 +1158,7 @@
+         s->usb_otg = S5L8900USBOTG(dev);
+         synopsys_usb_set_tcp_addr(s->usb_otg, s->usb_tcp_addr);
+         s->usb_otg->builtin_host = !s->usb_otg->server_host && !getenv("IT_USB_TCP");
++        s->usb_otg->cable_attached = s->usb_attached;
+         sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+         memory_region_add_subregion(sysmem, S5L8920_USB_OTG_BASE, &s->usb_otg->iomem);
+     }
+@@ -1511,10 +1523,17 @@
+ {
+     S5L8920MachineState *s = S5L8920_MACHINE(obj);
+ 
++    if (s->usb_attached == value) {
++        return;
++    }
+     s->usb_attached = value;
++    s5l8920_update_gauge(s);
+     if (s->pmu) {
+         pcf50633_set_usb_cable(s->pmu, value);
+     }
++    if (s->usb_otg) {
++        synopsys_usb_set_cable(s->usb_otg, value);
++    }
+ }
+ 
+ static void s5l8920_get_battery_level(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+@@ -1542,6 +1561,7 @@
+         return;
+     }
+     s->battery_level = value;
++    s5l8920_update_gauge(s);
+     if (s->pmu) {
+         pcf50633_set_battery_level(s->pmu, value);
+     }
+--- a/hw/arm/s5l8930_display.c
++++ b/hw/arm/s5l8930_display.c
+@@ -157,6 +157,7 @@
+     size_t front_size;
+     uint32_t front_key[4];   /* w, h, fmt, stride of the latched frame */
+     bool front_valid;
++    bool resuming;           /* no swap since the guest woke up from hibernate */
+     /*
+      * What the console surface holds, so a refresh that has nothing new skips the 3 MiB copy and the
+      * update (the panel's front buffer is redrawn only by a latch, and a quiet panel relatches every
+@@ -1204,7 +1205,7 @@
+      * compose of both layers with the BQL held. The next VBL latches whatever the queued swap shows, and a
+      * panel a quarter second without a swap relatches its buffers every VBL (QUIET_RELATCH_VBLS).
+      */
+-    lit = compose(s, w, h, NULL, key);
++    lit = compose(s, w, h, NULL, key) && (s->swaps || !s->resuming);
+     if (lit && s->front_valid && !memcmp(key, s->front_key, 2 * sizeof(key[0]))) {
+         img = (const uint32_t *)s->front;
+         if (s->shown == 1 && s->shown_gen == s->front_gen && s->shown_surface == surface) {
+@@ -1249,6 +1250,11 @@
+ 
+ /* ---- device -------------------------------------------------------------- */
+ 
++void s5l8930_display_resume(DeviceState *dev)
++{
++    S5L8930_DISPLAY(dev)->resuming = true;
++}
++
+ static void s5l8930_display_reset(DeviceState *dev)
+ {
+     S5L8930DisplayState *s = S5L8930_DISPLAY(dev);
+@@ -1267,6 +1273,7 @@
+     memset(s->tvout, 0, sizeof(s->tvout));
+     memset(&s->dart, 0, sizeof(s->dart));
+     s->front_valid = false;
++    s->resuming = false;
+     s->shown = 0;
+     s->swaps = 0;
+     s->pace = 1;
+--- a/hw/arm/s5l8950.c
++++ b/hw/arm/s5l8950.c
+@@ -118,6 +118,7 @@
+ };
+ 
+ static void a6_pmu_button(DeviceState *dev, bool hold);
++static void a6_pmu_set_usb_cable(DeviceState *dev, bool attached);
+ static bool a6_pmu_take_suspend(DeviceState *dev);
+ static void a6_pmu_cancel_resume(DeviceState *dev);
+ static void a6_pmu_reassert(DeviceState *dev);
+@@ -290,6 +291,9 @@
+     DeviceState *baseband_usb;
+     USBBus *hsic_bus;
+     Chardev *gauge;
++    synopsys_usb_state *usb_otg;
++    bool usb_cable;
++    uint8_t battery_level;
+     uint32_t level[6], software[6], mask[6], destination[A6_IRQS];
+     /* destination's bits 0-2 (AP CPU 0, AP CPU 1, the IOP) per word of sources */
+     uint32_t routed[3][6];
+@@ -1315,13 +1319,17 @@
+               qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 1000000);
+ }
+ 
+-static void a6_reset_ap_timers(S5L8950State *s)
++/* The kernel turns the second CPU's timer on when it starts, but not after sleep: that bit outlasts the AP's reset. */
++static void a6_reset_ap_timers(S5L8950State *s, bool resume)
+ {
+     for (int i = 0; i < 2; i++) {
++        uint32_t control = resume ? s->local_timer[i][0] : 0;
++
+         if (s->ap_timer[i]) {
+             timer_del(s->ap_timer[i]);
+         }
+         memset(s->local_timer[i], 0, sizeof(s->local_timer[i]));
++        s->local_timer[i][0] = control;
+     }
+ }
+ 
+@@ -1332,7 +1340,7 @@
+     memset(s->mask, 0xff, sizeof(s->mask));
+     memset(s->ipi, 0, sizeof(s->ipi));
+     memset(s->ipi_mask, 0, sizeof(s->ipi_mask));
+-    a6_reset_ap_timers(s);
++    a6_reset_ap_timers(s, false);
+     memset(s->pmgr, 0, sizeof(s->pmgr));
+     s->pmgr_transition_done = 0;
+     s->pmgr_transition_pending = false;
+@@ -1365,7 +1373,7 @@
+     memset(s->mask, 0xff, sizeof(s->mask));
+     memset(s->ipi, 0, sizeof(s->ipi));
+     memset(s->ipi_mask, 0, sizeof(s->ipi_mask));
+-    a6_reset_ap_timers(s);
++    a6_reset_ap_timers(s, true);
+     for (unsigned i = 0; i < A6_IRQS; i++) {
+         a6_set_destination(s, i, 1);
+     }
+@@ -1813,6 +1821,7 @@
+     qdev_prop_set_bit(DEVICE(pmu), "d1881", s->board->a5);
+     qdev_prop_set_bit(DEVICE(pmu), "adc-probe", s->pmu_adc_probe);
+     qdev_prop_set_bit(DEVICE(pmu), "battery-swi", s->battery_probe);
++    qdev_prop_set_bit(DEVICE(pmu), "usb-power", s->usb_cable);
+     i2c_slave_realize_and_unref(pmu, s->i2c[0]->bus, &error_fatal);
+     qdev_connect_gpio_out(DEVICE(pmu), 0, qdev_get_gpio_in(gpio, s->board->pmu_pin));
+     s->ap_off_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, a6_ap_cut, s);
+@@ -1855,6 +1864,8 @@
+         otg->builtin_host = !otg->server_host && !getenv("IT_USB_TCP");
+         otg->host_charge = true;
+         otg->withhold_charge = false;
++        otg->cable_attached = s->usb_cable;
++        s->usb_otg = otg;
+         sysbus_realize_and_unref(SYS_BUS_DEVICE(usb), &error_fatal);
+         memory_region_add_subregion(memory, 0x36100000, &otg->iomem);
+         /* The baseband's native UART2 TX platform function polls the UART
+@@ -1961,7 +1972,7 @@
+         s->gauge = qemu_chardev_new(NULL, TYPE_CHARDEV_S5L8930_HDQ, NULL, NULL,
+                                     &error_fatal);
+         s5l8930_hdq_set_capacity(s->gauge, 1440);
+-        s5l8930_hdq_set_battery(s->gauge, 100, true);
++        s5l8930_hdq_set_battery(s->gauge, s->battery_level, s->usb_cable);
+         exynos4210_uart_create(0x32a00000, 16, 5, s->gauge,
+                                qemu_allocate_irq(a6_irq, s, 26), true);
+     }
+@@ -2301,6 +2312,51 @@
+ {
+     S5L8950_MACHINE(obj)->battery_probe = value;
+ }
++static bool a6_get_usb_cable(Object *obj, Error **errp)
++{
++    return S5L8950_MACHINE(obj)->usb_cable;
++}
++/* Plugs the cable in or pulls it, at any time: the PMU's status and its event, the USB core's link to the host, and
++ * the gauge's current. */
++static void a6_set_usb_cable(Object *obj, bool value, Error **errp)
++{
++    S5L8950State *s = S5L8950_MACHINE(obj);
++
++    if (s->usb_cable == value) {
++        return;
++    }
++    s->usb_cable = value;
++    if (s->gauge) {
++        s5l8930_hdq_set_battery(s->gauge, s->battery_level, value);
++    }
++    if (s->usb_otg) {
++        synopsys_usb_set_cable(s->usb_otg, value);
++    }
++    if (s->pmu) {
++        a6_pmu_set_usb_cable(s->pmu, value);
++    }
++}
++static void a6_get_battery_level(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
++{
++    visit_type_uint8(v, name, &S5L8950_MACHINE(obj)->battery_level, errp);
++}
++static void a6_set_battery_level(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
++{
++    S5L8950State *s = S5L8950_MACHINE(obj);
++    uint8_t value;
++
++    if (!visit_type_uint8(v, name, &value, errp)) {
++        return;
++    }
++    if (value > 100) {
++        error_setg(errp, "battery-level must be between 0 and 100");
++        return;
++    }
++    s->battery_level = value;
++    if (s->gauge) {
++        s5l8930_hdq_set_battery(s->gauge, value, s->usb_cable);
++    }
++}
+ static void a6_set_audio_ports_probe(Object *obj, bool value, Error **errp)
+ {
+     if (S5L8950_MACHINE(obj)->cpu[0]) {
+@@ -2443,6 +2499,10 @@
+                                    a6_set_backlight_probe);
+     object_class_property_add_bool(klass, "battery-probe", a6_get_battery_probe,
+                                    a6_set_battery_probe);
++    object_class_property_add_bool(klass, "usb-cable", a6_get_usb_cable, a6_set_usb_cable);
++    object_class_property_set_description(klass, "usb-cable", "The dock cable is in (default on)");
++    object_class_property_add(klass, "battery-level", "uint8", a6_get_battery_level, a6_set_battery_level, NULL, NULL);
++    object_class_property_set_description(klass, "battery-level", "Battery charge, 0-100 percent");
+     object_class_property_add_str(klass, "timer-status", a6_get_timer_status,
+                                   NULL);
+     object_class_property_add_bool(klass, "button-home", a6_get_button_home,
+@@ -2512,6 +2572,8 @@
+     s->audio_ports_probe = true;
+     s->backlight_probe = true;
+     s->battery_probe = true;
++    s->usb_cable = true;
++    s->battery_level = 100;
+     s->hsic_ready_probe = true;
+     guest_pkg_init(&S5L8950_MACHINE(obj)->pkg, obj);
+     guest_pb_init(&S5L8950_MACHINE(obj)->pb, obj, "iphone5");
+@@ -2632,6 +2694,15 @@
+         a6_pmu_set_ap_power(s, true);
+     }
+ }
++/* The dock cable. Its edge is event A bit 3, as on the A4 devices' D1815 (PMU_EVENT_A_USB, s5l8930_i2c.c). */
++static void a6_pmu_set_usb_cable(DeviceState *dev, bool attached)
++{
++    A6PMU *s = (A6PMU *)dev;
++
++    s->usb_power = attached;
++    s->regs[1] |= 1 << 3;
++    a6_pmu_irq_update(s);
++}
+ static void a6_pmu_adc_complete(void *opaque)
+ {
+     A6PMU *s = opaque;
+--- a/include/hw/arm/s5l8930.h
++++ b/include/hw/arm/s5l8930.h
+@@ -250,6 +250,8 @@
+  * sysbus IRQ 0 = pipe (S5L8930_IRQ_DISP_PIPE0), 1 = CLCD, 2 = RGBOUT pipe.
+  */
+ #define TYPE_S5L8930_DISPLAY "s5l8930.display"
++/* After a reset that resumes the guest: the panel stays dark until the first swap, as iBoot has shown nothing. */
++void s5l8930_display_resume(DeviceState *dev);
+ 
+ /*
+  * CDMA + AES filter (hw/arm/s5l8930_cdma.c). MMIO 0 = channel block
