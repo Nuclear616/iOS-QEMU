@@ -95,9 +95,11 @@ final class LightTouchGuestEngine: GuestEngine {
     private var audio: GuestAudio?
     private var camera: GuestCamera?
     /// The version, if the device has the helper for its files.
-    private let helped: String?
+    private let helped: (version: String, board: Board)?
 
-    init(panelSize: CGSize, helped: String? = nil) { (self.panelSize, self.helped) = (panelSize, helped) }
+    init(panelSize: CGSize, helped: (version: String, board: Board)? = nil) {
+        (self.panelSize, self.helped) = (panelSize, helped)
+    }
 
     var state: qemu_ios_engine_state { qemu_ios_engine_state(UInt32(lighttouch_state())) }
 
@@ -117,7 +119,7 @@ final class LightTouchGuestEngine: GuestEngine {
     func send(_ button: qemu_ios_button, down: Bool) { lighttouch_send_button(button, down) }
 
     @MainActor var files: DeviceFiles? {
-        helped.map { DeviceFiles(GuestAgent(version: $0), version: $0, board: .n42) }
+        helped.map { DeviceFiles(GuestAgent(version: $0.version), version: $0.version, board: $0.board) }
     }
 
     func setPaused(_ paused: Bool) {

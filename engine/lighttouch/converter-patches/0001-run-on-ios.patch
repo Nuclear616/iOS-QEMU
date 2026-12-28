@@ -338,7 +338,8 @@
 +    static let stockCache = "stock-cache"
 +
      nonisolated(nonsending) public static func volumes(
-         ipsw: URL, decrypted: URL, helpers: URL, out: URL,
+-        ipsw: URL, decrypted: URL, helpers: URL, out: URL,
++        ipsw: URL, decrypted: URL, helpers: URL, out: URL, board: String = "n42ap",
          language: String? = nil, keyboards: [String]? = nil, fit: FitCheck.Log = FitCheck.Log(),
 -        seed: String? = nil, setupFinished: Date? = nil,
 -        log: (String) -> Void = { _ in }
@@ -347,7 +348,7 @@
      ) async throws -> SystemEdits.Result {
          let fm = FileManager.default
          guard !fm.fileExists(atPath: out.path) else {
-@@ -25,9 +28,12 @@
+@@ -25,18 +28,25 @@
          options.appsync = false
          options.guestTools = false
          options.seal = false
@@ -361,8 +362,11 @@
          options.language = language
          options.keyboards = keyboards
          options.setupFinished = setupFinished
-@@ -37,6 +43,10 @@
-             options: options, helpers: helpers, firmwareArch: "armv7s",
+         let result = try await SystemEdits.buildK48(
+             rootfs: decrypted.appendingPathComponent("rootfs.dmg"),
+             work: out, systemBytes: Int(layout.systemBytes), dataBytes: Int64(layout.dataBytes),
+-            options: options, helpers: helpers, firmwareArch: "armv7s",
++            options: options, helpers: helpers, firmwareArch: board == "n94ap" ? "armv7" : "armv7s",
              kernel: Data(contentsOf: decrypted.appendingPathComponent("kernelcache.mach")), fit: fit, log: log)
          let writer = try HFSPlusWriter(result.system)
 +        if SystemEdits.majorVersion(writer) == 9, SystemEdits.build(writer) != "13A344" {
@@ -372,6 +376,15 @@
          writer.owner = (0, 0)
          do {
              let build =
+@@ -48,7 +58,7 @@
+                 if prepared != bytes { try writer.put(prepared, at: path, mode: 0o644) }
+                 log("14G61 development cache enables the installed OpenGLES framework; native code retained")
+             }
+-            let files = try BasebandFirmware.installMav5(from: IPSWArchive(ipsw), board: "n42ap", system: writer)
++            let files = try BasebandFirmware.install(from: IPSWArchive(ipsw), board: board, system: writer)
+             log("Original modem firmware: \(files.count) files")
+             try writer.close()
+         } catch {
 @@ -56,6 +66,9 @@
              throw error
          }
@@ -900,7 +913,7 @@
 +}
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/DeviceDisk.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/DeviceDisk.swift
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,302 @@
 +// DeviceDisk: the files of a stopped device as the device sees them, to look at and to change without starting it.
 +//
 +//   let disk = try DeviceDisk(base: base, changes: changes, work: folder)
@@ -950,9 +963,9 @@
 +    private let data: HFSPlusWriter?
 +    public private(set) var hasChanges = false
 +
-+    /// The iPhone 5 encrypts its data with keys that only it has.
++    /// The iPhone 4S and 5 encrypt its data with keys that only they have.
 +    public static func canOpen(base: URL) -> Bool {
-+        (try? DeviceLock.read(base: base))?.board != "n42ap"
++        !["n42ap", "n94ap"].contains((try? DeviceLock.read(base: base))?.board)
 +    }
 +
 +    /// Opens the disk of the device in the folder at `base`, with what it saved in `changes`. The files in `work`, a
@@ -1180,18 +1193,25 @@
 +        let ftl = try N45FTL(base: new, overlay: nil)
 +        let image = try FileHandle(forReadingFrom: system.url)
 +        defer { try? image.close() }
-+        let page = N45NAND.page
-+        var lpn = N45NAND.firstLBA
-+        while let chunk = try image.read(upToCount: page), !chunk.isEmpty {
-+            let content = [UInt8](chunk) + [UInt8](repeating: 0, count: page - chunk.count)
-+            let old = ftl.read(lpn: lpn)
-+            if content != old?.data ?? [UInt8](repeating: 0, count: page) {
-+                guard let place = ftl.location(lpn: lpn) else {
-+                    throw Failure("The disk of this device is too full for this change.")
++        let page = N45NAND.page, blank = [UInt8](repeating: 0, count: page)
++        var lpn = N45NAND.firstLBA, isAtEnd = false
++        while !isAtEnd {
++            // What FileHandle reads is only freed with the pool, and all of it together is the size of the volume.
++            try autoreleasepool {
++                var chunk = [UInt8](try image.read(upToCount: 512 * page) ?? Data())
++                isAtEnd = chunk.count < 512 * page
++                chunk += [UInt8](repeating: 0, count: (page - chunk.count % page) % page)
++                for start in stride(from: 0, to: chunk.count, by: page) {
++                    let content = chunk[start..<start + page], old = ftl.read(lpn: lpn)
++                    if content != (old?.data ?? blank)[...] {
++                        guard let place = ftl.location(lpn: lpn) else {
++                            throw Failure("The disk of this device is too full for this change.")
++                        }
++                        try store.write(place, content + (old?.spare ?? N45NAND.dataSpare(lpn)))
++                    }
++                    lpn += 1
 +                }
-+                try store.write(place, content + (old?.spare ?? N45NAND.dataSpare(lpn)))
 +            }
-+            lpn += 1
 +        }
 +        try store.sync()
 +    }
@@ -1564,8 +1584,69 @@
                  var hole = fpunchhole_t(fp_flags: 0, reserved: 0, fp_offset: off_t(from), fp_length: off_t(to - from))
                  guard fcntl(fd, F_PUNCHHOLE, &hole) == 0 else { throw fail() }
                  punched += to - from
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/KBoot/KBoot.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/KBoot/KBoot.swift
+@@ -216,6 +216,15 @@
+             clocks: [UInt32](repeating: 24_000_000, count: 512),
+             dotPitch: 326, chipRevision: 0x20
+         )
++        /// iPhone 4S (A5): the A6's kind of flash and boot, the iPhone 4's panel.
++        public static let n94 = Board(
++            fbWidth: 640, fbHeight: 960, rotation: 0, scale: 2,
++            boardID: 0x08, modelNumber: "MD235", dram: 0x2000_0000,
++            physicalBase: 0x8000_0000, radio: true,
++            platformName: "s5l8940x", chipID: 0x8940,
++            clocks: [UInt32](repeating: 24_000_000, count: 512),
++            dotPitch: 326, chipRevision: 0x20
++        )
+         /// iPhone 3GS (S5L8920): -M n88, model MB715. Its baseband node is unmatched (no modem model yet).
+         public static let n88 = Board(
+             fbWidth: 320,
+@@ -246,13 +255,15 @@
+         )
+         /// The S5L8920 family (-M n18, n88): no metadata whitening in its DTs, the IPSW's NAND epoch, no USB host.
+         public var isS5L8920: Bool { chipID == 0x8920 || chipID == 0x8922 }
+-        public var isA6: Bool { chipID == 0x8950 }
++        public var isA5: Bool { chipID == 0x8940 }
++        /// The A6 and the A5, which have the same kind of flash and boot.
++        public var isA6: Bool { chipID == 0x8950 || isA5 }
+         var wifiDTNode: String { isA6 ? "wlan" : "arm-io/sdio" }
+ 
+         /// From the DT's compatible ("N81AP\0iPod4,1\0AppleARM" -> n81); K48 otherwise.
+         public static func of(_ dt: DeviceTree) -> Board {
+             let first = dt.value("", "compatible").map { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) } ?? ""
+-            return ["N81AP": .n81, "N90AP": .n90, "N88AP": .n88, "N18AP": .n18, "N42AP": .n42][first] ?? .k48
++            return ["N81AP": .n81, "N90AP": .n90, "N88AP": .n88, "N18AP": .n18, "N42AP": .n42, "N94AP": .n94][first] ?? .k48
+         }
+ 
+         var memSize: UInt32 { dram - KBoot.pramSize - KBoot.vramSize }
+@@ -484,13 +495,13 @@
+             ("peripheral-frequency", periphHz), ("fixed-frequency", fixedHz), ("timebase-frequency", timebaseHz)
+         ] {
+             for cpu in ["cpus/cpu0", "cpus/cpu1"] where dt.props[cpu]?[k] != nil {
+-                try dt.set(cpu, k, .u32(board.isA6 && k == "clock-frequency" ? 1_300_000_000 : hz))
++                try dt.set(cpu, k, .u32(board.isA6 && k == "clock-frequency" ? (board.isA5 ? 800_000_000 : 1_300_000_000) : hz))
+             }
+         }
+         let slots = (dt.props["arm-io"]?["clock-frequencies"]?.length ?? board.clocks.count * 4) / 4
+         try dt.set("arm-io", "clock-frequencies", .words(Array(board.clocks.prefix(slots))))
+         try dt.set("arm-io", "usbphy-frequency", .u32(usbphyHz))
+-        if board.isA6,
++        if board.isA6, !board.isA5,
+             let template = dt.value("arm-io/pmgr", "voltage-states1"),
+             template.allSatisfy({ $0 == 0 }),
+             let nominal = dt.value("arm-io/pmgr", "nominal-performance1"),
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/N42/N42Recipe.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/N42/N42Recipe.swift
+@@ -13,7 +13,7 @@
+ 
+ final class N42Board: Board {
+     let arch = "armv7"
+-    let seedPrefix = "iphone5"
++    var seedPrefix: String { isA5 ? "iphone4s" : "iphone5" }
+     let bootStep = "Writing the identity"
+     let volumesStep = "Building the system and data volumes"
+     let storeStep = restoreStep
 @@ -22,7 +22,10 @@
      /// The first normal boot, run here: iOS's data migration (a progress bar under the logo) takes minutes in the
      /// emulator, past the app's boot budget, so the device's first Start would read as a failed boot.
@@ -1578,7 +1659,17 @@
      static let restoreStep = "Restoring the flash"
      /// What check() requires in --guest-tools besides the volumes' helpers.
      static let initializer = "it_initialize", mobileGestalt = "it_mobilegestalt"
-@@ -45,6 +48,9 @@
+@@ -37,6 +40,9 @@
+         return options
+     }
+ 
++    /// The iPhone 4S (n94ap) is set up in the same way.
++    let board: String
++    private var isA5: Bool { board == "n94ap" }
+     let recipe: FirmwareEntry.Recipe
+     var helper: URL?, hardware: DeviceInfo?, ident: UnitIdentity?
+     var vols: SystemEdits.Result?, records: URL?
+@@ -45,17 +51,21 @@
      var restoreTimeout: Double = 1200
      /// The first boot's limit: 14G61's migration lit SpringBoard after 380-430 s at a host load of 5, 800 s at 30.
      var firstBootTimeout: Double = 2400
@@ -1588,7 +1679,11 @@
  
      init(_ o: Preparer.Options) throws {
          guard let recipe = o.entry.recipe else { throw FirmwareError(.unsupported, "\(o.entry.id): no recipe") }
-@@ -55,7 +61,7 @@
+         self.recipe = recipe
++        self.board = o.entry.board
+     }
+ 
+     func check(_ c: Recipe.Context) throws {
          guard recipe.storage == "16g", recipe.boot ?? "kboot" == "kboot" else {
              throw FirmwareError(.unsupported, "\(c.e.id): storage \(recipe.storage), boot \(recipe.boot ?? "none")")
          }
@@ -1597,8 +1692,14 @@
              throw FirmwareError(
                  .internal,
                  "the restore boot needs --helper (LightTouchDevice); got \(c.o.helper?.path ?? "none")"
-@@ -67,11 +73,14 @@
-             throw FirmwareError(.internal, "\(helper.lastPathComponent)'s emulator library has no machine for n42ap")
+@@ -63,15 +73,18 @@
+         }
+         self.helper = helper
+         Machines.helper = helper
+-        guard let hardware = HostRuntime.Board.n42.hardware else {
+-            throw FirmwareError(.internal, "\(helper.lastPathComponent)'s emulator library has no machine for n42ap")
++        guard let hardware = (isA5 ? HostRuntime.Board.n94 : .n42).hardware else {
++            throw FirmwareError(.internal, "\(helper.lastPathComponent)'s emulator library has no machine for \(board)")
          }
          self.hardware = hardware
 -        let missing = [
@@ -1614,7 +1715,23 @@
          guard missing.isEmpty else {
              throw FirmwareError(
                  .internal, "--guest-tools \(c.o.guestTools.path) lacks \(missing.joined(separator: ", "))")
-@@ -108,6 +117,9 @@
+@@ -80,7 +93,7 @@
+ 
+     func identity(seed: String) throws -> UnitIdentity {
+         let ident = try UnitIdentity.synthesize(
+-            seed: seed, storage: recipe.storage, modelNumber: KBoot.Board.n42.modelNumber
++            seed: seed, storage: recipe.storage, modelNumber: (isA5 ? KBoot.Board.n94 : .n42).modelNumber
+         ).addingIMEI(seed: seed, usesECIDForUDID: true)
+         self.ident = ident
+         return ident
+@@ -102,12 +115,16 @@
+             decrypted: c.decrypted(),
+             helpers: c.o.guestTools,
+             out: records,
++            board: board,
+             language: c.o.language,
+             keyboards: c.o.keyboards,
+             fit: c.fit,
              // the same seed and build, the same files: Setup finished on the build's release day
              seed: c.seed,
              setupFinished: c.e.released.flatMap { ISO8601DateFormatter().date(from: $0 + "T12:00:00Z") },
@@ -1624,7 +1741,7 @@
              log: c.log
          )
          let fm = FileManager.default
-@@ -142,18 +154,29 @@
+@@ -142,18 +159,29 @@
          inputs.seedBaseSystem = vols.system
          let plan = try records.filled("the volume records").appendingPathComponent("activation-plan.plist")
          inputs.activationPlan = fm.fileExists(atPath: plan.path) ? plan : nil
@@ -1660,7 +1777,7 @@
          try? fm.removeItem(at: vols.system)
          try? fm.removeItem(at: vols.data)
  
-@@ -218,6 +241,13 @@
+@@ -218,6 +246,13 @@
      /// SpringBoard is up, then the guest's own shutdown (the machine's powerdown, through the agent's halt), so the
      /// store keeps the migration done and a clean FTL. Fails unless the guest halted by itself after SpringBoard.
      func seal(_ c: Recipe.Context) throws {
@@ -1674,7 +1791,7 @@
          let serial = c.work.appendingPathComponent("seal.log")
          var options = machineOptions
          var phone = BootRecipe.IPad(
-@@ -246,17 +276,20 @@
+@@ -246,17 +281,20 @@
              serial: serial,
              stop: nil,
              powerdown: (Self.firstBootDone, 30),
@@ -1698,7 +1815,7 @@
      }
  
      func lock(_ c: Recipe.Context) throws -> [String: Any] {
-@@ -269,7 +302,7 @@
+@@ -269,7 +307,7 @@
                  "restore_ramdisk": restoreRamdisk.map { $0 as Any } ?? NSNull()
              ],
              "outputs": ["nand": ["files": c.nandHashes], "kboot": try Recipe.fileRecord(c, "kboot.bin")],
@@ -2002,7 +2119,7 @@
          volume: Int, metadata: Int
      ) {
          let fm = FileManager.default
-@@ -246,19 +254,27 @@
+@@ -246,22 +254,30 @@
          defer { try? f.close() }
          var written = 0
          for lbn in 0..<blocks {  // logical block 0 starts with the partition pages (LBA 0-2), written above
@@ -2042,7 +2159,11 @@
 +                }
              }
          }
-         try store.sync()
+-        try store.sync()
++        try store.finish()
+         return (written, meta.count)
+     }
+ }
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/N45/N45Recipe.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/N45/N45Recipe.swift
 @@ -153,7 +153,7 @@
@@ -2268,7 +2389,7 @@
          final class Note: @unchecked Sendable { var text = "" }
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/N72/N72NAND.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/N72/N72NAND.swift
-@@ -161,14 +161,17 @@
+@@ -161,18 +161,21 @@
          var written = 0
          let chunk = 1024
          while n < blocks {
@@ -2294,6 +2415,11 @@
              }
              n += chunk
          }
+-        try store.sync()
++        try store.finish()
+         return (written, meta.count)
+     }
+ 
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/N72/N72NOR.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/N72/N72NOR.swift
 @@ -44,9 +44,13 @@
@@ -2620,6 +2746,86 @@
          var fits: [FitCheck.Fit] = []
          for n in guestTools {
              let u = helpers.appendingPathComponent(n)
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/NANDImage/PageNANDImage.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/NANDImage/PageNANDImage.swift
+@@ -196,6 +196,15 @@
+             image.xor(&buffer, words: words)
+         }
+ 
++        /// The same, or nil if it is blank
++        func block(_ chip: Int, _ block: Int) throws -> [UInt8]? {
++            var buffer = [UInt8](repeating: 0, count: image.blockBytes)
++            try K48NANDImage.read(fds[chip], &buffer, at: block * image.blockBytes)
++            guard buffer.withUnsafeBytes({ $0.bindMemory(to: UInt64.self).contains { $0 != 0 } }) else { return nil }
++            image.xor(&buffer, words: words)
++            return buffer
++        }
++
+         func write(_ chip: Int, _ page: Int, _ record: [UInt8]) throws {
+             var stored = record
+             image.xor(&stored, words: words)
+@@ -213,6 +222,9 @@
+             try K48NANDImage.compact(fds[chip], path: url.appendingPathComponent(PageNANDImage.name(chip)).path)
+         }
+ 
++        /// A new store is complete: gives those of every chip back, and syncs.
++        func finish() throws { for chip in fds.indices { try compact(chip) } }
++
+         /// Erase blocks of `chip` holding data (SEEK_DATA; APFS zero-fills holes under 16 MiB, which read blank).
+         func dataBlocks(_ chip: Int) -> Set<Int> { K48NANDImage.dataBlocks(fds[chip], blockBytes: image.blockBytes) }
+     }
+@@ -293,17 +305,46 @@
+     /// A format 1 chip's page directory under `root`.
+     func directory(_ root: URL, _ chip: Int) -> URL { root.appendingPathComponent("\(prefix)\(chip)") }
+ 
++    /// The pages of a chip, read an erase block at a time: with one read for each page, a volume takes a minute on APFS.
++    private final class ChipReader: @unchecked Sendable {
++        private let store: Store, chip: Int, blank: [UInt8]
++        /// a block in no data extent is a hole: blank without a read (a volume is mostly holes)
++        private let data: Set<Int>
++        private let lock = NSLock()
++        /// The last two blocks, as the N72's volume alternates between two, and the last of them. nil: blank
++        private var blocks = [(number: Int, bytes: [UInt8]?)](repeating: (-1, nil), count: 2), last = 0
++
++        /// `blank` is given back for blank pages: arrays with the same storage compare at once.
++        init(_ store: Store, _ chip: Int, blank: [UInt8]) {
++            (self.store, self.chip, self.blank, data) = (store, chip, blank, store.dataBlocks(chip))
++        }
++
++        func read(_ page: Int) throws -> [UInt8] {
++            let (number, index) = page.quotientAndRemainder(dividingBy: store.image.pagesPerBlock)
++            guard data.contains(number) else { return blank }
++            lock.lock()
++            defer { lock.unlock() }
++            if blocks[last].number != number {
++                last = 1 - last
++                if blocks[last].number != number {
++                    blocks[last] = (-1, nil)
++                    blocks[last] = (number, try store.block(chip, number))
++                }
++            }
++            guard let bytes = blocks[last].bytes else { return blank }
++            let stride = store.image.stride
++            return Array(bytes[index * stride..<(index + 1) * stride])
++        }
++    }
++
+     /// A store of either format read as the guest reads it: an image's live clone (`overlay/nand`) when there is
+     /// one, else the image alone; a page directory under `overlay`.
+     func reader(base: URL, overlay: URL?) throws -> @Sendable (Address) throws -> [UInt8] {
+         if Self.of(base) == self {
+             let live = overlay?.appendingPathComponent("nand")
+             let store = try Store(live.map { Self.of($0) == self ? $0 : base } ?? base)
+-            // a page in no data extent is a hole: blank without a read (a volume is mostly holes)
+-            let data = (0..<chips).map { store.dataBlocks($0) }
+-            let blank = blankRecord
+-            let pagesPerBlock = pagesPerBlock
+-            return { data[$0.chip].contains($0.page / pagesPerBlock) ? try store.read($0.chip, $0.page) : blank }
++            let chips = (0..<chips).map { ChipReader(store, $0, blank: blankRecord) }
++            return { try chips[$0.chip].read($0.page) }
+         }
+         let legacy = LegacyReader(self, base: base, overlay: overlay)
+         return { try legacy.read($0) }
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/NoProcess.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/NoProcess.swift
 @@ -0,0 +1,20 @@
@@ -2666,7 +2872,7 @@
  
      /// The board's recipe, by the entry's board and recipe name.
      @concurrent public static func create(_ o: Options, emit: @escaping @Sendable (PrepareEvent) -> Void) async throws {
-@@ -106,7 +109,8 @@
+@@ -106,9 +109,10 @@
              switch (e.board, e.recipe?.name) {
              case ("k48ap", "k48"), ("n81ap", "n81"), ("n90ap", "n90"), ("n88ap", "n88"), ("n18ap", "n18"):
                  try K48Board(o)
@@ -2674,8 +2880,11 @@
 +            case ("n72ap", "n72"), ("n82ap", "n82"): try N72Board(o)
 +            case ("m68ap", "m68") where (Int(e.version.prefix { $0 != "." }) ?? 1) >= 2: try N72Board(o)
              case ("n45ap", "n45"), ("m68ap", "m68"): try N45Board(o)
-             case ("n42ap", "n42"): try N42Board(o)
+-            case ("n42ap", "n42"): try N42Board(o)
++            case ("n42ap", "n42"), ("n94ap", "n42"): try N42Board(o)
              default:
+                 throw FirmwareError(
+                     .unsupported,
 @@ -153,6 +157,33 @@
          var seconds: Double
      }
@@ -2870,6 +3079,89 @@
              nativeCacheRequired: true)
      }
  
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/BasebandFirmware.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/BasebandFirmware.swift
+@@ -4,10 +4,11 @@
+ #if !os(Windows)
+ #endif
+ 
+-/// Original modem assets required by the iPhone 5's native BBUpdater.
++/// Original modem assets required by the native BBUpdater of the iPhone 5 (Mav5) and the iPhone 4S (Trek).
+ /// This installs firmware, not an activation record or modified executable.
+ public enum BasebandFirmware {
+-    public static let mav5Directory = "usr/local/standalone/firmware/Baseband/Mav5"
++    static let folder = "usr/local/standalone/firmware/Baseband/"
++    public static let mav5Directory = folder + "Mav5"
+     static let mav5Payloads = ["apps", "dsp1", "dsp2", "dsp3", "rpm", "sbl1", "sbl2", "restoresbl1"]
+         .map { $0 + ".mbn" }
+ 
+@@ -27,14 +28,19 @@
+         }
+     }
+ 
+-    static func mav5Members(components: [String: String], board: String) throws -> [String] {
+-        guard ["n41ap", "n42ap"].contains(board.lowercased()),
++    /// The modem's name in the software update, by board.
++    static func family(of board: String) -> String? {
++        ["n41ap": "Mav5", "n42ap": "Mav5", "n94ap": "Trek"][board.lowercased()]
++    }
++
++    static func members(components: [String: String], board: String) throws -> [String] {
++        guard let family = family(of: board),
+             let member = components["BasebandFirmware"],
+-            member.hasPrefix("Firmware/Mav5-"), member.hasSuffix(".Release.bbfw"),
++            member.hasPrefix("Firmware/\(family)-"), member.hasSuffix(".Release.bbfw"),
+             member.split(separator: "/", omittingEmptySubsequences: false).count == 2,
+             !member.contains("\\"), !member.contains("..")
+         else {
+-            throw FirmwareError(.unsupported, "No supported Mav5 firmware for \(board)")
++            throw FirmwareError(.unsupported, "No supported modem firmware for \(board)")
+         }
+         return [member, String(member.dropLast(5)) + ".plist"]
+     }
+@@ -43,11 +49,13 @@
+     /// Both archive members and existing destinations are checked before writes.
+     /// Existing identical assets are accepted; conflicting assets are never replaced.
+     @discardableResult
+-    public static func installMav5(
++    public static func install(
+         from ipsw: IPSWArchive, board: String,
+         system: any VolumeFiles
+     ) throws -> [String] {
+-        let members = try mav5Members(components: BuildComponents.load(ipsw, board: board), board: board)
++        let members = try members(components: BuildComponents.load(ipsw, board: board), board: board)
++        let mav5 = family(of: board) == "Mav5"
++        let directory = mav5 ? mav5Directory : folder + "Trek"
+         var assets = try members.map { member -> (String, Data) in
+             let bytes = try ipsw.read(member)
+             guard !bytes.isEmpty else { throw FirmwareError(.unsupported, "Empty modem asset: \(member)") }
+@@ -56,13 +64,13 @@
+                     throw FirmwareError(.unsupported, "Invalid modem metadata: \(member)")
+                 }
+             }
+-            return (mav5Directory + "/" + URL(fileURLWithPath: member).lastPathComponent, bytes)
++            return (directory + "/" + URL(fileURLWithPath: member).lastPathComponent, bytes)
+         }
+         let version = try RestoreInfo(ipsw).productVersion
+-        guard let major = Int(version.split(separator: ".").first ?? ""), (6...10).contains(major) else {
+-            throw FirmwareError(.unsupported, "Unsupported Mav5 system version: \(version)")
++        guard let major = Int(version.split(separator: ".").first ?? ""), (mav5 ? 6...10 : 5...7).contains(major) else {
++            throw FirmwareError(.unsupported, "Unsupported system version for this modem: \(version)")
+         }
+-        if major >= 7 {
++        if mav5, major >= 7 {
+             assets += try expandedMav5Assets(assets[0].1)
+         }
+         for (path, bytes) in assets {
+@@ -72,7 +80,7 @@
+                 }
+             }
+         }
+-        try system.makeDirectory(mav5Directory, mode: 0o755)
++        try system.makeDirectory(directory, mode: 0o755)
+         for (path, bytes) in assets {
+             try system.put(bytes, at: path, mode: 0o644)
+         }
 --- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Cydia+iOS9.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Cydia+iOS9.swift
 @@ -0,0 +1,190 @@
@@ -3895,6 +4187,17 @@
              let t = date.timeIntervalSince1970.rounded(.down)
              let ns = Int((date.timeIntervalSince1970 - t) * 1e9)
              try DevicePath.setModified(url(path), timespec(tv_sec: Int(t), tv_nsec: ns))
+--- a/Packages/FirmwareKit/Sources/FirmwareKitPrepare/main.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKitPrepare/main.swift
+@@ -85,7 +85,7 @@
+         try FileManager.default.copyItem(at: source, to: output)
+         let writer = try HFSPlusWriter(output)
+         writer.owner = (0, 0)
+-        let paths = try BasebandFirmware.installMav5(
++        let paths = try BasebandFirmware.install(
+             from: IPSWArchive(URL(fileURLWithPath: args[4])),
+             board: args[5], system: writer)
+         try writer.close()
 --- a/Packages/FirmwareKit/Sources/FirmwareSchema/NoProcess.swift
 +++ b/Packages/FirmwareKit/Sources/FirmwareSchema/NoProcess.swift
 @@ -0,0 +1,20 @@
@@ -3930,6 +4233,93 @@
          for key in [
              "AppleIDPB9Presented", "Passcode4Presented", "PBDiagnostics2Presented", "AssistantPresented", "SetupDone",
              "SetupFinishedAllSteps"
+--- a/Packages/FirmwareKit/Tests/FirmwareKitTests/BasebandFirmwareTests.swift
++++ b/Packages/FirmwareKit/Tests/FirmwareKitTests/BasebandFirmwareTests.swift
+@@ -8,7 +8,7 @@
+     func folderBackedUpdaterGetsOriginalImages() throws {
+         let source = try #require(ProcessInfo.processInfo.environment["FIRMWAREKIT_MAV5_IOS7_IPSW"])
+         let ipsw = IPSWArchive(URL(fileURLWithPath: source))
+-        let members = try BasebandFirmware.mav5Members(
++        let members = try BasebandFirmware.members(
+             components: BuildComponents.load(ipsw, board: "n42ap"), board: "n42ap")
+         let payloads = try BasebandFirmware.expandedMav5Assets(ipsw.read(members[0]))
+         let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".hfs")
+@@ -16,18 +16,18 @@
+         try HFSPlusWriter.makeHFS(image, size: 128 << 20, name: "ModemAssets", journaled: false)
+         let writer = try HFSPlusWriter(image)
+         writer.owner = (0, 0)
+-        let paths = try BasebandFirmware.installMav5(from: ipsw, board: "n42ap", system: writer)
++        let paths = try BasebandFirmware.install(from: ipsw, board: "n42ap", system: writer)
+         #expect(paths.count == 10)
+         for (path, bytes) in payloads {
+             #expect(try writer.contents(at: path) == bytes)
+             #expect(!bytes.isEmpty)
+         }
+-        #expect(try BasebandFirmware.installMav5(from: ipsw, board: "n42ap", system: writer) == paths)
++        #expect(try BasebandFirmware.install(from: ipsw, board: "n42ap", system: writer) == paths)
+         // A late payload conflict must be detected before any earlier member is written.
+         try writer.remove(paths[0])
+         try writer.put(Data("conflict".utf8), at: paths.last!)
+         #expect(throws: FirmwareError.self) {
+-            try BasebandFirmware.installMav5(from: ipsw, board: "n42ap", system: writer)
++            try BasebandFirmware.install(from: ipsw, board: "n42ap", system: writer)
+         }
+         #expect(!writer.exists(paths[0]))
+         try writer.close()
+@@ -40,7 +40,7 @@
+ 
+     @Test func selectsManifestVersionAndRejectsOtherFamilies() throws {
+         #expect(
+-            try BasebandFirmware.mav5Members(
++            try BasebandFirmware.members(
+                 components: ["BasebandFirmware": "Firmware/Mav5-1.00.16.Release.bbfw"], board: "n42ap") == [
+                     "Firmware/Mav5-1.00.16.Release.bbfw", "Firmware/Mav5-1.00.16.Release.plist"
+                 ])
+@@ -49,11 +49,11 @@
+             "Firmware/Mav5-\\bad.Release.bbfw", "/Firmware/Mav5-1.Release.bbfw"
+         ] {
+             #expect(throws: FirmwareError.self) {
+-                try BasebandFirmware.mav5Members(components: ["BasebandFirmware": path], board: "n42ap")
++                try BasebandFirmware.members(components: ["BasebandFirmware": path], board: "n42ap")
+             }
+         }
+         #expect(throws: FirmwareError.self) {
+-            try BasebandFirmware.mav5Members(components: [:], board: "n90ap")
++            try BasebandFirmware.members(components: [:], board: "n90ap")
+         }
+     }
+ 
+@@ -65,18 +65,18 @@
+         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+         defer { TemporaryTrees.remove(root) }
+         let volume = MountedVolume(root: root)
+-        let paths = try BasebandFirmware.installMav5(from: ipsw, board: "n42ap", system: volume)
++        let paths = try BasebandFirmware.install(from: ipsw, board: "n42ap", system: volume)
+         #expect(paths.count == 2)
+         for path in paths {
+             let member = "Firmware/" + URL(fileURLWithPath: path).lastPathComponent
+             #expect(try volume.contents(at: path) == ipsw.read(member))
+             #expect((try volume.item(at: path)?.mode ?? 0) & 0o777 == 0o644)
+         }
+-        #expect(try BasebandFirmware.installMav5(from: ipsw, board: "n42ap", system: volume) == paths)
++        #expect(try BasebandFirmware.install(from: ipsw, board: "n42ap", system: volume) == paths)
+         try volume.remove(paths[0])
+         try volume.put(Data("conflict".utf8), at: paths[1])
+         #expect(throws: FirmwareError.self) {
+-            try BasebandFirmware.installMav5(from: ipsw, board: "n42ap", system: volume)
++            try BasebandFirmware.install(from: ipsw, board: "n42ap", system: volume)
+         }
+         #expect(!volume.exists(paths[0]))
+         #expect(try volume.contents(at: paths[1]) == Data("conflict".utf8))
+@@ -91,7 +91,7 @@
+         try HFSPlusWriter.makeHFS(image, size: 64 << 20, name: "ModemAssets", journaled: false)
+         let writer = try HFSPlusWriter(image)
+         writer.owner = (0, 0)
+-        let paths = try BasebandFirmware.installMav5(from: ipsw, board: "n42ap", system: writer)
++        let paths = try BasebandFirmware.install(from: ipsw, board: "n42ap", system: writer)
+         try writer.close()
+         let result = try HFSPlusVolume(image)
+         for path in paths {
 --- a/Packages/FirmwareKit/Tests/FirmwareKitTests/JailbreakTests.swift
 +++ b/Packages/FirmwareKit/Tests/FirmwareKitTests/JailbreakTests.swift
 @@ -198,6 +198,7 @@
@@ -4044,7 +4434,7 @@
  )
 --- a/Packages/HostRuntime/Sources/HostRuntime/Board.swift
 +++ b/Packages/HostRuntime/Sources/HostRuntime/Board.swift
-@@ -14,6 +14,7 @@
+@@ -14,12 +14,14 @@
  public enum Board: String, Sendable, CaseIterable, Codable {
      case n45 = "n45ap"
      case m68 = "m68ap"
@@ -4052,7 +4442,14 @@
      case n72 = "n72ap"
      case n18 = "n18ap"
      case n88 = "n88ap"
-@@ -105,6 +106,15 @@
+     case k48 = "k48ap"
+     case n81 = "n81ap"
+     case n90 = "n90ap"
++    case n94 = "n94ap"
+     case n42 = "n42ap"
+ 
+     /// The SoC family, which decides the prepared base's boot: the S5L8900's iBoot + NOR (iPhone OS 1), the
+@@ -105,6 +107,15 @@
                  abbreviatedName: "iPhone 2G",
                  art: art("shell-iphone2g", nil, (383, 729), (33, 130, 320, 480), home: 70, inset: 34, ppi: 163)
              )
@@ -4068,6 +4465,35 @@
          case .n72:
              return Facts(
                  soc: .s5l8720,
+@@ -162,6 +173,17 @@
+                 abbreviatedName: "iPhone 4",
+                 art: art("shell-iphone4", nil, (730, 1426), (48, 236, 640, 960), home: 140, inset: 52, ppi: 326)
+             )
++        // Everything as the iPhone 5's, but for its picture: the iPhone 4's.
++        case .n94:
++            return Facts(
++                soc: .s5l8950,
++                kind: .iPhone,
++                productType: "iPhone4,1",
++                marketingName: "iPhone 4S",
++                abbreviatedName: "iPhone 4S",
++                guestTools: true,
++                art: art("shell-iphone4", nil, (730, 1426), (48, 236, 640, 960), home: 140, inset: 52, ppi: 326)
++            )
+         // Its image carries the guest agent from preparation (FirmwareKit's N42 recipe, SideloadTools). Its art is the
+         // Xcode 4.6 Simulator's "iPhone (Retina 4-inch)" chrome_halfsize@2x.png cropped to the phone (x 1, y 2) and
+         // its screen filled with the iPhone 4's LCD tone, as shell-iphone4 is the "Retina 3.5-inch" one's.
+--- a/Packages/HostRuntime/Sources/HostRuntime/BootRecipe.swift
++++ b/Packages/HostRuntime/Sources/HostRuntime/BootRecipe.swift
+@@ -425,7 +425,7 @@
+         machine += ",baseband=on" + options(d.machineOptions)
+         let wifi =
+             d.wifi
+-            ? ["-device", "usb-bcm-hsic,bus=usb-bus.0,port=4" + (d.wifiMAC.map { ",mac=\($0)" } ?? "")] : []
++            ? ["-device", "usb-bcm-hsic,bus=usb-bus.0," + (hardware.machine == "iPhone-4S" ? "port=3,chip=0x4330" : "port=4") + (d.wifiMAC.map { ",mac=\($0)" } ?? "")] : []
+         // Without an explicit wifi0 the machine makes none (the iPad's makes its own): one off the LAN, as theirs.
+         let wifi0 = netdev ?? "user,id=wifi0,lan=off"
+         let cellular =
 --- a/Packages/HostRuntime/Sources/HostRuntime/CarrierSettings.swift
 +++ b/Packages/HostRuntime/Sources/HostRuntime/CarrierSettings.swift
 @@ -5,7 +5,7 @@
@@ -4201,7 +4627,70 @@
      ],
      "n18ap": [
          "agent-cancel",
-@@ -255,6 +312,7 @@
+@@ -192,6 +249,62 @@
+         "wifi-country",
+         "x-change-vmfd-on-reset"
+     ],
++    "n94ap": [
++        "ae2-probe",
++        "agent-cancel",
++        "agent-request",
++        "agent-result",
++        "agent-status",
++        "append",
++        "audio-ports-probe",
++        "aux-ram-share",
++        "backlight-probe",
++        "baseband",
++        "battery-probe",
++        "boot",
++        "button-home",
++        "camera",
++        "confidential-guest-support",
++        "display-probe",
++        "dt-compatible",
++        "dtb",
++        "dump-guest-core",
++        "dumpdtb",
++        "firmware",
++        "gl-renderer",
++        "graphics",
++        "guest-package",
++        "guest-package-status",
++        "guest-pasteboard",
++        "hsic-ready-probe",
++        "initrd",
++        "kboot",
++        "kernel",
++        "mem-merge",
++        "memory",
++        "memory-backend",
++        "memory-encryption",
++        "nand",
++        "pasteboard",
++        "pasteboard-agent",
++        "pasteboard-status",
++        "phandle-start",
++        "pmu-adc-probe",
++        "ppn",
++        "quiet-boot",
++        "restore-image",
++        "shim",
++        "smp",
++        "smp-cache",
++        "spcr",
++        "suppress-vmdesc",
++        "timer-status",
++        "tristar-probe",
++        "usb",
++        "usb-host-probe",
++        "usb-tcp-addr",
++        "x-change-vmfd-on-reset"
++    ],
+     "n42ap": [
+         "ae2-probe",
+         "agent-cancel",
+@@ -255,6 +368,7 @@
          "append",
          "aux-ram-share",
          "boot",
@@ -4209,7 +4698,7 @@
          "bootrom",
          "confidential-guest-support",
          "display-sleeping",
-@@ -262,7 +320,9 @@
+@@ -262,7 +376,9 @@
          "dtb",
          "dump-guest-core",
          "dumpdtb",
@@ -4219,7 +4708,7 @@
          "gl-renderer",
          "gles-contexts",
          "gles-debug",
-@@ -294,7 +354,7 @@
+@@ -294,7 +410,7 @@
          "usb-wrangler-quirk",
          "wifi",
          "wifi-mac",

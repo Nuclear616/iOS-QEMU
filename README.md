@@ -52,7 +52,7 @@ QEMU cannot be initialized twice, as it never releases all that it has. So both 
 
 ## Devices and versions
 
-The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touch 2G, with Cydia, 8 GB and current certificates. Much of this file is about that one. The app does not offer the iPod touches any more, but those that someone already has still work, and stay on the Home page until they get deleted. The other is [the emulator](https://github.com/samhenrigold/qemu-ios) of [Light Touch](https://github.com/samhenrigold/LightTouchMac) by Sam Henri Gold. It runs everything else on the **iOS Versions** page: from the first iPhone with iPhone OS 1.0 to 3.1.3 (all but 2.0.2) and the iPhone 3G with 2.0 to 4.2.1 to the iPhone 3GS, the iPhone 4 and the iPad, and iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 on the iPhone 5.
+The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touch 2G, with Cydia, 8 GB and current certificates. Much of this file is about that one. The app does not offer the iPod touches any more, but those that someone already has still work, and stay on the Home page until they get deleted. The other is [the emulator](https://github.com/samhenrigold/qemu-ios) of [Light Touch](https://github.com/samhenrigold/LightTouchMac) by Sam Henri Gold. It runs everything else on the **iOS Versions** page: from the first iPhone with iPhone OS 1.0 to 3.1.3 (all but 2.0.2) and the iPhone 3G with 2.0 to 4.2.1 to the iPhone 3GS, the iPhone 4 and the iPad, iOS 6.1.3 on the iPhone 4S, and iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 on the iPhone 5.
 
 **Get** downloads the firmware from Apple, checks it, and turns it into a device on the iPhone itself, with Light Touch's converter. Where Apple does not offer a version, **Open** takes the file from you. Versions from 4.0 start once during that, to create the keys for their data, so they need JIT then. An iPhone runs all devices but the iPad, which needs an iPad.
 
@@ -64,15 +64,16 @@ The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touc
 | `engine/lighttouch/guest-tools.sh`, `guest` | Builds the small programs that run inside the devices |
 | `Sources/LightTouchDevices.swift` | Sets devices up and puts the arguments for the emulator together |
 | `engine/lighttouch/test` | Runs that same file on Linux |
-| `guest/make-catalog.py`, `guest/make-device-list.py` | Make the app's catalogs from Light Touch's, and `guest/more-firmware.json` for the iPhone 3G and for iOS 8 to 10 |
+| `guest/make-zone-places.py` | Makes the list of the main cities of the time zones. The emulated GPS receiver says that it is in the one of this iPhone, as iOS sets the clock by it |
+| `guest/make-catalog.py`, `guest/make-device-list.py` | Make the app's catalogs from Light Touch's, and `guest/more-firmware.json` for the iPhone 3G, the iPhone 4S and iOS 8 to 10 |
 
 Versions marked **TESTED** were set up and started that way on Linux. Light Touch runs the others marked **NEW**, but nobody tried them with this app.
 
 ## Files and apps
 
-The folder button next to a device, and the one above the screen of a running iPhone 5, open the page with its apps and its file system. Files and folders can be opened, changed, added, saved to this iPhone, renamed and deleted, and their permissions changed. The same page installs apps from `.ipa` files and removes them again.
+The folder button next to a device, and the one above the screen of a running iPhone 4S or 5, open the page with its apps and its file system. Files and folders can be opened, changed, added, saved to this iPhone, renamed and deleted, and their permissions changed. The same page installs apps from `.ipa` files and removes them again.
 
-The devices up to the iPhone 4 and the iPad have to be shut down for that, as the app then changes their disk itself (`Sources/DiskAccess.swift`, and the converter's own code for the file system). The iPhone 5 has to run, and a small program in it does the work (`Sources/GuestAgent.swift`, `engine/lighttouch/guest`), so one that was set up before version 0.16 has to be set up again.
+The devices up to the iPhone 4 and the iPad have to be shut down for that, as the app then changes their disk itself (`Sources/DiskAccess.swift`, and the converter's own code for the file system). The iPhone 4S and 5 encrypt their data, so they have to run, and a small program in them does the work (`Sources/GuestAgent.swift`, `engine/lighttouch/guest`), so an iPhone 5 that was set up before version 0.16 has to be set up again.
 
 Apps have to fit the device: they name the oldest version that they run on, and the app says so if the device is older. iPhone OS 1 only takes apps that were made for it. iPhone OS 2 opens an app that the store did not sign only from the folder of the system's own apps, so it goes there. Apps that are still encrypted, as the App Store delivers them, are refused. Opening an imported app was tried on 2.2.1, 3.1.3, 4.2.1, 5.1.1, 6.1.3, 8.4.1 and 10.3.4. `test/app` builds the app for these tests, and `.github/workflows/test-app.yml` also [one by somebody else](https://github.com/ios6-apps/ios6-redditreader), which reads Reddit on iOS 6.
 
@@ -82,7 +83,7 @@ Apps have to fit the device: they name the oldest version that they run on, and 
 
 iOS 8 and 9 can't write to their system volume while they run. There, a script takes the place of `dpkg` and keeps what Cydia asks for. The next time that you start the device, the app first starts it from Apple's restore disk, which can write to that volume, and lets the real `dpkg` finish (`engine/lighttouch/guest/it_packages.c`). There is no Substrate for them, so tweaks do not work. iOS 10 has no Cydia, as it only loads libraries that Apple has signed.
 
-The iPhone 5, the iPhone 4 and the iPod touch 4G use the cameras of the iPhone that the app runs on, while a camera app is open in them (`Sources/GuestCamera.swift`, `engine/lighttouch/patches/0010-cameras-show-what-the-host-sees.patch`). Without permission for the camera, they see a test picture. Photos were tried with both cameras of the iPhone 5 and the iPhone 4, videos were not. The small preview of the last photo stays black on the iPhone 4.
+The iPhone 5, the iPhone 4S, the iPhone 4 and the iPod touch 4G use the cameras of the iPhone that the app runs on, while a camera app is open in them (`Sources/GuestCamera.swift`, `engine/lighttouch/patches/0010-cameras-show-what-the-host-sees.patch`). Without permission for the camera, they see a test picture. Photos were tried with both cameras of the iPhone 5 and the iPhone 4, videos were not. The small preview of the last photo stays black on the iPhone 4.
 
 **Settings → Start with “Hello”** shows Apple's setup assistant on devices with iOS 5 or later that you get from then on. It is off by default, and they start at the Home screen.
 
@@ -118,6 +119,7 @@ The **Build IPA with iOS QEMU Runtime** workflow compiles the two emulators and 
 - Devices from before version 0.7 of the app have to be set up again for Cydia and the current certificates, and those with iOS 9 from before 0.10.1 for the packages of Cydia.
 - iOS 7 is new and only 7.1.2 has been tested. Its first start takes a few minutes, and it reacts slowly for the first two or three minutes after every start, while it does its own work in the background. Its Bluetooth is off.
 - The status bar still says iPod or iPad instead of QEMU on iPhone OS 2.1.1, and on those devices from iOS 4.2.
+- The iPhone 4S has iOS 6.1.3 only, without Cydia, and is experimental. Setting it up downloads 0.8 GB and starts it twice, as for the iPhone 5.
 - The iPhone 5 has iOS 8.0, 8.2, 8.4.1, 9 and 10.3.4, and is experimental. Setting it up downloads 1.7 GB, or 2 GB for iOS 10, needs about 9 GB of free space, and starts it twice, which can take half an hour. 9.3.5 is the last iOS 9 that Apple made for it.
 - The NAND target is 8 GiB raw capacity; usable guest space is lower after firmware and reserved blocks.
 

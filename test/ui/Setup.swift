@@ -33,6 +33,10 @@ func uiTestSetup(_: UnsafeMutableRawPointer?) {
             // iPhones with 3 GB let an app use about 1.4.
             guard peak < 700 else { throw LightTouchDevices.Failure("It used \(peak) MB of memory.") }
             print("SETUP_TEST ready to start with \(arguments.joined(separator: " "))")
+            let sizes = try FileManager.default.subpathsOfDirectory(atPath: base.path).map {
+                try base.appendingPathComponent($0).resourceValues(forKeys: [.totalFileAllocatedSizeKey]).totalFileAllocatedSize ?? 0
+            }
+            print("SETUP_TEST takes \(sizes.reduce(0, +) / 1_000_000) MB")
             // Its files, as the app shows them
             print("SETUP_TEST opens the disk")
             let start = Date()

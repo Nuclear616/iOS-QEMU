@@ -1384,6 +1384,21 @@
   ]
  },
  {
+  "board": "n94ap",
+  "name": "iPhone 4S",
+  "versions": [
+   {
+    "version": "6.1.3",
+    "build": "10B329",
+    "status": "runs",
+    "id": "n94ap-10B329",
+    "setup": "download",
+    "size": 965016471,
+    "tried": true
+   }
+  ]
+ },
+ {
   "board": "n42ap",
   "name": "iPhone 5",
   "versions": [

@@ -65,7 +65,7 @@ enum LightTouchDevices {
     /// Whether there is a Cydia for this version. The converter has the iPhone 5's for iOS 8 and 9. iOS 10 only loads
     /// libraries that Apple has signed.
     static func canInstallCydia(_ entry: FirmwareEntry) -> Bool {
-        !isPhone5(entry.board) || (8...9).contains(Int(entry.version.prefix { $0 != "." }) ?? 0)
+        !encryptsData(entry.board) || isPhone5(entry.board) && (8...9).contains(Int(entry.version.prefix { $0 != "." }) ?? 0)
     }
 
     /// Whether the setup assistant of this version can be shown. It can be completed without Apple's servers.
@@ -74,6 +74,9 @@ enum LightTouchDevices {
     }
 
     private static func isPhone5(_ board: String?) -> Bool { board == "n42ap" }
+
+    /// The iPhone 4S and 5 encrypt their data, so their files can only be read while they run. Both have two processors.
+    static func encryptsData(_ board: String?) -> Bool { board == "n94ap" || isPhone5(board) }
 
     /// The certificate of the authority that an iPhone 5 trusts since it was set up. Those from before version 0.14 of the
     /// app have none, and make their secure connections themselves, as they know TLS 1.2.
@@ -260,6 +263,8 @@ enum LightTouchDevices {
         let trustsAuthority = !isPhone5(lock.board)
             || FileManager.default.fileExists(atPath: base.appendingPathComponent(authorityFile).path)
         let direct = isPhone5(lock.board) ? ",tls-direct=" + appleNames.joined(separator: ":") : ""
+        var carrier = CarrierSettings()
+        if let place = placeOfTimeZone() { carrier.location = place }
         let boot = try PreparedDeviceBoot.prepare(
             board: board, base: base, overlay: changes,
             writableNOR: hasNOR ? changes.appendingPathComponent("nor.bin") : nil, storageKey: nil,
@@ -272,11 +277,11 @@ enum LightTouchDevices {
                 + (https.map {
                     trustsAuthority ? ",tls-roots=\(escaped($0.roots)),tls-authority=\(escaped($0.authority))" + direct : ""
                 } ?? ""),
-            carrier: CarrierSettings())
+            carrier: carrier)
         var argv = arguments(configuration.argv)
-        // Each device only has one of these displays, and the engine ignores what is said about the other. The iPhone 5
-        // draws with one of its processors and has the other for the rest: its apps open no faster with fewer pictures.
-        if refreshRate != 60, !isPhone5(lock.board) {
+        // Each device only has one of these displays, and the engine ignores what is said about the other. The iPhone 4S and
+        // 5 draw with one of their processors and have the other for the rest: apps open no faster with fewer pictures.
+        if refreshRate != 60, !encryptsData(lock.board) {
             for display in ["ipodtouch.lcd", "s5l8930.display"] { argv += ["-global", "\(display).refresh-hz=\(refreshRate)"] }
         }
         // Before a device with these starts again, the packages that Cydia left are installed. So it must not restart by
@@ -320,6 +325,15 @@ enum LightTouchDevices {
             }
         }
         try manager.removeItem(at: url)
+    }
+
+    /// The main city of this iPhone's time zone, for the emulated GPS receiver: from iOS 6 on, the iPhone 4S and 5 set
+    /// their clock by where they are.
+    private static func placeOfTimeZone() -> GPSLocation? {
+        guard let list = Bundle.main.url(forResource: "ZonePlaces", withExtension: "json"),
+              let places = try? JSONDecoder().decode([String: [Double]].self, from: Data(contentsOf: list)),
+              let place = places[TimeZone.current.identifier], place.count == 2 else { return nil }
+        return GPSLocation(latitude: place[0], longitude: place[1])
     }
 
     /// A path for an option of the engine, where a comma starts the next option

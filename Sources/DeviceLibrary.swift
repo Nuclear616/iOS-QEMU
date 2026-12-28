@@ -469,8 +469,10 @@ final class DeviceLibrary: ObservableObject {
                                   quality: store.speed.pictureQuality)
             try Self.start(arguments, log: folder.appendingPathComponent("emulator.log"))
             message = nil
-            let version = Self.canOpenFiles(board: board) ? nil : try DeviceLock.read(base: base)?.productVersion
-            let engine = LightTouchGuestEngine(panelSize: machine.screenPixels, helped: version)
+            var helped: (version: String, board: Board)?
+            if !Self.canOpenFiles(board: board), let known = Board(rawValue: board),
+               let version = try DeviceLock.read(base: base)?.productVersion { helped = (version, known) }
+            let engine = LightTouchGuestEngine(panelSize: machine.screenPixels, helped: helped)
             engine.startAudioAndCamera()
             // Cydia offers to restart the device, which ends here with one that gets its packages before it starts.
             store.show(engine) { [weak self, weak store] in
@@ -508,8 +510,8 @@ final class DeviceLibrary: ObservableObject {
 
     // MARK: Files of a device
 
-    /// The iPhone 5 encrypts its data, so they can only be read while it runs.
-    static func canOpenFiles(board: String) -> Bool { board != Board.n42.rawValue }
+    /// Whether they can be read while the device is off
+    static func canOpenFiles(board: String) -> Bool { !LightTouchDevices.encryptsData(board) }
 
     /// The disk of a device that is off
     func files(of id: String, version: String, board: String) -> DeviceFiles? {

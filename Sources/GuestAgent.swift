@@ -1,7 +1,7 @@
 import FirmwareKit
 import Foundation
 
-/// The files of the running iPhone 5. It encrypts its data, so only its own helper can read them.
+/// The files of the running iPhone 4S or 5. They encrypt their data, so only their own helper can read them.
 actor GuestAgent: DiskAccess {
     static var isThere: Bool { lighttouch_has_agent() }
 
@@ -179,7 +179,8 @@ actor GuestAgent: DiskAccess {
         guard let folders = try? await contents(of: appsFolder) else { return [] }
         var apps: [AppPackage.Installed] = []
         for folder in folders where folder.kind == .folder {
-            for item in try await contents(of: folder.path) where item.name.hasSuffix(".app") {
+            // Apple's own apps are links there.
+            for item in try await contents(of: folder.path) where item.kind == .folder && item.name.hasSuffix(".app") {
                 if let info = try? await read(item.path + "/Info.plist"),
                    let app = AppPackage.Installed(path: item.path, info: info) { apps.append(app) }
             }

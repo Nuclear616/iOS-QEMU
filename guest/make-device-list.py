@@ -17,6 +17,7 @@ NAMES = {
     "n82ap": "iPhone 3G",
     "n88ap": "iPhone 3GS",
     "n90ap": "iPhone 4",
+    "n94ap": "iPhone 4S",
     "n42ap": "iPhone 5",
     "n45ap": "iPod touch (1st generation)",
     "n72ap": "iPod touch (2nd generation)",
@@ -34,6 +35,7 @@ TRIED = {"n72ap-5H11a", "n18ap-7E18", "n88ap-7E18", "n45ap-4B1", "m68ap-1A543a",
          "n82ap-7C144", "n82ap-7D11", "n82ap-7E18", "n82ap-8A293", "n82ap-8A306", "n82ap-8A400", "n82ap-8B117",
          "n82ap-8C148", "k48ap-7B500",
          "n81ap-9B206", "n81ap-10B500", "n72ap-8C148", "n90ap-10B329", "n90ap-11D257",
+         "n94ap-10B329",
          "n42ap-12A365", "n42ap-12D508", "n42ap-12H321", "n42ap-13A344", "n42ap-13B143", "n42ap-13D15", "n42ap-13G36", "n42ap-14G61"}
 
 

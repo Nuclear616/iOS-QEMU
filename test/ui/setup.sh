@@ -47,7 +47,7 @@ PYTHON
     SIMCTL_CHILD_UI_TEST_SETUP="$id" xcrun simctl launch --console-pty --terminate-running-process \
         "$device" test.ui > "$WORK/log" 2>&1 || true
     kill "$watch" 2> /dev/null || true
-    grep -a "SETUP_TEST memory\|SETUP_TEST opened" "$WORK/log" || true
+    grep -a "SETUP_TEST memory\|SETUP_TEST takes\|SETUP_TEST opened" "$WORK/log" || true
     if grep -aq "SETUP_TEST opened the disk" "$WORK/log" && ! grep -aq "SETUP_TEST failed" "$WORK/log"; then
         echo "$id works"
     else
