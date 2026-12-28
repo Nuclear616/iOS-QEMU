@@ -22,10 +22,24 @@ for id in "$@"; do
 import json, sys
 entries = json.load(open(sys.argv[1]))["entries"]
 print(next(e["source"]["url"] for e in entries if e["id"] == sys.argv[2]))' "$SIMCTL_CHILD_UI_TEST_CATALOG" "$id")"
+    : > "$WORK/log"
+    # Shows what the app does if it takes too long to open the disk.
+    (
+        until grep -aq "SETUP_TEST opens the disk" "$WORK/log"; do sleep 1; done
+        sleep 25
+        grep -aq "SETUP_TEST opened the disk\|SETUP_TEST failed" "$WORK/log" && exit
+        pid="$(pgrep -f 'UITest.app/UITest' | tail -n 1)"
+        sample "$pid" 2 -file "$WORK/sample" > /dev/null 2>&1 || true
+        grep -v "^ *$" "$WORK/sample" | head -n 150 | cut -c1-220
+        sleep 60
+        kill "$pid" || true
+    ) &
+    watch=$!
     SIMCTL_CHILD_UI_TEST_SETUP="$id" xcrun simctl launch --console-pty --terminate-running-process \
         "$device" test.ui > "$WORK/log" 2>&1 || true
-    grep -a "SETUP_TEST memory" "$WORK/log" || true
-    if grep -a "SETUP_TEST ready" "$WORK/log" | cut -c1-200 && ! grep -aq "SETUP_TEST failed" "$WORK/log"; then
+    kill "$watch" 2> /dev/null || true
+    grep -a "SETUP_TEST memory\|SETUP_TEST opened" "$WORK/log" || true
+    if grep -aq "SETUP_TEST opened the disk" "$WORK/log" && ! grep -aq "SETUP_TEST failed" "$WORK/log"; then
         echo "$id works"
     else
         echo "$id does not work:"

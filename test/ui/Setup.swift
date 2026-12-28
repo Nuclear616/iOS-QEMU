@@ -33,6 +33,17 @@ func uiTestSetup(_: UnsafeMutableRawPointer?) {
             // iPhones with 3 GB let an app use about 1.4.
             guard peak < 700 else { throw LightTouchDevices.Failure("It used \(peak) MB of memory.") }
             print("SETUP_TEST ready to start with \(arguments.joined(separator: " "))")
+            // Its files, as the app shows them
+            print("SETUP_TEST opens the disk")
+            let start = Date()
+            let disk = StoredDisk(base: base, changes: device.appendingPathComponent("changes", isDirectory: true), work: work,
+                                  version: try DeviceLock.read(base: base)?.productVersion ?? "")
+            try await disk.open()
+            let opened = Date().timeIntervalSince(start)
+            let apps = try await disk.apps(), files = try await disk.contents(of: "/")
+            await disk.close()
+            print(String(format: "SETUP_TEST opened the disk in %.1f s, and read it in %.1f s: %d files, %d apps",
+                         opened, Date().timeIntervalSince(start) - opened, files.count, apps.count))
         } catch {
             print("SETUP_TEST failed: \(error)")
         }

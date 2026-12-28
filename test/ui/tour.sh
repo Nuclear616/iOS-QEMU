@@ -58,16 +58,9 @@ if [ "$1" = files ]; then
     xcrun simctl bootstatus "$device" -b > /dev/null
     xcrun simctl status_bar "$device" override --time 9:41 || true
     result=0
-    # What the app does all the while, to see what it waits for if the test fails
-    (for turn in 1 2 3 4 5 6 7 8 9 10 11 12; do
-        sleep 20
-        pid="$(pgrep -f 'UITest.app/UITest' | tail -n 1)" && sample "$pid" 2 -mayDie -file "$OUT/sample-$turn.txt" > /dev/null 2>&1
-    done) &
-    sampler=$!
     TEST_RUNNER_PAD_PICTURES="$(cd "$OUT" && pwd)" xcodebuild test-without-building -project test/ui/UITest.xcodeproj \
         -scheme Tour -configuration Release -derivedDataPath "$DATA" -destination "id=$device" \
         -only-testing:Tour/Tour/testFiles > "$OUT/files.log" 2>&1 || result=$?
-    kill "$sampler" 2> /dev/null || true
     grep -aE "FILES_TEST|^SHOWN|error:|failed" "$OUT/files.log" | cut -c1-300 | head -n 60 || true
     find ~/Library/Logs/DiagnosticReports -name "UITest*" -newer "$0" -exec cp {} "$OUT/" \; || true
     xcrun simctl delete "$device"
