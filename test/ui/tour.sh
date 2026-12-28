@@ -59,9 +59,9 @@ if [ "$1" = files ]; then
     xcrun simctl status_bar "$device" override --time 9:41 || true
     result=0
     # What the app does all the while, to see what it waits for if the test fails
-    (for turn in 1 2 3 4 5 6 7 8; do
-        sleep 30
-        pid="$(pgrep -f 'iPod2GQEMU.app/iPod2GQEMU' | tail -n 1)" && sample "$pid" 2 -mayDie -file "$OUT/sample-$turn.txt" > /dev/null 2>&1
+    (for turn in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        sleep 20
+        pid="$(pgrep -f 'UITest.app/UITest' | tail -n 1)" && sample "$pid" 2 -mayDie -file "$OUT/sample-$turn.txt" > /dev/null 2>&1
     done) &
     sampler=$!
     TEST_RUNNER_PAD_PICTURES="$(cd "$OUT" && pwd)" xcodebuild test-without-building -project test/ui/UITest.xcodeproj \
