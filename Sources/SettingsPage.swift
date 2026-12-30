@@ -65,7 +65,7 @@ private struct CellularPage: View {
 
     var body: some View {
         ClassicPage(title: "Cellular", back: "Settings") {
-            ClassicGroup(footer: "The emulated devices find a mobile network of their own. It isn’t a real one: nobody can call or text them, and it has no number. The internet always comes from this \(BuiltInJIT.device).\n\nIt counts from the next start of a device.") {
+            ClassicGroup(footer: "The emulated devices find a mobile network of their own. It isn’t a real one: nobody can call or text them, and it has no number. The internet always comes from this \(BuiltInJIT.device).\n\nThe iPhone 4S and 5 don’t follow these settings and always show full signal.\n\nIt counts from the next start of a device.") {
                 ClassicToggle(title: "Cellular", isOn: $fileStore.cellular.isOn)
                 if fileStore.cellular.isOn {
                     HStack {
