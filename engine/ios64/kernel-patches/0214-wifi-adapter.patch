@@ -1,0 +1,695 @@
+The network card is a Wi-Fi adapter
+
+iOS's Wi-Fi service, Settings and the status bar look for an interface of the
+class IO80211Interface and ask it over ioctls. The virtio card's interface now
+is one: a radio that sees one open network, whose joining and leaving sets the
+card's link. sweetwifi=0 in the boot arguments leaves it an Ethernet card.
+---
+diff --git a/iokit/Kernel/arm/SweetVirtioNet.cpp b/iokit/Kernel/arm/SweetVirtioNet.cpp
+index 7ee8e86..bec393e 100755
+--- a/iokit/Kernel/arm/SweetVirtioNet.cpp
++++ b/iokit/Kernel/arm/SweetVirtioNet.cpp
+@@ -33,6 +33,10 @@
+ 
+ extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
+ 
++/* SweetWiFi.cpp: the card's interface as a Wi-Fi adapter, NULL if it shall stay an Ethernet card */
++extern IONetworkInterface *sweet_wifi_interface(IONetworkController *controller);
++extern void sweet_vnet_link(IONetworkController *controller, bool up);
++
+ /* virtio-mmio transport registers (virtio 1.x, section 4.2.2) */
+ #define VIRTIO_MAGIC            0x000
+ #define VIRTIO_VERSION          0x004
+@@ -141,6 +145,7 @@ class SweetVirtioNet : public IOEthernetController {
+ 	unsigned fTxFreeCount;
+ 	bool fTxStalled;
+ 	bool fEnabled;
++	bool fJoined;           /* has a network: always, but for a Wi-Fi adapter */
+ 	IOWorkLoop *fWorkLoop;
+ 	IOTimerEventSource *fTimer;
+ 	IOEthernetInterface *fNetif;
+@@ -175,6 +180,9 @@ public:
+ 	IOReturn setMulticastList(IOEthernetAddress *addrs, UInt32 count) APPLE_KEXT_OVERRIDE;
+ 	const OSString *newVendorString() const APPLE_KEXT_OVERRIDE;
+ 	const OSString *newModelString() const APPLE_KEXT_OVERRIDE;
++	IONetworkInterface *createInterface() APPLE_KEXT_OVERRIDE;
++	void showLink();
++	void setJoined(bool joined) { fJoined = joined; showLink(); }
+ };
+ 
+ OSDefineMetaClassAndStructors(SweetVirtioNet, IOEthernetController);
+@@ -375,8 +383,8 @@ SweetVirtioNet::enable(IONetworkInterface *netif)
+ 	queue->start();
+ 	fEnabled = true;
+ 	fTimer->setTimeoutMS(POLL_MS);
+-	setLinkStatus(kIONetworkLinkValid | kIONetworkLinkActive, fMedium, fMedium->getSpeed());
+-	IOLog("SWEET VNET: %s enabled, link up\n", netif->getNamePrefix());
++	showLink();
++	IOLog("SWEET VNET: %s enabled, link %s\n", netif->getNamePrefix(), fJoined ? "up" : "down");
+ 	return kIOReturnSuccess;
+ }
+ 
+@@ -396,6 +404,34 @@ SweetVirtioNet::disable(__unused IONetworkInterface *netif)
+ 	return kIOReturnSuccess;
+ }
+ 
++void
++SweetVirtioNet::showLink()
++{
++	if (fEnabled && fJoined) {
++		setLinkStatus(kIONetworkLinkValid | kIONetworkLinkActive, fMedium, fMedium->getSpeed());
++	} else {
++		setLinkStatus(kIONetworkLinkValid, NULL);
++	}
++}
++
++IONetworkInterface *
++SweetVirtioNet::createInterface()
++{
++	IONetworkInterface *wifi = sweet_wifi_interface(this);
++
++	fJoined = wifi == NULL;
++	return wifi ? wifi : IOEthernetController::createInterface();
++}
++
++void
++sweet_vnet_link(IONetworkController *controller, bool up)
++{
++	SweetVirtioNet *card = OSDynamicCast(SweetVirtioNet, controller);
++	if (card) {
++		card->setJoined(up);
++	}
++}
++
+ /* Take back the transmit buffers the device has sent. Work loop only. */
+ void
+ SweetVirtioNet::reclaimTx()
+diff --git a/iokit/Kernel/arm/SweetWiFi.cpp b/iokit/Kernel/arm/SweetWiFi.cpp
+new file mode 100644
+index 0000000..3e07765
+--- /dev/null
++++ b/iokit/Kernel/arm/SweetWiFi.cpp
+@@ -0,0 +1,579 @@
++/*
++ * SWEET Wi-Fi: makes the virtio network card (SweetVirtioNet.cpp) a Wi-Fi
++ * adapter for iOS's wifid. The card's interface has the class name wifid,
++ * configd and the frameworks look for, IO80211Interface, and answers the
++ * requests they send it (SIOCSA80211 and SIOCGA80211 ioctls), as a radio that
++ * sees one open network. Joining and leaving that network sets the card's
++ * link; the packets take the card's normal way.
++ *
++ * The boot argument sweetwifi=0 leaves the card an Ethernet card, and
++ * sweetwifi=2 logs every request (1: those without an answer, once each).
++ */
++#include <pexpert/arm64/board_config.h>
++
++#if defined(SWEET)
++#include <IOKit/IOLib.h>
++#include <IOKit/network/IOEthernetController.h>
++#include <IOKit/network/IOEthernetInterface.h>
++#include <kern/thread_call.h>
++#include <pexpert/pexpert.h>
++
++extern "C" {
++#include <sys/kern_event.h>
++extern int copyin(const uint64_t uaddr, void *kaddr, size_t len);
++extern int copyout(const void *kaddr, uint64_t udaddr, size_t len);
++extern void proc_selfname(char *buf, int size);
++}
++
++/* Tells the controller about the network: joined or not (SweetVirtioNet.cpp) */
++extern void sweet_vnet_link(IONetworkController *controller, bool up);
++extern IONetworkInterface *sweet_wifi_interface(IONetworkController *controller);
++
++#define WIFI_SSID               "QEMU"
++#define WIFI_CHANNEL            6
++#define WIFI_CHANNEL_FLAGS      (0x2 | 0x8 | 0x80)      /* 20 MHz, 2.4 GHz, active scanning */
++#define WIFI_RSSI               (-42)
++#define WIFI_NOISE              (-92)
++#define WIFI_COUNTRY            "US"
++
++/* The request: 40 bytes from iOS 11's programs */
++struct wifi_request {
++	char     name[16];
++	int32_t  type;
++	int32_t  value;
++	uint32_t length;
++	uint32_t pad;
++	uint64_t data;
++};
++
++enum {
++	REQ_SSID = 1, REQ_AUTH_TYPE = 2, REQ_CHANNEL = 4, REQ_POWERSAVE = 5, REQ_TXPOWER = 7, REQ_RATE = 8,
++	REQ_BSSID = 9, REQ_SCAN = 10, REQ_SCAN_RESULT = 11, REQ_CAPABILITIES = 12, REQ_STATE = 13, REQ_PHY_MODE = 14,
++	REQ_OP_MODE = 15, REQ_RSSI = 16, REQ_NOISE = 17, REQ_INT_MIT = 18, REQ_POWER = 19, REQ_ASSOCIATE = 20,
++	REQ_ASSOCIATE_RESULT = 21, REQ_DISASSOCIATE = 22, REQ_SUPPORTED_CHANNELS = 27, REQ_LOCALE = 28,
++	REQ_DEAUTH = 29, REQ_RATE_SET = 32, REQ_TX_ANTENNA = 37, REQ_ANTENNA_DIVERSITY = 39, REQ_DTIM = 41,
++	REQ_DRIVER_VERSION = 43, REQ_HARDWARE_VERSION = 44, REQ_ASSOCIATION_STATUS = 50, REQ_COUNTRY = 51,
++	REQ_MCS = 57, REQ_SCAN_MULTIPLE = 86, REQ_VIRTUAL_IF_CREATE = 94, REQ_VIRTUAL_IF_DELETE = 95,
++	REQ_CURRENT_NETWORK = 103, REQ_AWDL_FIRST = 116, REQ_AWDL_LAST = 164, REQ_HW_SUPPORTED_CHANNELS = 254,
++};
++
++enum {
++	EVENT_POWER = 1, EVENT_SSID = 2, EVENT_BSSID = 3, EVENT_LINK = 4, EVENT_ASSOCIATED = 9, EVENT_SCAN_DONE = 10,
++	EVENT_COUNTRY = 11,
++};
++
++#define EVENT_SUBCLASS          1       /* of KEV_IEEE80211_CLASS: the driver's events */
++
++struct wifi_channel {
++	uint32_t version;
++	uint32_t channel;
++	uint32_t flags;
++};
++
++struct wifi_channels {
++	uint32_t     version;
++	uint32_t     count;
++	wifi_channel channel[128];
++};
++
++/* A network in the list, 0x98 bytes; the caller gives the place for its information elements */
++struct wifi_network {
++	uint32_t     version;
++	wifi_channel channel;
++	int16_t      unknown;
++	int16_t      noise;
++	int16_t      snr;
++	int16_t      rssi;
++	int16_t      beacon_interval;
++	uint16_t     capabilities;
++	uint8_t      bssid[6];
++	uint8_t      rate_count;
++	uint8_t      unknown2;
++	uint32_t     rate[15];
++	uint8_t      ssid_length;
++	uint8_t      ssid[32];
++	uint8_t      unknown3[3];
++	uint32_t     age;
++	uint16_t     unknown4;
++	uint16_t     ie_length;
++	uint32_t     unknown5;
++	uint64_t     ie_data;
++} __attribute__((packed));
++
++static uint32_t lesser(uint32_t a, uint32_t b) { return a < b ? a : b; }
++static uint32_t greater(uint32_t a, uint32_t b) { return a > b ? a : b; }
++
++static const uint8_t wifi_bssid[6] = { 0x02, 0x00, 0x5e, 0x10, 0x11, 0x01 };
++
++class IO80211Interface : public IOEthernetInterface {
++	OSDeclareDefaultStructors(IO80211Interface);
++
++	IONetworkController *fController;
++	thread_call_t fScan, fJoin, fFallback;
++	uint32_t fLog;
++	bool fPower, fJoined, fUsed;
++	uint32_t fNextNetwork;
++	uint32_t fLogged[2][16];
++
++	void event(uint32_t code, const void *data, uint32_t length);
++	void setJoined(bool joined);
++	int  network(const wifi_request *req);
++	int  get(wifi_request *req, uint8_t *out, bool *fixed);
++	int  set(const wifi_request *req, const uint8_t *in);
++	int  request(wifi_request *req, bool isSet);
++	static void scanDone(thread_call_param_t self, thread_call_param_t);
++	static void joinDone(thread_call_param_t self, thread_call_param_t);
++	static void nobodyAsked(thread_call_param_t self, thread_call_param_t);
++
++public:
++	bool init(IONetworkController *controller) APPLE_KEXT_OVERRIDE;
++	void free() APPLE_KEXT_OVERRIDE;
++	SInt32 performCommand(IONetworkController *controller, unsigned long cmd, void *arg0, void *arg1) APPLE_KEXT_OVERRIDE;
++	IOReturn setProperties(OSObject *properties) APPLE_KEXT_OVERRIDE;
++};
++
++OSDefineMetaClassAndStructors(IO80211Interface, IOEthernetInterface);
++
++static void
++after(thread_call_t call, uint32_t ms)
++{
++	uint64_t deadline;
++
++	clock_interval_to_deadline(ms, kMillisecondScale, &deadline);
++	thread_call_enter_delayed(call, deadline);
++}
++
++IONetworkInterface *
++sweet_wifi_interface(IONetworkController *controller)
++{
++	uint32_t wifi = 1;
++
++	PE_parse_boot_argn("sweetwifi", &wifi, sizeof(wifi));
++	if (!wifi) {
++		return NULL;
++	}
++	IO80211Interface *netif = new IO80211Interface;
++	if (netif && !netif->init(controller)) {
++		OSSafeReleaseNULL(netif);
++	}
++	return netif;
++}
++
++bool
++IO80211Interface::init(IONetworkController *controller)
++{
++	if (!IOEthernetInterface::init(controller)) {
++		return false;
++	}
++	fController = controller;
++	fLog = 1;
++	PE_parse_boot_argn("sweetwifi", &fLog, sizeof(fLog));
++	fPower = true;
++	fScan = thread_call_allocate(&scanDone, this);
++	fJoin = thread_call_allocate(&joinDone, this);
++	fFallback = thread_call_allocate(&nobodyAsked, this);
++	if (!fScan || !fJoin || !fFallback) {
++		return false;
++	}
++	setInterfaceSubType(3 /* IFNET_SUBFAMILY_WIFI */);
++	setProperty("IO80211DriverVersion", "SWEET virtio Wi-Fi");
++	setProperty("IO80211CountryCode", WIFI_COUNTRY);
++	setProperty("IO80211Locale", "FCC");
++	/* An iOS without wifid still gets its connection. */
++	after(fFallback, 90 * 1000);
++	return true;
++}
++
++void
++IO80211Interface::free()
++{
++	thread_call_t *calls[] = { &fScan, &fJoin, &fFallback };
++	for (unsigned i = 0; i < 3; i++) {
++		if (*calls[i]) {
++			thread_call_cancel_wait(*calls[i]);
++			thread_call_free(*calls[i]);
++			*calls[i] = NULL;
++		}
++	}
++	IOEthernetInterface::free();
++}
++
++void
++IO80211Interface::event(uint32_t code, const void *data, uint32_t length)
++{
++	struct {
++		uint32_t family;
++		uint32_t unit;
++		char     name[16];
++	} head = {};
++	struct kev_msg msg = {};
++
++	head.family = 2;                /* IFNET_FAMILY_ETHERNET */
++	head.unit = getUnitNumber();
++	strlcpy(head.name, getNamePrefix(), sizeof(head.name));
++	msg.vendor_code = KEV_VENDOR_APPLE;
++	msg.kev_class = KEV_IEEE80211_CLASS;
++	msg.kev_subclass = EVENT_SUBCLASS;
++	msg.event_code = code;
++	msg.dv[0].data_ptr = &head;
++	msg.dv[0].data_length = sizeof(head);
++	msg.dv[1].data_ptr = (void *)(uintptr_t)data;
++	msg.dv[1].data_length = length;
++	kev_post_msg(&msg);
++	if (fLog > 1) {
++		IOLog("SWEET WIFI: event %u\n", code);
++	}
++}
++
++void
++IO80211Interface::setJoined(bool joined)
++{
++	if (fJoined == joined) {
++		return;
++	}
++	fJoined = joined;
++	IOLog("SWEET WIFI: %s\n", joined ? "joined" : "left the network");
++	if (joined) {
++		setProperty("IO80211SSID", WIFI_SSID);
++	} else {
++		removeProperty("IO80211SSID");
++	}
++	sweet_vnet_link(fController, joined);
++	event(EVENT_LINK, NULL, 0);
++	event(EVENT_BSSID, NULL, 0);
++	event(EVENT_SSID, NULL, 0);
++}
++
++void
++IO80211Interface::scanDone(thread_call_param_t self, thread_call_param_t)
++{
++	uint32_t status = 0;
++	((IO80211Interface *)self)->event(EVENT_SCAN_DONE, &status, sizeof(status));
++}
++
++void
++IO80211Interface::joinDone(thread_call_param_t self, thread_call_param_t)
++{
++	IO80211Interface *me = (IO80211Interface *)self;
++	uint32_t status = 0;
++
++	if (me->fPower) {
++		me->event(EVENT_ASSOCIATED, &status, sizeof(status));
++		me->setJoined(true);
++	}
++}
++
++void
++IO80211Interface::nobodyAsked(thread_call_param_t self, thread_call_param_t)
++{
++	IO80211Interface *me = (IO80211Interface *)self;
++
++	if (!me->fUsed) {
++		IOLog("SWEET WIFI: no Wi-Fi service, connecting\n");
++		me->setJoined(true);
++	}
++}
++
++/* The one network, as an entry of the list of networks */
++int
++IO80211Interface::network(const wifi_request *req)
++{
++	static const uint8_t ie[] = {
++		0, sizeof(WIFI_SSID) - 1, 'Q', 'E', 'M', 'U',
++		1, 8, 0x82, 0x84, 0x8b, 0x96, 0x24, 0x30, 0x48, 0x6c,   /* rates */
++		3, 1, WIFI_CHANNEL,
++	};
++	static const uint8_t rates[] = { 1, 2, 5, 11, 6, 9, 12, 18, 24, 36, 48, 54 };
++	wifi_network net = {}, from = {};
++	uint32_t length = lesser(req->length, (uint32_t)sizeof(net));
++	int error = copyin(req->data, &from, length);
++
++	if (error) {
++		return error;
++	}
++	if (fLog > 1) {
++		IOLog("SWEET WIFI: network wanted, %u bytes, room for %u bytes of elements\n", req->length, from.ie_length);
++	}
++	net.version = 1;
++	net.channel = (wifi_channel){ 1, WIFI_CHANNEL, WIFI_CHANNEL_FLAGS };
++	net.noise = WIFI_NOISE;
++	net.snr = WIFI_RSSI - WIFI_NOISE;
++	net.rssi = WIFI_RSSI;
++	net.beacon_interval = 100;
++	net.capabilities = 0x0421;      /* an access point, short preamble and slots, open */
++	bcopy(wifi_bssid, net.bssid, sizeof(net.bssid));
++	net.rate_count = sizeof(rates);
++	for (unsigned i = 0; i < sizeof(rates); i++) {
++		net.rate[i] = rates[i];
++	}
++	net.ssid_length = sizeof(WIFI_SSID) - 1;
++	bcopy(WIFI_SSID, net.ssid, net.ssid_length);
++	net.ie_data = from.ie_data;
++	if (from.ie_data && from.ie_length >= sizeof(ie) && copyout(ie, from.ie_data, sizeof(ie)) == 0) {
++		net.ie_length = sizeof(ie);
++	}
++	return copyout(&net, req->data, length);
++}
++
++/* Puts the answer into out, zeroed and as long as the caller's buffer; returns an errno, -1: no answer to this. */
++int
++IO80211Interface::get(wifi_request *req, uint8_t *out, bool *fixed)
++{
++	uint32_t *w = (uint32_t *)(void *)out;  /* room for 2 KB at least */
++
++	w[0] = 1;                               /* the version of every structure */
++	switch (req->type) {
++	case REQ_SSID:
++		if (!fJoined) {
++			return ENXIO;
++		}
++		if (req->length < 40) {
++			bzero(out, 8);
++			bcopy(WIFI_SSID, out, sizeof(WIFI_SSID) - 1);
++			req->length = sizeof(WIFI_SSID) - 1;
++		} else {
++			w[1] = sizeof(WIFI_SSID) - 1;
++			bcopy(WIFI_SSID, out + 8, sizeof(WIFI_SSID) - 1);
++		}
++		return 0;
++	case REQ_BSSID:
++		if (!fJoined) {
++			return ENXIO;
++		}
++		bcopy(wifi_bssid, out + (req->length < 10 ? 0 : 4), sizeof(wifi_bssid));
++		return 0;
++	case REQ_AUTH_TYPE:
++		w[1] = 1;
++		return 0;
++	case REQ_CHANNEL:
++		if (!fJoined) {
++			return ENXIO;
++		}
++		w[1] = 1;
++		w[2] = WIFI_CHANNEL;
++		w[3] = WIFI_CHANNEL_FLAGS;
++		return 0;
++	case REQ_POWERSAVE:
++	case REQ_INT_MIT:
++	case REQ_ASSOCIATE_RESULT:
++	case REQ_ASSOCIATION_STATUS:
++		return 0;
++	case REQ_TXPOWER:
++		w[2] = 15;
++		return 0;
++	case REQ_RATE:
++		w[1] = 1;
++		w[2] = 72;
++		return 0;
++	case REQ_MCS:
++		w[1] = 7;
++		return 0;
++	case REQ_CAPABILITIES:
++		out[4] = 0x0f - 0x04;           /* WEP, TKIP, AES-CCM */
++		out[5] = 0x76;                  /* short slots, short preamble, TKIP MIC, WPA, WPA2 */
++		out[6] = 0x0b;                  /* bursts, WME, short guard interval */
++		return 0;
++	case REQ_STATE:
++		w[1] = fJoined ? 4 : 0;
++		return 0;
++	case REQ_PHY_MODE:
++		w[1] = 0x1c;                    /* b, g, n */
++		w[2] = 0x10;
++		return 0;
++	case REQ_OP_MODE:
++		w[1] = 1;                       /* a station */
++		return 0;
++	case REQ_RSSI:
++	case REQ_NOISE: {
++		int32_t v = req->type == REQ_RSSI ? WIFI_RSSI : WIFI_NOISE;
++		if (!fJoined) {
++			return ENXIO;
++		}
++		w[1] = 1;
++		w[3] = w[7] = w[8] = w[12] = (uint32_t)v;
++		return 0;
++	}
++	case REQ_POWER:
++		w[1] = 1;
++		w[2] = w[3] = w[4] = w[5] = fPower;
++		return 0;
++	case REQ_SUPPORTED_CHANNELS:
++	case REQ_HW_SUPPORTED_CHANNELS: {
++		wifi_channels *c = (wifi_channels *)(void *)out;
++		for (uint32_t i = 1; i <= 11; i++) {
++			c->channel[c->count++] = (wifi_channel){ 1, i, WIFI_CHANNEL_FLAGS };
++		}
++		return 0;
++	}
++	case REQ_LOCALE:
++		w[1] = 1;                       /* FCC */
++		return 0;
++	case REQ_RATE_SET:
++	case REQ_TX_ANTENNA:
++	case REQ_ANTENNA_DIVERSITY:
++		return 0;
++	case REQ_DTIM:
++		w[1] = 1;
++		return 0;
++	case REQ_DRIVER_VERSION:
++	case REQ_HARDWARE_VERSION: {
++		const char *s = req->type == REQ_DRIVER_VERSION ? "SWEET virtio Wi-Fi 1.0" : "QEMU virtio-net";
++		*(uint16_t *)(void *)(out + 4) = (uint16_t)strlen(s);
++		strlcpy((char *)out + 6, s, 64);
++		return 0;
++	}
++	case REQ_COUNTRY:
++		bcopy(WIFI_COUNTRY, out + 4, 2);
++		return 0;
++	case REQ_CURRENT_NETWORK:
++		*fixed = true;
++		return fJoined ? network(req) : ENXIO;
++	case REQ_SCAN_RESULT:
++		*fixed = true;
++		if (fNextNetwork) {
++			fNextNetwork = 0;
++			return EIO;             /* the end of the list */
++		}
++		fNextNetwork = 1;
++		return network(req);
++	default:
++		return -1;
++	}
++}
++
++int
++IO80211Interface::set(const wifi_request *req, const uint8_t *in)
++{
++	const uint32_t *w = (const uint32_t *)(const void *)in;
++
++	switch (req->type) {
++	case REQ_POWER: {
++		bool on = req->length >= 12 && w[1] ? w[2] != 0 : false;
++		if (on != fPower) {
++			fPower = on;
++			IOLog("SWEET WIFI: %s\n", on ? "on" : "off");
++			if (!on) {
++				setJoined(false);
++			}
++			event(EVENT_POWER, NULL, 0);
++		}
++		return 0;
++	}
++	case REQ_SCAN:
++	case REQ_SCAN_MULTIPLE:
++		if (!fPower) {
++			return ENXIO;
++		}
++		fNextNetwork = 0;
++		after(fScan, 300);
++		return 0;
++	case REQ_ASSOCIATE: {
++		/* version, mode, two authentication types, the name's length and the name */
++		uint32_t length = req->length >= 48 ? w[3] : 0;
++		if (!fPower) {
++			return ENXIO;
++		}
++		if (length != sizeof(WIFI_SSID) - 1 || bcmp(in + 16, WIFI_SSID, length)) {
++			/* The length may stand behind padding, which depends on the version of the structure. */
++			length = sizeof(WIFI_SSID) - 1;
++			bool found = false;
++			for (uint32_t i = 0; i + length <= lesser(req->length, 64U); i++) {
++				found |= !bcmp(in + i, WIFI_SSID, length);
++			}
++			if (!found) {
++				return ENXIO;
++			}
++		}
++		after(fJoin, 200);
++		return 0;
++	}
++	case REQ_DISASSOCIATE:
++	case REQ_DEAUTH:
++		thread_call_cancel(fJoin);
++		setJoined(false);
++		return 0;
++	case REQ_COUNTRY:
++		event(EVENT_COUNTRY, NULL, 0);
++		return 0;
++	case REQ_VIRTUAL_IF_CREATE:
++	case REQ_VIRTUAL_IF_DELETE:
++		return -1;
++	default:
++		/* Tuning (roaming, power saving, coexistence, ...) has nothing to act on here. */
++		return req->type >= REQ_AWDL_FIRST && req->type <= REQ_AWDL_LAST ? -1 : 0;
++	}
++}
++
++int
++IO80211Interface::request(wifi_request *req, bool isSet)
++{
++	uint32_t length = lesser(req->length, 16U * 1024), room = greater(length, 2048U);
++	uint8_t *buffer = (uint8_t *)IOMalloc(room);
++	bool fixed = false;
++	int error;
++
++	if (!buffer) {
++		return ENOMEM;
++	}
++	bzero(buffer, room);
++	fUsed = true;
++	if (isSet) {
++		error = req->data && length ? copyin(req->data, buffer, length) : 0;
++		if (!error) {
++			error = set(req, buffer);
++		}
++	} else {
++		error = get(req, buffer, &fixed);
++		if (!error && !fixed && req->data && length) {
++			error = copyout(buffer, req->data, length);
++		}
++	}
++	uint32_t bit = 1U << (req->type & 31), word = ((uint32_t)req->type >> 5) & 15;
++	if (fLog > 1 || (error && !(fLogged[isSet][word] & bit))) {
++		char name[32] = "";
++		fLogged[isSet][word] |= bit;
++		proc_selfname(name, sizeof(name));
++		IOLog("SWEET WIFI: %s %s %d value %d length %u: %x %x %x %x %x %x -> %d\n", name, isSet ? "set" : "get",
++		    req->type, req->value, req->length, ((uint32_t *)(void *)buffer)[0], ((uint32_t *)(void *)buffer)[1],
++		    ((uint32_t *)(void *)buffer)[2], ((uint32_t *)(void *)buffer)[3], ((uint32_t *)(void *)buffer)[4],
++		    ((uint32_t *)(void *)buffer)[5], error);
++	}
++	IOFree(buffer, room);
++	return error == -1 ? ENOTSUP : error;
++}
++
++SInt32
++IO80211Interface::performCommand(IONetworkController *controller, unsigned long cmd, void *arg0, void *arg1)
++{
++	/* 'i' 200 sets, 'i' 201 gets */
++	if ((cmd & 0xfffe) == 0x69c8) {
++		uint32_t size = (cmd >> 16) & 0x1fff;
++		if (size != sizeof(wifi_request)) {
++			IOLog("SWEET WIFI: request of %u bytes not known\n", size);
++			return EINVAL;
++		}
++		return request((wifi_request *)arg1, !(cmd & 1));
++	}
++	return IOEthernetInterface::performCommand(controller, cmd, arg0, arg1);
++}
++
++/* wifid keeps its settings for the driver here (addresses, roaming, calls, ...). */
++IOReturn
++IO80211Interface::setProperties(OSObject *properties)
++{
++	OSDictionary *dict = OSDynamicCast(OSDictionary, properties);
++	OSCollectionIterator *iter;
++
++	IOEthernetInterface::setProperties(properties);
++	if (dict && (iter = OSCollectionIterator::withCollection(dict))) {
++		while (OSObject *key = iter->getNextObject()) {
++			const OSSymbol *name = OSDynamicCast(OSSymbol, key);
++			if (name && !strncmp(name->getCStringNoCopy(), "IO80211", 7)) {
++				setProperty(name, dict->getObject(name));
++			}
++		}
++		iter->release();
++	}
++	return kIOReturnSuccess;
++}
++#endif /* SWEET */
+diff --git a/iokit/conf/Makefile.template b/iokit/conf/Makefile.template
+index 86f97ae..7dbc243 100644
+--- a/iokit/conf/Makefile.template
++++ b/iokit/conf/Makefile.template
+@@ -65,6 +65,7 @@ $(foreach o,$(SWEET_NET_OBJS),$(eval $(o)_CXXWARNFLAGS_ADD += -Wno-everything) $
+ # SweetVirtioNet subclasses the family's controller: same __PRIVATE_SPI__
+ # (else its vtable names the reserved slots the SPI methods replace).
+ SweetVirtioNet.cpo_CFLAGS_ADD += -D__PRIVATE_SPI__=1
++SweetWiFi.cpo_CFLAGS_ADD += -D__PRIVATE_SPI__=1
+ 
+ #
+ # Diagnostic opt-outs.  We need to make this list empty.
+diff --git a/iokit/conf/files.arm64 b/iokit/conf/files.arm64
+index 88b23ce..d1c76f3 100644
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -18,6 +18,7 @@ iokit/Kernel/arm/SweetFramebuffer.cpp                            optional iokitc
+ iokit/Kernel/arm/SweetBattery.cpp                                optional iokitcpp
+ iokit/Kernel/arm/hid/SweetHID.cpp                                optional iokitcpp
+ iokit/Kernel/arm/SweetVirtioNet.cpp                              optional iokitcpp
++iokit/Kernel/arm/SweetWiFi.cpp                                   optional iokitcpp
+ iokit/sweet_net/IOEthernetController.cpp                         optional iokitcpp
+ iokit/sweet_net/IOEthernetInterface.cpp                          optional iokitcpp
+ iokit/sweet_net/IOKernelDebugger.cpp                             optional iokitcpp
