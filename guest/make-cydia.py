@@ -31,6 +31,7 @@ import hashlib
 import io
 import lzma
 import os
+import re
 import struct
 import sys
 import tarfile
@@ -57,8 +58,11 @@ STAND_INS = {
     "ncurses": "part of libncursesw6", "pam": "part of libpam2", "pam-modules": "part of libpam-modules",
     "readline": "part of libreadline8", "gettext": "part of libintl8", "libutil": "part of iOS",
     "network-cmds": "not there", "diskdev-cmds": "part of iOS", "adv-cmds": "not there", "text-cmds": "part of coreutils",
-    "ca-certificates": "iOS has its own", "zsh": "bash is there instead",
+    "ca-certificates": "iOS has its own", "zsh": "bash is there instead", "sh": "bash is there instead",
+    "dash": "bash is there instead",
 }
+# Tools of which the server has a higher version, but only with 32-bit code
+KEPT_64 = ("ldid",)
 DATABASE = "var/lib/dpkg/"
 DATABASE_64 = "Library/dpkg/"  # var/lib/dpkg is a link to it
 AUTO_INSTALL = "var/root/Media/Cydia/AutoInstall/"
@@ -290,8 +294,19 @@ def listed(directory, list_path):
         yield name, fetch(directory, name, digest)
 
 
-def pack(packages, output, repair_path=None, more_status=(), without=()):
-    """Adds the packages but for some of their files, and what dpkg knows about them."""
+def check(status):
+    """Cydia removes or replaces packages if one of them needs something that isn't there."""
+    def names(entry, *fields):
+        lists = re.findall(r"(?m)^(?:%s): (.*)$" % "|".join(fields), entry)
+        return [[re.sub(r"[\s(:].*", "", one.strip()) for one in part.split("|")] for text in lists for part in text.split(",")]
+    there = {name for entry in status for group in names(entry, "Package", "Provides") for name in group}
+    for entry in status:
+        for group in names(entry, "Depends", "Pre-Depends"):
+            assert there.intersection(group), f"{names(entry, 'Package')[0][0]} needs {' or '.join(group)}"
+
+
+def pack(packages, output, repair_path=None, more_status=(), without=(), kept=()):
+    """Adds the packages but for some of their files, and what dpkg knows about them. The kept ones never get replaced."""
     status = list(more_status)
     for name, contents in packages:
         if repair_path and os.path.basename(name).startswith("cydia_"):
@@ -319,6 +334,8 @@ def pack(packages, output, repair_path=None, more_status=(), without=()):
             if kind != "control":
                 output.add_file(info + kind, script, member.mode & 0o777)
 
+        if package in kept:
+            text = re.sub(r"(?m)^Version: ", "Version: 99:", text)
         first, rest = text.split("\n", 1)
         entry = f"{first}\nStatus: install ok installed\n{rest}"
         if "conffiles" in about:
@@ -327,6 +344,8 @@ def pack(packages, output, repair_path=None, more_status=(), without=()):
                 original = data.extractfile(next(m for m in data if clean(m.name) == clean(path)))
                 entry += f"\n {path} {hashlib.md5(original.read()).hexdigest()}"
         status.append(entry)
+    if more_status: # The scripts of the older ones add some of what they need on the device.
+        check(status)
     output.add_file(output.database + "status", ("\n\n".join(status) + "\n\n").encode())
     output.add_file(output.database + "available", b"")
 
@@ -380,7 +399,7 @@ def version_64(directory, tools, output_path):
                 "setnsfpn": b"exit 0"}
     folder = "usr/libexec/cydia/"
     pack([*listed(directory, LIST_64), *tools_64(tools)], output, more_status=stand_ins,
-         without={folder + name for name in replaced})
+         without={folder + name for name in replaced}, kept=KEPT_64)
     for name, command in replaced.items():
         output.add_file(folder + name, b"#!/bin/bash\n" + command + b"\n", 0o755)
     output.add_link("bin/sh", "bash")
