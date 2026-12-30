@@ -1,0 +1,99 @@
+The program that starts the machine can hand over small files, which the kernel puts into the root volume before the first
+process runs: the time zone, and the carrier in the status bar. So they can follow the settings of the app at each start.
+
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+index bb2a2bf..29976d3 100644
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1043,6 +1043,9 @@ bsd_init(void)
+ 	bsd_init_kprintf("calling siginit\n");
+ 	siginit(kernproc);
+ 
++	extern void sweet_write_start_files(void);
++	sweet_write_start_files();
++
+ 	bsd_init_kprintf("calling bsd_utaskbootstrap\n");
+ 	bsd_utaskbootstrap();
+ 
+diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
+index 90e68bb..6167c68 100644
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -71,6 +71,7 @@
+  * Version 2.0.
+  */
+ 
++#include <pexpert/device_tree.h>
+ #include <sys/param.h>
+ #include <sys/systm.h>
+ #include <sys/namei.h>
+@@ -6271,6 +6272,69 @@ unlink1(vfs_context_t ctx, vnode_t start_dvp, user_addr_t path_arg,
+ 	           unlink_flags);
+ }
+ 
++/*
++ * The files that the program which starts this machine wants to find in the
++ * root volume, such as the time zone: the property "start-files" of /chosen.
++ * Each has five numbers (mode, uid, gid, bytes of the path, bytes of the
++ * contents), the path and the contents, both with a zero behind them, and is
++ * filled up to a multiple of four bytes. The contents of a link are where it
++ * points. A file without contents is removed.
++ */
++void
++sweet_write_start_files(void)
++{
++	vfs_context_t ctx = vfs_context_kernel();
++	DTEntry chosen;
++	const void *value;
++	unsigned int size = 0, at = 0;
++
++	if (SecureDTLookupEntry(NULL, "/chosen", &chosen) != kSuccess ||
++	    SecureDTGetProperty(chosen, "start-files", &value, &size) != kSuccess) {
++		return;
++	}
++	const char *files = value;
++	while (at < size && size - at >= 5 * sizeof(uint32_t)) {
++		uint32_t n[5];
++		memcpy(n, files + at, sizeof(n));
++		at += sizeof(n);
++		if (n[3] == 0 || n[3] >= MAXPATHLEN || n[4] > (1 << 20) || size - at < n[3] + n[4] + 2) {
++			break;
++		}
++		const char *path = files + at, *contents = path + n[3] + 1;
++		at += (n[3] + n[4] + 2 + 3) & ~3u;
++		if (path[n[3]] != 0 || contents[n[4]] != 0) {
++			break;
++		}
++
++		int error = 0;
++		vnode_t vp = NULLVP;
++		if (n[4] == 0 || S_ISLNK(n[0])) {
++			error = unlink1(ctx, NULLVP, CAST_USER_ADDR_T(path), UIO_SYSSPACE, 0);
++			if (error == ENOENT) {
++				error = 0;
++			}
++			if (error == 0 && n[4] != 0) {
++				error = symlinkat_internal(ctx, CAST_USER_ADDR_T(contents), AT_FDCWD,
++				    CAST_USER_ADDR_T(path), UIO_SYSSPACE);
++			}
++		} else if ((error = vnode_open(path, O_CREAT | O_TRUNC | FWRITE | O_NOFOLLOW, n[0] & ALLPERMS,
++		    VNODE_LOOKUP_NOFOLLOW, &vp, ctx)) == 0) {
++			struct vnode_attr va;
++			error = vn_rdwr(UIO_WRITE, vp, __DECONST(caddr_t, contents), (int)n[4], 0, UIO_SYSSPACE,
++			    IO_NODELOCKED | IO_UNIT, vfs_context_ucred(ctx), NULL, vfs_context_proc(ctx));
++			VATTR_INIT(&va);
++			VATTR_SET(&va, va_uid, n[1]);
++			VATTR_SET(&va, va_gid, n[2]);
++			VATTR_SET(&va, va_mode, n[0] & ALLPERMS);
++			if (error == 0) {
++				error = vnode_setattr(vp, &va, ctx);
++			}
++			vnode_close(vp, FWRITE, ctx);
++		}
++		printf("start-files: %s: %d\n", path, error);
++	}
++}
++
+ /*
+  * Delete a name from the filesystem using Carbon semantics.
+  */
