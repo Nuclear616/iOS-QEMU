@@ -1,7 +1,7 @@
 made with the help of claude
 # iOS QEMU
 
-An iOS app that emulates old iPhones and iPads, from the first iPhone to iOS 10 on the iPhone 5, with QEMU.
+An iOS app that emulates old iPhones and iPads, from the first iPhone to iOS 11 on the iPhone 5s, with QEMU.
 
 ## Current status
 
@@ -68,6 +68,23 @@ The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touc
 | `guest/make-catalog.py`, `guest/make-device-list.py` | Make the app's catalogs from Light Touch's, and `guest/more-firmware.json` for the iPhone 3G, the iPhone 4S and iOS 8 to 10 |
 
 Versions marked **TESTED** were set up and started that way on Linux. Light Touch runs the others marked **NEW**, but nobody tried them with this app.
+
+## The iPhone 5s with iOS 11.4.1
+
+This one works in another way. Nobody has an emulator of the iPhone 5s that shows iOS's interface, so iOS 11.4.1 runs on QEMU's own `virt` machine with four 64-bit processors, and on another kernel: XNU as Apple published it, with the changes of [ios-sweet](https://github.com/asoft-ios/ios-sweet) and those in `engine/ios64/kernel-patches` for iOS 11. The system itself is Apple's, from the firmware that the app downloads.
+
+| Where | What |
+| --- | --- |
+| `.github/workflows/build-ios16-kernel.yml`, `engine/ios64/kernel-patches` | Builds the kernel, with drivers for QEMU's display, touch screen, battery and network. iOS sees the network as Wi-Fi |
+| `engine/ios64/disk` | Turns the firmware's APFS image into an HFS+ disk with the changes that this needs, on the iPhone itself |
+| `engine/ios64/ios11` | The device tree, and the few places that change in iOS's libraries |
+| `engine/ios64/gl` | The library that hands OpenGL ES to the emulator, which draws with ANGLE and Metal |
+| `engine/ios64/engine-patches` | What the emulator needs for that. It is a second build of the same source, for 64-bit devices |
+| `.github/workflows/build-ios64-tools.yml` | The base tools for Cydia, with [Procursus](https://github.com/ProcursusTeam/Procursus)'s recipes |
+| `Sources/VirtualPhone.swift`, `Sources/PhoneStart.swift` | Set the device up, start it, and press its Home button until the lock screen appears, as iOS leaves the display off after a start |
+| `engine/ios64/test` | Runs `VirtualPhone.swift` on Linux |
+
+It has no sound, camera, Bluetooth, cellular network or Touch ID, and the data on its disk isn't encrypted.
 
 ## Files and apps
 

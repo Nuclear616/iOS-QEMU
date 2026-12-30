@@ -367,11 +367,11 @@ private enum Services {
 
     /// They need parts of a real phone, or servers of Apple, and would only be started again and again.
     private static let unusable = Set("""
-        BTServer.avrcp BTServer.le BTServer.map BTServer.pbap BlueTool CallHistorySyncHelper CommCenter CommCenterMobileHelper \
-        CommCenterRootHelper DMHelper DumpBasebandCrash DumpPanic IOAccelMemoryInfoCollector MobileInternetSharing \
+        BTServer.avrcp BTServer.cloudpairing BTServer.le BTServer.map BTServer.pbap BlueTool CallHistorySyncHelper CommCenter \
+        CommCenterMobileHelper CommCenterRootHelper DMHelper DumpBasebandCrash DumpPanic IOAccelMemoryInfoCollector MobileInternetSharing \
         NPKCompanionAgent OTACrashCopier OTATaskingAgent ProxiedCrashCopier.ProxyingDevice ReportCrash SepUpdateTimer \
         WirelessRadioManager absd accessoryd addressbooksyncd adid aggregated aggregated.addaily analyticsd assetsd.nebulad \
-        assistant_cdmd assistant_service assistantd awdd carkitd cloudphotod cmfsyncagent companion_proxy companionappd \
+        bluetoothd assistant_cdmd assistant_service assistantd awdd carkitd cloudphotod cmfsyncagent companion_proxy companionappd \
         companioncamerad companionfindlocallyd companionmessagesd coresymbolicationd crash_mover crashreportcopymobile \
         devicecheckd diagnosticextensionsd dprivacyd eventkitsyncd fairplayd.H2 fdrhelper hangreporter hangtracerd healthd homed \
         iap2d iapauthd iapd icloud.findmydeviced icloud.fmfd icloud.fmflocatord idsfoundation.IDSRemoteURLConnectionAgent \
