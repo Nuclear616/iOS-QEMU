@@ -41,6 +41,10 @@ struct ReleaseRow: View {
                     Text("\(Int(progress.fraction * 100))%").font(Classic.font(13).monospacedDigit()).foregroundStyle(Classic.detail)
                 }
                 note(progress.step)
+                if let picture = library.job?.picture {
+                    Image(decorative: picture, scale: 2).resizable().scaledToFit().frame(height: 220)
+                        .clipShape(RoundedRectangle(cornerRadius: 6)).frame(maxWidth: .infinity)
+                }
             } else if let message = library.message(for: release, store: fileStore) {
                 warning(message)
             }

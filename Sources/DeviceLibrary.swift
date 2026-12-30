@@ -11,6 +11,8 @@ final class DeviceLibrary: ObservableObject {
         let id: String
         var step: String
         var fraction: Double
+        /// What the device shows, while it starts for the first time
+        var picture: CGImage?
     }
 
     /// The ones that are set up
@@ -136,7 +138,8 @@ final class DeviceLibrary: ObservableObject {
                 let result = await Self.run { report in
                     try await Self.setUp(
                         entry, catalog: catalog, tools: tools, from: file, installsCydia: installsCydia,
-                        showsSetupAssistant: showsSetupAssistant, report: report)
+                        showsSetupAssistant: showsSetupAssistant, report: report,
+                        show: { picture in Task { @MainActor in self?.show(id, picture) } })
                 } report: { step, fraction in
                     Task { @MainActor in self?.report(id, step, fraction) }
                 }
@@ -152,11 +155,15 @@ final class DeviceLibrary: ObservableObject {
     }
 
     private func report(_ id: String, _ step: String, _ fraction: Double) {
-        // These arrive in no particular order.
-        guard let job, job.id == id, fraction >= job.fraction else { return }
-        let new = Job(id: id, step: step, fraction: fraction)
+        // These arrive in no particular order. The end of a step and the start of the next one may differ by a rounding error.
+        guard let job, job.id == id, fraction >= job.fraction - 1e-9 else { return }
+        let new = Job(id: id, step: step, fraction: fraction, picture: job.picture)
         self.job = new
         noteJob(new)
+    }
+
+    private func show(_ id: String, _ picture: CGImage) {
+        if job?.id == id { job?.picture = picture }
     }
 
     private func finished(_ id: String, _ result: Result<Void, Error>) {
@@ -203,7 +210,7 @@ final class DeviceLibrary: ObservableObject {
 
     nonisolated private static func setUp(
         _ entry: FirmwareEntry, catalog: URL, tools: URL, from file: URL?, installsCydia: Bool, showsSetupAssistant: Bool,
-        report: @escaping @Sendable (String, Double) -> Void
+        report: @escaping @Sendable (String, Double) -> Void, show: @escaping @Sendable (CGImage) -> Void
     ) async throws {
         let manager = FileManager.default
         try LightTouchDevices.remove(workFolder)
@@ -213,7 +220,7 @@ final class DeviceLibrary: ObservableObject {
         if entry.board == VirtualPhone.board {
             try keepDownloads(of: file == nil ? [entry.id] : [])
             try checkFreeSpace(for: entry, downloads: file == nil && !manager.fileExists(atPath: download(of: entry.id).path))
-            return try await setUpVirtualPhone(entry, from: file, installsCydia: installsCydia, report: report)
+            return try await setUpVirtualPhone(entry, from: file, installsCydia: installsCydia, report: report, show: show)
         }
         let siblingID = LightTouchDevices.siblingID(of: entry)
         try keepDownloads(of: [file == nil ? entry.id : nil, siblingID].compactMap { $0 })
@@ -258,7 +265,8 @@ final class DeviceLibrary: ObservableObject {
 
     /// The iPhone 5s needs nothing but Apple's firmware file and what the app has with it.
     nonisolated private static func setUpVirtualPhone(
-        _ entry: FirmwareEntry, from file: URL?, installsCydia: Bool, report: @escaping @Sendable (String, Double) -> Void
+        _ entry: FirmwareEntry, from file: URL?, installsCydia: Bool, report: @escaping @Sendable (String, Double) -> Void,
+        show: @escaping @Sendable (CGImage) -> Void
     ) async throws {
         let parts = try virtualPhoneParts(installsCydia: installsCydia)
         let share = 0.5
@@ -271,7 +279,9 @@ final class DeviceLibrary: ObservableObject {
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
             try VirtualPhone.setUp(
                 entry, ipsw: firmware, parts: parts, at: destination.appendingPathComponent("base", isDirectory: true), work: work,
-                progress: { report($0, share + (1 - share) * $1) }, boot: bootVirtualPhone)
+                console: folder.appendingPathComponent("setup-console.log"),
+                progress: { report($0, share + (1 - share) * $1) },
+                boot: { try bootVirtualPhone($0, report: report, show: show) })
         } catch {
             try? LightTouchDevices.remove(destination)
             throw error
@@ -291,19 +301,29 @@ final class DeviceLibrary: ObservableObject {
     }
 
     /// Runs the iPhone 5s for the first time, until its Lock screen has been there for a while.
-    @Sendable nonisolated private static func bootVirtualPhone(
-        _ run: LightTouchDevices.Run
+    nonisolated private static func bootVirtualPhone(
+        _ run: LightTouchDevices.Run, report: (String, Double) -> Void, show: (CGImage) -> Void
     ) throws -> (exited: Bool, sawMarker: Bool) {
         try start(run.arguments, log: folder.appendingPathComponent("setup.log"), is64Bit: true)
         let isFinished = { lighttouch_state() == Int32(QEMU_IOS_STATE_FINISHED.rawValue) }
-        let end = Date().addingTimeInterval(run.timeout)
+        let begin = Date(), end = begin.addingTimeInterval(run.timeout)
         let phone = PhoneStart(turnOffAfter: run.powerdown?.delay)
-        while !isFinished(), Date() < end {
+        var lastReport = Date.distantPast
+        while !isFinished(), !Task.isCancelled, Date() < end {
             Thread.sleep(forTimeInterval: 0.5)
             phone.step()
+            guard Date().timeIntervalSince(lastReport) >= 2 else { continue }
+            lastReport = Date()
+            // Nobody knows how long it takes, so this gets slower and never arrives.
+            let time = lastReport.timeIntervalSince(begin), minutes = Int(time / 60)
+            let step = phone.sawInterface ? "Finishing the first start"
+                : "First start of iOS\(minutes > 0 ? ", \(minutes) min so far" : ""). It can take over 10 minutes. Keep the app open."
+            report(step, 0.86 + 0.13 * (1 - exp(-time / 300)))
+            if let picture = phone.newPicture() { show(picture) }
         }
         let exited = isFinished()
         try stopEngine()
+        try Task.checkCancellation()
         return (exited, phone.sawInterface)
     }
 
@@ -427,7 +447,7 @@ final class DeviceLibrary: ObservableObject {
         let end = Date().addingTimeInterval(run.timeout)
         var sawStop = false
         var powerdown: Date?
-        while !isFinished(), !sawStop, Date() < end {
+        while !isFinished(), !sawStop, !Task.isCancelled, Date() < end {
             Thread.sleep(forTimeInterval: 0.3)
             guard run.stop != nil || run.powerdown != nil,
                   let log = try? String(contentsOf: run.serial, encoding: .isoLatin1) else { continue }
@@ -444,10 +464,11 @@ final class DeviceLibrary: ObservableObject {
         if run.powerdown != nil, powerdown == nil, !isFinished() {
             lighttouch_request_powerdown()
             let end = Date().addingTimeInterval(60)
-            while !isFinished(), Date() < end { Thread.sleep(forTimeInterval: 0.3) }
+            while !isFinished(), !Task.isCancelled, Date() < end { Thread.sleep(forTimeInterval: 0.3) }
         }
         let exited = isFinished()
         try stopEngine()
+        try Task.checkCancellation()
         return (exited, sawStop || powerdown != nil)
     }
 

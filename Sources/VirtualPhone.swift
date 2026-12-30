@@ -86,7 +86,7 @@ enum VirtualPhone {
 
     /// Makes the files of a device in the folder at destination. work must be empty, and on the same volume.
     static func setUp(
-        _ entry: FirmwareEntry, ipsw: URL, parts: Parts, at destination: URL, work: URL,
+        _ entry: FirmwareEntry, ipsw: URL, parts: Parts, at destination: URL, work: URL, console: URL? = nil,
         progress: @escaping @Sendable (_ step: String, _ fraction: Double) -> Void,
         boot: (LightTouchDevices.Run) throws -> (exited: Bool, sawMarker: Bool)
     ) throws {
@@ -109,10 +109,15 @@ enum VirtualPhone {
         try Task.checkCancellation()
 
         progress("Starting iOS for the first time", 0.7)
-        let serial = work.appendingPathComponent("serial.log")
+        // The one of the caller is still there when something goes wrong.
+        let serial = console ?? work.appendingPathComponent("serial.log")
         let arguments = try arguments(base: base, changes: nil, parts: parts, serial: serial, work: work)
         let result = try boot(.init(arguments: arguments, serial: serial, powerdown: (marker: "\u{0}", delay: 25), timeout: 2400))
-        guard result.sawMarker, result.exited else { throw Failure("iOS did not finish its first start.") }
+        guard result.sawMarker, result.exited else {
+            let place = console.map { " What it wrote is in the Files app, in this app's folder: \($0.pathComponents.suffix(2).joined(separator: "/"))." }
+            throw Failure((result.sawMarker ? "iOS did not turn off after its first start." : "iOS did not get to its Lock screen.") + (place ?? ""))
+        }
+        if let console { try? FileManager.default.removeItem(at: console) }
 
         let lock = try DeviceLock(json: [
             "format": 1, "board": entry.board, "build": entry.build, "product_type": entry.productType,
