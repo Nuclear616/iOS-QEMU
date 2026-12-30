@@ -4,11 +4,10 @@ name: Build the 64-bit base tools
 # This builds them for arm64 from their official sources with the recipes of the Procursus project
 # (https://github.com/ProcursusTeam/Procursus), for iOS 9 and later.
 
+# build-ipa.yml runs this. It keeps the packages until this file changes.
 on:
+  workflow_call:
   workflow_dispatch:
-  push:
-    paths:
-      - ".github/workflows/build-ios64-tools.yml"
 
 permissions:
   contents: read
@@ -21,16 +20,30 @@ jobs:
       PROCURSUS: b6185221bf1ce3dda8b4baeee61e75e3f7c7d399
       PACKAGES: >-
         coreutils bash sed grep findutils diffutils gzip bzip2 tar xz dpkg debianutils
-        shell-cmds uikittools ldid firmware-sbin profile.d
+        shell-cmds system-cmds darwintools uikittools ldid firmware-sbin profile.d lz4 libplist pam-modules
         gettext ncurses readline zstd zlib-ng libmd pcre2 libxcrypt openssl libgmp10 openpam libiosexec file-cmds
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: own
+          sparse-checkout: .github/workflows
+
+      - name: Restore the packages
+        id: tools
+        uses: actions/cache/restore@v4
+        with:
+          path: out
+          key: ios64-tools-${{ hashFiles('own/.github/workflows/build-ios64-tools.yml') }}
+
       - name: Get the recipes
+        if: steps.tools.outputs.cache-hit != 'true'
         run: |
           git init -q procursus && cd procursus
           git remote add origin https://github.com/ProcursusTeam/Procursus
           git fetch -q --depth 1 origin "$PROCURSUS" && git checkout -q FETCH_HEAD
 
       - name: Adapt the recipes
+        if: steps.tools.outputs.cache-hit != 'true'
         shell: bash
         run: |
           cd procursus; mkdir -p build_source
@@ -68,9 +81,19 @@ jobs:
           assert n == 3 and "getent-darwin" not in s, n
           open(p, 'w').write(s)
           P
+          # Not every one of the system's programs compiles for this version (shutdown doesn't): take those that do.
+          python3 - <<'P'
+          p = 'makefiles/system-cmds.mk'; s = open(p).read()
+          assert s.count("\tset -e; \\\n\tcd $(BUILD_WORK)/system-cmds; \\\n") == 1
+          s = s.replace("\tset -e; \\\n\tcd $(BUILD_WORK)/system-cmds; \\\n", "\t-cd $(BUILD_WORK)/system-cmds; \\\n")
+          assert s.count("\tcp -a $(BUILD_WORK)/system-cmds/bin/") >= 4
+          s = s.replace("\tcp -a $(BUILD_WORK)/system-cmds/", "\t-cp -a $(BUILD_WORK)/system-cmds/")
+          open(p, 'w').write(s)
+          P
           git diff --stat
 
       - name: Install the build tools
+        if: steps.tools.outputs.cache-hit != 'true'
         run: |
           export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
           # one by one: with a single unknown name brew would install none of them
@@ -93,6 +116,7 @@ jobs:
           done
 
       - name: Build
+        if: steps.tools.outputs.cache-hit != 'true'
         shell: bash
         run: |
           B=$(brew --prefix)
@@ -107,6 +131,13 @@ jobs:
           done
           find . -name '*.deb' -path '*build_dist*' -exec cp {} ../out/ \;
           ls -la ../out
+
+      - name: Save the packages
+        if: steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: out
+          key: ${{ steps.tools.outputs.cache-primary-key }}
 
       - uses: actions/upload-artifact@v4
         if: always()

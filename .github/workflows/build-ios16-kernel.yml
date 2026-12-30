@@ -4,18 +4,12 @@ name: Build the kernel for 64-bit iOS
 # ios-sweet and asoft-ios (MIT) and the build script of blacktop (MIT). These are the steps of
 # asoft-ios's own workflow. The kernel is under the Apple Public Source License 2.0.
 # engine/ios64/kernel-patches holds this project's own changes, for the userland of iOS 11.
+#
+# build-ipa.yml runs this. It keeps the kernel until what goes into it changes.
 
 on:
-  push:
-    branches: ["claude/**"]
-    paths:
-      - ".github/workflows/build-ios16-kernel.yml"
-      - "engine/ios64/kernel-patches/**"
+  workflow_call:
   workflow_dispatch:
-
-concurrency:
-  group: ios16-kernel-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -33,18 +27,23 @@ jobs:
     # Its Xcode 16.0 is the last that builds this kernel
     runs-on: macos-15
     timeout-minutes: 100
-    strategy:
-      fail-fast: false
-      matrix:
-        config: [DEVELOPMENT, RELEASE]
     env:
-      KERNEL_CONFIG: ${{ matrix.config }}
+      # The other one, RELEASE, does not start iOS 11.
+      KERNEL_CONFIG: DEVELOPMENT
     steps:
       - uses: actions/checkout@v4
         with:
           path: own
 
+      - name: Restore the kernel
+        id: kernel
+        uses: actions/cache/restore@v4
+        with:
+          path: out
+          key: ios16-kernel-${{ hashFiles('own/engine/ios64/kernel-patches/**', 'own/engine/ios64/ios11/tree.bin', 'own/.github/workflows/build-ios16-kernel.yml') }}
+
       - name: Get the patches and the build script
+        if: steps.kernel.outputs.cache-hit != 'true'
         run: |
           get() {
             git init -q "$1"
@@ -60,6 +59,7 @@ jobs:
           grep -c 'VALID_ARCHS="x86_64 arm64e arm64"' dxb/build.sh
 
       - name: Prepare the tools
+        if: steps.kernel.outputs.cache-hit != 'true'
         run: |
           brew install jq gum bash cmake ninja
           # build.sh only checks that this exists
@@ -71,6 +71,7 @@ jobs:
           xcodebuild -version
 
       - name: Build
+        if: steps.kernel.outputs.cache-hit != 'true'
         working-directory: dxb
         run: |
           set -o pipefail
@@ -81,18 +82,28 @@ jobs:
           done
 
       - name: Collect
+        if: steps.kernel.outputs.cache-hit != 'true'
         run: |
           mkdir -p out
           # The folder next to it is what the kernel was linked from
           find dxb/fakeroot/System/Library/Kernels -maxdepth 1 -type f -name 'kernel.*' -exec cp {} out/ \;
           cp asoft/LICENSE out/LICENSE.patches
-          cp dxb/xnu/APPLE_LICENSE out/ || true
+          cp dxb/xnu/APPLE_LICENSE out/
+          # What the app starts: engine/ios64/disk/boot.c takes it apart again.
+          python3 asoft/tools/mkpayload.py out/kernel.development.sweet own/engine/ios64/ios11/tree.bin out/ios64-kernel
           ls -la out
-          (cd out && shasum -a 256 kernel.*)
+          (cd out && shasum -a 256 kernel.* ios64-kernel)
+
+      - name: Save the kernel
+        if: steps.kernel.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: out
+          key: ${{ steps.kernel.outputs.cache-primary-key }}
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ios16-kernel-${{ matrix.config }}
+          name: ios64-kernel
           path: out/
           if-no-files-found: error
           retention-days: 30
