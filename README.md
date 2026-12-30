@@ -6,20 +6,41 @@ It is not a theme or a remake. The original system runs on an emulated iPhone, f
 
 ![The app: your devices, the versions to choose from, and the settings](docs/app.png)
 
-## What you can run
+## Compatibility
 
-| Device | Versions |
-| --- | --- |
-| iPhone (the first one) | iPhone OS 1.0 to 3.1.3 |
-| iPhone 3G | iPhone OS 2.0 to iOS 4.2.1 |
-| iPhone 3GS | iPhone OS 3.0 to iOS 6.1.6 |
-| iPhone 4 | iOS 4.0 to 7.1.2 |
-| iPhone 4S | iOS 6.1.3 |
-| iPhone 5 | iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 |
-| iPhone 5s | iOS 11.4.1 |
-| iPad (needs an iPad) | iPadOS 3.2 to 5.1.1 |
+✅ works, and was tried with this app · 🟢 should work, but few or none of these were tried with this app · 🛠️ in progress · 💡 could come later · ❌ not planned
 
-Each one is a device of its own, with its own apps, settings and storage, and stays as you left it.
+| iOS version | Device | Status |
+| --- | --- | --- |
+| iPhone OS 1.0, 1.0.1, 1.0.2, 1.1.1, 1.1.2, 1.1.3, 1.1.4 | iPhone (the first one) | ✅ |
+| iPhone OS 2.0, 2.0.1, 2.1, 2.2, 2.2.1 | iPhone, iPhone 3G | ✅ |
+| iPhone OS 2.0.2 | iPhone, iPhone 3G | ❌ nobody has published the keys of its files |
+| iPhone OS 3.0, 3.0.1, 3.1, 3.1.2, 3.1.3 | iPhone, iPhone 3G | ✅ |
+| | iPhone 3GS | ✅ 3.1.3, 🟢 the others |
+| iOS 4.0 to 4.2.1 | iPhone 3G | ✅ |
+| iOS 4.0 to 4.3.5 | iPhone 3GS, iPhone 4 | 🟢 |
+| iOS 5.0 to 5.1.1 | iPhone 3GS, iPhone 4 | 🟢 |
+| iOS 6.0 to 6.1.6 | iPhone 3GS (all), iPhone 4 (up to 6.1.3) | ✅ 6.1.3 on the iPhone 4, 🟢 the others |
+| iOS 6.1.3 | iPhone 4S | ✅ experimental, without Cydia |
+| iOS 7.0 to 7.1.2 | iPhone 4 | ✅ 7.1.2, 🟢 the others |
+| iOS 8.0, 8.2, 8.4.1 | iPhone 5 | ✅ experimental |
+| iOS 9.0, 9.1, 9.2.1, 9.3.5 | iPhone 5 | ✅ experimental |
+| iOS 10.3.4 | iPhone 5 | ✅ experimental, without Cydia |
+| iOS 11.4.1 | iPhone 5s | ✅ experimental, drawn by your graphics chip |
+| **iOS 16.7.16** | iPhone 8 | 🛠️ reaches its Home screen, Settings and App Library on a test computer; not in the app yet |
+| iOS 5 and 7 to 9 | iPhone 4S | 💡 the device is there, each version needs its own work |
+| iOS 12.5 | iPhone 5s | 💡 good chance: close to iOS 11, on the same kernel |
+| iOS 13, 14 and 15 | iPhone 6s to 8 | 💡 some chance, once iOS 16 works well: they lie between two versions that this kernel runs |
+| iOS 17 and later | iPhone XR and later | ❌ for now: needs a newer kernel and a much faster iPhone |
+
+| iPadOS version (needs an iPad) | Device | Status |
+| --- | --- | --- |
+| iPadOS 3.2, 3.2.1, 3.2.2 | iPad (the first one) | ✅ |
+| iPadOS 4.2.1, and 4.3 to 4.3.5 | iPad | ✅ |
+| iPadOS 5.0, 5.0.1, 5.1, 5.1.1 | iPad | ✅ |
+| iPadOS 11, 12 or 16 | a 64-bit iPad | 💡 some chance, after the iPhone's |
+
+Each version that you get is a device of its own, with its own apps, settings and storage, and stays as you left it. "Could come later" is a guess, not a promise.
 
 ## What works
 
