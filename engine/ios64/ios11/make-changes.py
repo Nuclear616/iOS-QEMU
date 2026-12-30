@@ -24,6 +24,9 @@ CHANGES = [
     (0x184FBD688, "09710c1229010d320809153208090f321f0800710881891a"),
     # -[SBFStaticWallpaperView contrastRequiresTreatments]: no. The treated wallpaper would come out black.
     (0x1937E9938, "00008052c0035fd6"),
+    # WebCore::IOSurface::allowConversionFromFormatToFormat: no. The chip for it is missing, and Safari ended when it left
+    # a page. It keeps its picture of the page as it is then.
+    (0x1894D1C20, "00008052c0035fd6"),
 ]
 
 

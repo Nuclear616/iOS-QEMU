@@ -1,0 +1,49 @@
+Network privileges for the processes that have the entitlement for them, as on a real iPhone. Safari had no name
+server without: its networking process looks names up on behalf of Safari.
+
+diff --git a/bsd/kern/sweet_amfi.c b/bsd/kern/sweet_amfi.c
+index 53b8a0d..4290260 100644
+--- a/bsd/kern/sweet_amfi.c
++++ b/bsd/kern/sweet_amfi.c
+@@ -599,8 +599,24 @@ static const struct mac_policy_ops sweet_amfi_mac_ops = {
+  * -> mac_priv_grant); on iOS Sandbox/AMFI grant them. Without a grant UIKit
+  * apps die in CoreAnimation setup: work_interval_create(CA_CLIENT) needs
+  * PRIV_WORK_INTERVAL ("Failed to create work interval", SpringBoard).
+- * Grant that one; log the first denial of each other privilege per process.
++ * Grant that one, and those for the network to the processes that have the
++ * entitlement for it: Safari's networking process and mDNSResponder act for
++ * other processes, and find no server without the privilege to delegate.
++ * Log the first denial of each other privilege per process.
+  */
++static const struct {
++	int        priv;
++	const char *entitlement;
++} sweet_priv_entitlements[] = {
++	{ PRIV_NET_PRIVILEGED_SOCKET_DELEGATE, "com.apple.private.network.socket-delegate" },
++	{ PRIV_NET_INTERFACE_CONTROL, "com.apple.private.network.interface-control" },
++	{ PRIV_NET_PRIVILEGED_NETWORK_STATISTICS, "com.apple.private.network.statistics" },
++	{ PRIV_NET_PRIVILEGED_NECP_POLICIES, "com.apple.private.necp.policies" },
++	{ PRIV_NET_PRIVILEGED_NECP_MATCH, "com.apple.private.necp.match" },
++	{ PRIV_NET_RESTRICTED_AWDL, "com.apple.private.network.awdl.restricted" },
++	{ PRIV_NETINET_RESERVEDPORT, "com.apple.private.network.reserved-port" },
++};
++
+ #define SWEET_PRIV_LOG_MAX      64
+ static struct {
+ 	int  priv;
+@@ -614,6 +630,15 @@ sweet_sandbox_priv_grant(kauth_cred_t cred __unused, int priv)
+ 	if (priv == PRIV_WORK_INTERVAL) {
+ 		return 0;
+ 	}
++	for (size_t i = 0; i < sizeof(sweet_priv_entitlements) / sizeof(sweet_priv_entitlements[0]); i++) {
++		if (sweet_priv_entitlements[i].priv == priv) {
++			void *ent = sweet_proc_entitlements(current_proc());
++			if (ent != NULL && sweet_entitlements_bool(ent, sweet_priv_entitlements[i].entitlement)) {
++				return 0;
++			}
++			break;
++		}
++	}
+ 	char name[20];
+ 	proc_selfname(name, sizeof(name));
+ 	for (int i = 0; i < sweet_priv_logged_count; i++) {

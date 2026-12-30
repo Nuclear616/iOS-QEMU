@@ -157,6 +157,16 @@ enum VirtualPhone {
                               ("/Shared/SystemGroup", 0), ("/Temp", 0)] as [(String, UInt32)] {
             try disk.makeFolder("private/var/containers" + name, owner: owner)
         }
+        // It joins the network of the engine on its own, like one that somebody chose in Settings.
+        let network: [String: Any] = [
+            "SSID": Data("QEMU".utf8), "SSID_STR": "QEMU", "AP_MODE": 2, "enabled": true, "HIDDEN_NETWORK": false,
+            "WiFiManagerKnownNetworksEventType": 1, "lastUpdated": Date(), "lastJoined": Date()
+        ]
+        try disk.makeFolder("private/var/preferences/SystemConfiguration")
+        try disk.put("private/var/preferences/SystemConfiguration/com.apple.wifi.plist", plist([
+            "AllowEnable": 1, "JoinMode": "Automatic", "Version": 7, "List of known networks": [network]
+        ] as [String: Any]), mode: 0o644)
+
         // The first start is not an update, and doesn't lead through the setup assistant.
         try disk.setPreferences("com.apple.migration", [
             "LastSystemVersion": build,
