@@ -3,6 +3,7 @@
 
 Usage: make-cydia.py <directory> <output.tar> <repair.tar>
        make-cydia.py --version-1 <directory> <output.tar.gz>
+       make-cydia.py --64-bit <directory> <tools directory> <output.tar.gz>
        make-cydia.py --pin <directory> <package>...   (print a list of packages)
 
 Downloads the packages in cydia-packages.txt to the directory, unless they already are
@@ -21,6 +22,9 @@ leaves the list of installed packages alone.
 
 With --version-1, it packs the last Cydia for iPhone OS 1, from cydia-1-packages.txt. The
 emulator of Light Touch gets that one while a device is set up. It is not changed.
+
+With --64-bit, it packs the last Cydia for 64-bit iOS, from cydia-64-packages.txt, with the packages of base tools
+in the tools directory, which have 64-bit code. Neither is changed.
 """
 import gzip
 import hashlib
@@ -36,8 +40,24 @@ SERVER = "https://cache.saurik.com/"
 FOLDER = os.path.dirname(os.path.abspath(__file__))
 LIST = os.path.join(FOLDER, "cydia-packages.txt")
 LIST_1 = os.path.join(FOLDER, "cydia-1-packages.txt")
+LIST_64 = os.path.join(FOLDER, "cydia-64-packages.txt")
 # Its packages came without the address of their server.
 SOURCES_1 = b"deb http://apt.saurik.com/ tangelo main\n"
+# The base tools for 64-bit iOS that Cydia, its scripts and those of packages use, and what these need
+TOOLS_64 = """bash bzip2 coreutils darwintools debianutils diffutils dpkg file-cmds findutils firmware-sbin grep gzip ldid
+    libcrypt2 libgmp10 libintl8 libiosexec1 liblz4-1 liblzma5 libmd0 libncursesw6 libpam-modules libpam2 libpcre2-8-0
+    libplist3 libreadline8 libssl3 libz-ng2 libzstd1 ncurses-bin ncurses-term profile.d sed shell-cmds system-cmds tar
+    uikittools xz-utils zstd""".split()
+# Packages which others on Cydia's servers ask for, and whose newest versions there only have 32-bit code. These empty
+# ones take their places, so that Cydia doesn't install those.
+STAND_INS = {
+    "apt7-lib": "Cydia has it built in", "apt7": "Cydia has it built in", "base": "part of the set-up",
+    "coreutils-bin": "part of coreutils", "gnupg": "not needed by Cydia itself", "lzma": "part of xz-utils",
+    "ncurses": "part of libncursesw6", "pam": "part of libpam2", "pam-modules": "part of libpam-modules",
+    "readline": "part of libreadline8", "gettext": "part of libintl8", "libutil": "part of iOS",
+    "network-cmds": "not there", "diskdev-cmds": "part of iOS", "adv-cmds": "not there", "text-cmds": "part of coreutils",
+    "ca-certificates": "iOS has its own", "zsh": "bash is there instead",
+}
 DATABASE = "var/lib/dpkg/"
 AUTO_INSTALL = "var/root/Media/Cydia/AutoInstall/"
 INSTALL_AGAIN = ("cydia", "uikittools")
@@ -163,6 +183,9 @@ def open_package(data):
     for name, contents in archive_members(data):
         if name.endswith((".lzma", ".xz")):
             contents = lzma.decompress(contents)
+        elif name.endswith(".zst"):
+            import zstandard
+            contents = zstandard.ZstdDecompressor().stream_reader(io.BytesIO(contents)).read()
         kind = name.split(".")[0]
         if kind in ("control", "data"):
             found[kind] = tarfile.open(fileobj=io.BytesIO(contents), mode="r:*")
@@ -194,6 +217,7 @@ class Output:
     def __init__(self, file, folder=""):
         """The folder is the one that has /etc, /tmp and /var, for an output that spells it out."""
         name, file = (None, file) if isinstance(file, io.BytesIO) else (file, None)
+        self.contents = file
         self.tar = tarfile.open(name, "w", file, format=tarfile.USTAR_FORMAT)
         self.folders = set()
         self.folder = folder
@@ -222,6 +246,11 @@ class Output:
             info.type, info.mode = tarfile.DIRTYPE, 0o755
             self.tar.addfile(info)
 
+    def add_link(self, name, target):
+        info = tarfile.TarInfo(self.place(name))
+        info.type, info.linkname, info.mode = tarfile.SYMTYPE, target, 0o755
+        self.tar.addfile(info)
+
     def add_file(self, name, data, mode=0o644):
         name = self.place(name)
         info = tarfile.TarInfo(name)
@@ -249,14 +278,19 @@ def make_repair(contents, output_path):
     output.tar.close()
 
 
-def pack(directory, output, list_path, repair_path=None):
-    """Adds the packages in the list, and what dpkg knows about them."""
+def listed(directory, list_path):
+    """The names and contents of the packages in the list."""
     os.makedirs(directory, exist_ok=True)
-    status = []
     with open(list_path) as file:
         packages = [line.split() for line in file if line.strip() and line[0] != "#"]
     for name, digest in packages:
-        contents = fetch(directory, name, digest)
+        yield name, fetch(directory, name, digest)
+
+
+def pack(packages, output, repair_path=None, more_status=()):
+    """Adds the packages, and what dpkg knows about them."""
+    status = list(more_status)
+    for name, contents in packages:
         if repair_path and os.path.basename(name).startswith("cydia_"):
             contents = patch_package(contents)
             make_repair(contents, repair_path)
@@ -296,24 +330,51 @@ def pack(directory, output, list_path, repair_path=None):
 
 def main(directory, output_path, repair_path):
     output = Output(output_path)
-    pack(directory, output, LIST, repair_path)
+    pack(listed(directory, LIST), output, repair_path)
     add_settings(output)
     output.tar.close()
 
 
 def version_1(directory, output_path):
-    contents = io.BytesIO()
-    output = Output(contents, folder="private/")
-    pack(directory, output, LIST_1)
+    output = Output(io.BytesIO(), folder="private/")
+    pack(listed(directory, LIST_1), output)
     output.add_file("etc/apt/sources.list.d/saurik.list", SOURCES_1)
-    # The folders that its packages leave to the script which put them on a device
+    finish(output, output_path)
+
+
+def tools_64(directory):
+    """The packages of base tools, in the names that the workflow which builds them gave them."""
+    files = sorted(name for name in os.listdir(directory) if name.endswith(".deb"))
+    for package in TOOLS_64:
+        name, = [name for name in files if name.split("_")[0] == package]
+        with open(os.path.join(directory, name), "rb") as file:
+            yield name, file.read()
+
+
+def version_64(directory, tools, output_path):
+    output = Output(io.BytesIO(), folder="private/")
+    stand_ins = []
+    for package, reason in STAND_INS.items():
+        output.add_file(DATABASE + "info/" + package + ".list", b"/.\n")
+        stand_ins.append(f"Package: {package}\nStatus: install ok installed\nPriority: required\nSection: System\n"
+                         "Installed-Size: 0\nMaintainer: iOS QEMU\nArchitecture: iphoneos-arm\nVersion: 99:1\n"
+                         f"Description: stand-in ({reason})\nTag: role::cydia")
+    pack([*listed(directory, LIST_64), *tools_64(tools)], output, more_status=stand_ins)
+    output.add_link("bin/sh", "bash")
+    # Keeps Cydia from moving folders to the other partition, where the system doesn't look for some of them
+    output.add_file(".cydia_no_stash", b"")
+    finish(output, output_path)
+
+
+def finish(output, output_path):
+    """Adds the folders which these packages leave to the script that put them on a device, and writes the archive."""
     for path in ("etc/apt", "etc/apt/apt.conf.d", "etc/apt/preferences.d", "var/cache/apt/archives/partial",
                  "var/lib/apt/lists/partial", "var/lib/apt/periodic", "var/lib/dpkg/updates", "var/lib/dpkg/parts",
                  "var/lib/dpkg/triggers", "var/log/apt"):
         output.add_folder(path)
     output.tar.close()
     with open(output_path, "wb") as file:
-        file.write(gzip.compress(contents.getvalue(), mtime=0))
+        file.write(gzip.compress(output.contents.getvalue(), mtime=0))
 
 
 if __name__ == "__main__":
@@ -323,6 +384,8 @@ if __name__ == "__main__":
                 print("debs/" + name, hashlib.sha256(file.read()).hexdigest())
     elif len(sys.argv) == 4 and sys.argv[1] == "--version-1":
         version_1(*sys.argv[2:])
+    elif len(sys.argv) == 5 and sys.argv[1] == "--64-bit":
+        version_64(*sys.argv[2:])
     elif len(sys.argv) == 4:
         main(*sys.argv[1:])
     else:

@@ -3,23 +3,29 @@
 // VirtualPhoneTest setup <ipsw> <kernel> <tree.bin> <changes.bin> <engine> <new device>
 //     Sets the device up. engine is a qemu-system-aarch64 with engine/lighttouch/patches and engine/ios64/engine-patches.
 // VirtualPhoneTest arguments <kernel> <tree.bin> <changes.bin> <device> <serial log>
-//     Prints the arguments to start it with, one per line, and writes the files that they name.
+//     Prints the arguments to start it with, one per line, and writes the files that they name. What the device saves
+//     goes to a copy of its disk, or to the disk itself with IN_PLACE=1.
+// Cydia comes from the archive CYDIA, if there is one.
 
 import FirmwareKit
 import Foundation
 
+setvbuf(stdout, nil, _IOLBF, 0)
 let command = Array(CommandLine.arguments.dropFirst())
 func url(_ index: Int) -> URL { URL(fileURLWithPath: command[index]) }
-func parts(_ index: Int) -> VirtualPhone.Parts { .init(kernel: url(index), tree: url(index + 1), changes: url(index + 2)) }
+func parts(_ index: Int) -> VirtualPhone.Parts { .init(kernel: url(index), tree: url(index + 1), changes: url(index + 2), cydia: cydia) }
+let inPlace = ProcessInfo.processInfo.environment["IN_PLACE"] != nil
+let cydia = ProcessInfo.processInfo.environment["CYDIA"].map(URL.init(fileURLWithPath:))
 
-/// Whether the picture has more colors than Apple's logo, as DeviceLibrary finds that out
-func showsInterface(_ picture: URL) -> Bool {
-    guard let data = try? Data(contentsOf: picture) else { return false }
-    var colors = Set<Int>()
-    for place in stride(from: 32, to: data.count - 3, by: 3 * 45) {
-        colors.insert(Int(data[place]) >> 3 << 10 | Int(data[place + 1]) >> 3 << 5 | Int(data[place + 2]) >> 3)
+/// The picture in a PPM file as the engine has it for the app
+func screen(_ picture: URL) -> [UInt8]? {
+    guard let data = try? Data(contentsOf: picture), data.count > VirtualPhone.screenBytes / 4 * 3 else { return nil }
+    let colors = [UInt8](data.suffix(VirtualPhone.screenBytes / 4 * 3))
+    var screen = [UInt8](repeating: 0, count: VirtualPhone.screenBytes)
+    for pixel in 0..<VirtualPhone.screenBytes / 4 {
+        for part in 0..<3 { screen[pixel * 4 + part] = colors[pixel * 3 + part] }
     }
-    return colors.count > 64
+    return screen
 }
 
 /// Runs the engine as DeviceLibrary does.
@@ -35,27 +41,32 @@ func boot(_ run: LightTouchDevices.Run, engine: URL) throws -> (exited: Bool, sa
     send(#"{"execute":"qmp_capabilities"}"#)
     let picture = run.serial.deletingLastPathComponent().appendingPathComponent("picture.ppm")
     let start = Date()
-    var powerdown: Date?
+    var first = VirtualPhone.FirstStart(delay: run.powerdown?.delay ?? 0)
+    func note(_ text: String) { print("boot: \(text) after \(Int(-start.timeIntervalSinceNow)) s") }
     while process.isRunning, -start.timeIntervalSinceNow < run.timeout {
         Thread.sleep(forTimeInterval: 1)
-        if let time = powerdown {
-            if Date() >= time {
-                powerdown = .distantFuture
-                print("boot: turning it off after \(Int(-start.timeIntervalSinceNow)) s")
-                send(#"{"execute":"system_powerdown"}"#)
+        let hadInterface = first.sawInterface
+        switch screen(picture)?.withUnsafeBytes({ first.step($0.baseAddress!) }) ?? first.step(nil) {
+        case .wait: break
+        case .pressHome:
+            note("pressing Home")
+            for isDown in [true, false] {
+                send(#"{"execute":"input-send-event","arguments":{"events":[{"type":"key","data":"#
+                     + #"{"down":\#(isDown),"key":{"type":"qcode","data":"f1"}}}]}}"#)
+                Thread.sleep(forTimeInterval: 0.15)
             }
-        } else if showsInterface(picture) {
-            print("boot: the interface is up after \(Int(-start.timeIntervalSinceNow)) s")
-            powerdown = Date().addingTimeInterval(run.powerdown?.delay ?? 0)
-        } else {
-            send(#"{"execute":"screendump","arguments":{"filename":"\#(picture.path)"}}"#)
+        case .turnOff:
+            note("turning it off")
+            send(#"{"execute":"system_powerdown"}"#)
         }
+        if first.sawInterface, !hadInterface { note("the interface is up") }
+        if !first.sawInterface { send(#"{"execute":"screendump","arguments":{"filename":"\#(picture.path)"}}"#) }
     }
     let exited = !process.isRunning
     print("boot: it ran for \(Int(-start.timeIntervalSinceNow)) s, and \(exited ? "turned itself off" : "has to be stopped")")
     if !exited { process.terminate() }
     process.waitUntilExit()
-    return (exited, powerdown != nil)
+    return (exited, first.sawInterface)
 }
 
 switch command.first {
@@ -72,7 +83,7 @@ case "setup" where command.count == 7:
 case "arguments" where command.count == 6:
     print(try VirtualPhone.arguments(
         base: url(4).appendingPathComponent("base", isDirectory: true),
-        changes: url(4).appendingPathComponent("changes", isDirectory: true), parts: parts(1), serial: url(5),
+        changes: inPlace ? nil : url(4).appendingPathComponent("changes", isDirectory: true), parts: parts(1), serial: url(5),
         work: url(4).appendingPathComponent("start", isDirectory: true)).joined(separator: "\n"))
 default:
     print("See main.swift for the arguments.")

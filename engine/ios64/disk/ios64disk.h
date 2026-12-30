@@ -44,6 +44,10 @@ bool i64_put(i64_disk *disk, const char *path, const void *data, size_t size, ui
 bool i64_put_file(i64_disk *disk, const char *path, const char *source, uint32_t uid, uint32_t gid, uint16_t mode);
 // Removes a file or a whole folder. False when it was not there.
 bool i64_remove(i64_disk *disk, const char *path);
+// Adds the files of a tar archive (ustar, packed with gzip) with their owners and rights. Folders that exist already
+// stay as they are.
+bool i64_unpack(i64_disk *disk, const void *archive, size_t size);
+
 // Writes other bytes into a file's contents
 bool i64_patch(i64_disk *disk, const char *path, uint64_t offset, const void *data, size_t size);
 

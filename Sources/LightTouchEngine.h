@@ -1,5 +1,5 @@
 /*
- * Light Touch's emulator, which is a framework in this app. See EngineLibrary.h.
+ * Light Touch's emulator, which is a framework in this app, or two: see lighttouch_start() and EngineLibrary.h.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -41,7 +41,7 @@ typedef enum {
     LIGHTTOUCH_TOUCH_ENDED = 2,
 } lighttouch_touch_phase;
 
-/* Loads the framework, unless it already is. */
+/* Loads the framework for the 32-bit devices, unless it already is. */
 bool lighttouch_load(char *error_message, size_t error_capacity);
 /* The index-th machine that it emulates, or NULL after the last one. */
 const lighttouch_machine *lighttouch_machine_at(int index);
@@ -53,9 +53,10 @@ bool lighttouch_prepare_authority(const char *path);
 
 /*
  * Starts it with these arguments on a thread of its own, unless a device runs. What the engine prints goes to the
- * file at log.
+ * file at log. 64-bit devices have a framework of their own, IOS64Engine, and everything below is for the one that
+ * has been started last.
  */
-int lighttouch_start(int argc, const char *const *argv, const char *log,
+int lighttouch_start(bool is_64_bit, int argc, const char *const *argv, const char *log,
                      char *error_message, size_t error_capacity);
 /* A qemu_ios_engine_state */
 int lighttouch_state(void);

@@ -1,0 +1,7 @@
+# The last Cydia, which has 64-bit code, and what else only its server has, with their SHA-256 hashes, for
+# make-cydia.py --64-bit. The programs that they use come from Procursus instead, built from their sources (see
+# .github/workflows/build-ios64-tools.yml), as the ones on the server only have 32-bit code.
+debs/apt7-key_0.7.25.3-3_iphoneos-arm.deb 5f96dcc9778aea3d5f0a02a035f14426d257c2ffe328984c8226b48ae03b77ff
+debs/cydia-lproj_1.1.12_iphoneos-arm.deb be77311b214122e5ff7dabd001c96b8cd8a4e479362f3163a557d8dd9b520f31
+debs/cydia_1.1.30_iphoneos-arm.deb f80a5228b2bacbd8e2640d96dc1b15a5cf0db681d2ed976cf53f1f5c64a9b184
+debs/org.thebigboss.repo.icons_1.0.deb 30076cf7179cc1a25a8c33242b4ca6b8b70edf172d16b1368c232b16e4f93e9f

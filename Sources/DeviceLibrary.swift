@@ -210,6 +210,11 @@ final class DeviceLibrary: ObservableObject {
         try manager.createDirectory(at: workFolder, withIntermediateDirectories: true)
         defer { try? LightTouchDevices.remove(workFolder) }
         try excludeFromBackup(folder)
+        if entry.board == VirtualPhone.board {
+            try keepDownloads(of: file == nil ? [entry.id] : [])
+            try checkFreeSpace(for: entry, downloads: file == nil && !manager.fileExists(atPath: download(of: entry.id).path))
+            return try await setUpVirtualPhone(entry, from: file, installsCydia: installsCydia, report: report)
+        }
         let siblingID = LightTouchDevices.siblingID(of: entry)
         try keepDownloads(of: [file == nil ? entry.id : nil, siblingID].compactMap { $0 })
         try checkFreeSpace(for: entry, downloads: file == nil && !manager.fileExists(atPath: download(of: entry.id).path))
@@ -249,6 +254,67 @@ final class DeviceLibrary: ObservableObject {
             throw error
         }
         try? LightTouchDevices.remove(downloadFolder)
+    }
+
+    /// The iPhone 5s needs nothing but Apple's firmware file and what the app has with it.
+    nonisolated private static func setUpVirtualPhone(
+        _ entry: FirmwareEntry, from file: URL?, installsCydia: Bool, report: @escaping @Sendable (String, Double) -> Void
+    ) async throws {
+        let parts = try virtualPhoneParts(installsCydia: installsCydia)
+        let share = 0.5
+        let firmware = try await firmware(entry, from: file) { report($0, $1 * share) }
+        let destination = folder(of: entry.id)
+        try LightTouchDevices.remove(destination)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        do {
+            let work = workFolder.appendingPathComponent("disk", isDirectory: true)
+            try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+            try VirtualPhone.setUp(
+                entry, ipsw: firmware, parts: parts, at: destination.appendingPathComponent("base", isDirectory: true), work: work,
+                progress: { report($0, share + (1 - share) * $1) }, boot: bootVirtualPhone)
+        } catch {
+            try? LightTouchDevices.remove(destination)
+            throw error
+        }
+        try? LightTouchDevices.remove(downloadFolder)
+    }
+
+    nonisolated private static func virtualPhoneParts(installsCydia: Bool = false) throws -> VirtualPhone.Parts {
+        func part(_ name: String) throws -> URL {
+            guard let url = Bundle.main.url(forResource: name, withExtension: nil) else {
+                throw LightTouchDevices.Failure("This build of the app is incomplete. Install it again.")
+            }
+            return url
+        }
+        return try .init(kernel: part("ios64-kernel"), tree: part("ios11-tree.bin"), changes: part("ios11-changes.bin"),
+                         cydia: installsCydia ? part("cydia-64.tar.gz") : nil)
+    }
+
+    /// Runs the iPhone 5s for the first time, until its Lock screen has been there for a while.
+    @Sendable nonisolated private static func bootVirtualPhone(
+        _ run: LightTouchDevices.Run
+    ) throws -> (exited: Bool, sawMarker: Bool) {
+        try start(run.arguments, log: folder.appendingPathComponent("setup.log"), is64Bit: true)
+        let isFinished = { lighttouch_state() == Int32(QEMU_IOS_STATE_FINISHED.rawValue) }
+        let end = Date().addingTimeInterval(run.timeout)
+        let screen = UnsafeMutableRawPointer.allocate(byteCount: VirtualPhone.screenBytes, alignment: 16)
+        defer { screen.deallocate() }
+        var info = qemu_ios_frame_info()
+        var start = VirtualPhone.FirstStart(delay: run.powerdown?.delay ?? 0)
+        while !isFinished(), Date() < end {
+            Thread.sleep(forTimeInterval: 0.5)
+            switch start.step(lighttouch_copy_frame(screen, VirtualPhone.screenBytes, &info) ? UnsafeRawPointer(screen) : nil) {
+            case .wait: break
+            case .pressHome:
+                lighttouch_send_button(QEMU_IOS_BUTTON_HOME, true)
+                Thread.sleep(forTimeInterval: 0.15)
+                lighttouch_send_button(QEMU_IOS_BUTTON_HOME, false)
+            case .turnOff: lighttouch_request_powerdown()
+            }
+        }
+        let exited = isFinished()
+        try stopEngine()
+        return (exited, start.sawInterface)
     }
 
     /// Deletes what was downloaded for anything else.
@@ -391,14 +457,18 @@ final class DeviceLibrary: ObservableObject {
             while !isFinished(), Date() < end { Thread.sleep(forTimeInterval: 0.3) }
         }
         let exited = isFinished()
-        // Nothing may write to the files of the device once this returns.
+        try stopEngine()
+        return (exited, sawStop || powerdown != nil)
+    }
+
+    /// Nothing may write to the files of the device once this returns.
+    nonisolated private static func stopEngine() throws {
         let deadline = Date().addingTimeInterval(30)
-        while !isFinished() {
+        while lighttouch_state() != Int32(QEMU_IOS_STATE_FINISHED.rawValue) {
             lighttouch_request_stop()
             guard Date() < deadline else { throw LightTouchDevices.Failure("The emulator did not stop. Reopen the app.") }
             Thread.sleep(forTimeInterval: 0.2)
         }
-        return (exited, sawStop || powerdown != nil)
     }
 
     // MARK: Starting
@@ -427,11 +497,11 @@ final class DeviceLibrary: ObservableObject {
         return machines
     }
 
-    nonisolated private static func start(_ arguments: [String], log: URL) throws {
+    nonisolated private static func start(_ arguments: [String], log: URL, is64Bit: Bool = false) throws {
         var message = [CChar](repeating: 0, count: 512)
         var pointers: [UnsafePointer<CChar>?] = arguments.map { UnsafePointer(strdup($0)) }
         defer { pointers.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
-        guard lighttouch_start(Int32(arguments.count), &pointers, log.path, &message, message.count) == 0 else {
+        guard lighttouch_start(is64Bit, Int32(arguments.count), &pointers, log.path, &message, message.count) == 0 else {
             throw LightTouchDevices.Failure(String(cString: message))
         }
     }
@@ -442,6 +512,7 @@ final class DeviceLibrary: ObservableObject {
         do {
             try Self.check(board: board)
             guard store.jitAvailable else { throw LightTouchDevices.Failure(store.jitDescription) }
+            if board == VirtualPhone.board { return try startVirtualPhone(id, store: store) }
             let machines = try Self.machines()
             LightTouchDevices.use(machines)
             guard let machine = machines.first(where: { $0.board == board }) else {
@@ -489,6 +560,22 @@ final class DeviceLibrary: ObservableObject {
         } catch {
             message = (id, Self.describe(error))
         }
+    }
+
+    private func startVirtualPhone(_ id: String, store: QEMUFileStore) throws {
+        let folder = Self.folder(of: id)
+        // Unlike the others, it has nothing to look at in there. The start files are as large as the kernel.
+        try LightTouchDevices.remove(Self.workFolder)
+        let arguments = try VirtualPhone.arguments(
+            base: folder.appendingPathComponent("base", isDirectory: true),
+            changes: folder.appendingPathComponent("changes", isDirectory: true),
+            parts: Self.virtualPhoneParts(), serial: Self.console(of: id),
+            work: Self.workFolder.appendingPathComponent("start", isDirectory: true), refreshRate: store.speed.refreshRate)
+        try Self.start(arguments, log: folder.appendingPathComponent("emulator.log"), is64Bit: true)
+        message = nil
+        let engine = LightTouchGuestEngine(panelSize: VirtualPhone.screen, turnsOff: true)
+        engine.startParts()
+        store.show(engine)
     }
 
     /// Finishes what Cydia was asked for on iOS 9, then starts the device.

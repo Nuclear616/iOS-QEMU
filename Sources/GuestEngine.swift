@@ -97,9 +97,12 @@ final class LightTouchGuestEngine: GuestEngine {
     private var power: GuestPower?
     /// The version, if the device has the helper for its files.
     private let helped: (version: String, board: Board)?
+    /// Whether the device turns itself off when it gets stopped, which leaves its disk in order
+    private let turnsOff: Bool
+    private var isStopping = false
 
-    init(panelSize: CGSize, helped: (version: String, board: Board)? = nil) {
-        (self.panelSize, self.helped) = (panelSize, helped)
+    init(panelSize: CGSize, helped: (version: String, board: Board)? = nil, turnsOff: Bool = false) {
+        (self.panelSize, self.helped, self.turnsOff) = (panelSize, helped, turnsOff)
     }
 
     var state: qemu_ios_engine_state { qemu_ios_engine_state(UInt32(lighttouch_state())) }
@@ -136,6 +139,13 @@ final class LightTouchGuestEngine: GuestEngine {
         camera?.stop()
         camera = nil
         power = nil
-        lighttouch_request_stop()
+        guard turnsOff, !isStopping else { return lighttouch_request_stop() }
+        isStopping = true
+        lighttouch_set_paused(false)
+        lighttouch_request_powerdown()
+        // One that has not started yet, or hangs, does not listen. Asking a second time does not wait either.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+            if self?.state == QEMU_IOS_STATE_RUNNING { lighttouch_request_stop() }
+        }
     }
 }

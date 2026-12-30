@@ -14,8 +14,8 @@
 
 enum { ENGINE_STACK_SIZE = 8 * 1024 * 1024 };
 
-/* What the framework exports. */
-static struct {
+/* What the frameworks export. */
+typedef struct {
     int (*main)(int argc, char **argv);
     const lighttouch_machine *(*device_info_at)(int index);
     void (*attach)(void (*callback)(void *), void *context);
@@ -43,39 +43,49 @@ static struct {
     void (*use_code_memory)(void *executable, void *writable, size_t size);
     bool (*prepare_authority)(const char *path);
     void (*set_page_opener)(engine_page_opener opener);
-} engine;
+} engine_functions;
+
+/* Loading either framework puts its functions here first. */
+static engine_functions found;
 
 static const engine_symbol symbols[] = {
-    {"qemu_ios_main", (void **)&engine.main},
-    {"qemu_ios_device_info_at", (void **)&engine.device_info_at},
-    {"qemu_ios_ui_attach", (void **)&engine.attach},
-    {"qemu_ios_ui_ready", (void **)&engine.ready},
-    {"qemu_ios_ui_frame", (void **)&engine.frame},
-    {"qemu_ios_ui_touch", (void **)&engine.touch},
-    {"qemu_ios_ui_touch2", (void **)&engine.touch2},
-    {"qemu_ios_ui_button", (void **)&engine.button},
-    {"qemu_ios_ui_power", (void **)&engine.power},
-    {"qemu_ios_ui_pause", (void **)&engine.pause},
-    {"qemu_ios_ui_resume", (void **)&engine.resume},
-    {"qemu_ios_ui_quit", (void **)&engine.quit},
-    {"qemu_ios_ui_powerdown", (void **)&engine.powerdown},
-    {"qemu_ios_agent_report", (void **)&engine.agent_report},
-    {"qemu_ios_agent_status", (void **)&engine.agent_status},
-    {"qemu_ios_agent_request", (void **)&engine.agent_request},
-    {"qemu_ios_agent_result", (void **)&engine.agent_result},
-    {"qemu_ios_agent_free_result", (void **)&engine.agent_free_result},
-    {"qemu_ios_agent_cancel", (void **)&engine.agent_cancel},
-    {"qemu_ios_audio_capture_start", (void **)&engine.audio_start},
-    {"qemu_ios_audio_capture_read", (void **)&engine.audio_read},
-    {"qemu_ios_camera_wanted", (void **)&engine.camera_wanted},
-    {"qemu_ios_camera_frame", (void **)&engine.camera_frame},
-    {"qemu_ios_use_code_memory", (void **)&engine.use_code_memory},
-    {"guest_tls_prepare", (void **)&engine.prepare_authority},
-    {"qemu_ios_set_page_opener", (void **)&engine.set_page_opener},
+    {"qemu_ios_main", (void **)&found.main},
+    {"qemu_ios_device_info_at", (void **)&found.device_info_at},
+    {"qemu_ios_ui_attach", (void **)&found.attach},
+    {"qemu_ios_ui_ready", (void **)&found.ready},
+    {"qemu_ios_ui_frame", (void **)&found.frame},
+    {"qemu_ios_ui_touch", (void **)&found.touch},
+    {"qemu_ios_ui_touch2", (void **)&found.touch2},
+    {"qemu_ios_ui_button", (void **)&found.button},
+    {"qemu_ios_ui_power", (void **)&found.power},
+    {"qemu_ios_ui_pause", (void **)&found.pause},
+    {"qemu_ios_ui_resume", (void **)&found.resume},
+    {"qemu_ios_ui_quit", (void **)&found.quit},
+    {"qemu_ios_ui_powerdown", (void **)&found.powerdown},
+    {"qemu_ios_agent_report", (void **)&found.agent_report},
+    {"qemu_ios_agent_status", (void **)&found.agent_status},
+    {"qemu_ios_agent_request", (void **)&found.agent_request},
+    {"qemu_ios_agent_result", (void **)&found.agent_result},
+    {"qemu_ios_agent_free_result", (void **)&found.agent_free_result},
+    {"qemu_ios_agent_cancel", (void **)&found.agent_cancel},
+    {"qemu_ios_audio_capture_start", (void **)&found.audio_start},
+    {"qemu_ios_audio_capture_read", (void **)&found.audio_read},
+    {"qemu_ios_camera_wanted", (void **)&found.camera_wanted},
+    {"qemu_ios_camera_frame", (void **)&found.camera_frame},
+    {"qemu_ios_use_code_memory", (void **)&found.use_code_memory},
+    {"guest_tls_prepare", (void **)&found.prepare_authority},
+    {"qemu_ios_set_page_opener", (void **)&found.set_page_opener},
 };
-static engine_library library = {
-    .name = "LightTouchEngine", .symbols = symbols, .symbol_count = sizeof(symbols) / sizeof(symbols[0]),
+/* The one for 64-bit devices comes from the same source, but emulates another processor. */
+enum { ENGINE_32, ENGINE_64, ENGINE_COUNT };
+static engine_library libraries[ENGINE_COUNT] = {
+    {.name = "LightTouchEngine", .symbols = symbols, .symbol_count = sizeof(symbols) / sizeof(symbols[0])},
+    {.name = "IOS64Engine", .symbols = symbols, .symbol_count = sizeof(symbols) / sizeof(symbols[0])},
 };
+/* Neither this nor what it has changes while an engine runs. */
+static engine_functions engines[ENGINE_COUNT];
+static _Atomic(engine_functions *) running = &engines[ENGINE_32];
+#define engine (*atomic_load_explicit(&running, memory_order_relaxed))
 
 static atomic_int engine_state = QEMU_IOS_STATE_IDLE;
 static int engine_argc;
@@ -88,26 +98,38 @@ static pthread_mutex_t library_lock = PTHREAD_MUTEX_INITIALIZER;
 bool lighttouch_load(char *error_message, size_t error_capacity) {
     pthread_mutex_lock(&library_lock);
     /* What has run still knows its machines. */
-    bool result = library.is_loaded || engine_library_load(&library, error_message, error_capacity);
+    engine_library *library = &libraries[ENGINE_32];
+    bool result = library->is_loaded;
+    if (!result && (result = engine_library_load(library, error_message, error_capacity))) {
+        engines[ENGINE_32] = found;
+    }
     pthread_mutex_unlock(&library_lock);
     return result;
 }
 
-/* As lighttouch_load(), but for a start. */
-static bool load_unused(char *error_message, size_t error_capacity) {
+/* As lighttouch_load(), but for a start of either. */
+static bool load_unused(int kind, char *error_message, size_t error_capacity) {
     pthread_mutex_lock(&library_lock);
-    bool result = engine_library_load(&library, error_message, error_capacity);
-    library.is_used = result || library.is_used;
+    engine_library *library = &libraries[kind];
+    bool is_new = !library->is_loaded || library->is_used;
+    bool result = engine_library_load(library, error_message, error_capacity);
+    if (result) {
+        if (is_new) {
+            engines[kind] = found;
+        }
+        library->is_used = true;
+        atomic_store(&running, &engines[kind]);
+    }
     pthread_mutex_unlock(&library_lock);
     return result;
 }
 
 const lighttouch_machine *lighttouch_machine_at(int index) {
-    return lighttouch_load(NULL, 0) ? engine.device_info_at(index) : NULL;
+    return lighttouch_load(NULL, 0) ? engines[ENGINE_32].device_info_at(index) : NULL;
 }
 
 bool lighttouch_prepare_authority(const char *path) {
-    return lighttouch_load(NULL, 0) && engine.prepare_authority(path);
+    return lighttouch_load(NULL, 0) && engines[ENGINE_32].prepare_authority(path);
 }
 
 int lighttouch_state(void) {
@@ -134,7 +156,7 @@ static void *engine_thread(void *unused) {
     return NULL;
 }
 
-int lighttouch_start(int argc, const char *const *argv, const char *log,
+int lighttouch_start(bool is_64_bit, int argc, const char *const *argv, const char *log,
                      char *error_message, size_t error_capacity) {
     if (qemu_ios_jit_check() != QEMU_IOS_JIT_READY) {
         engine_fail(error_message, error_capacity, "Enable JIT for this app, then return here.");
@@ -146,7 +168,7 @@ int lighttouch_start(int argc, const char *const *argv, const char *log,
         return -1;
     }
     int state = atomic_exchange(&engine_state, QEMU_IOS_STATE_STARTING);
-    if (!load_unused(error_message, error_capacity)) {
+    if (!load_unused(is_64_bit ? ENGINE_64 : ENGINE_32, error_message, error_capacity)) {
         atomic_store(&engine_state, state);
         engine_return_code_memory();
         return -1;

@@ -1,6 +1,9 @@
 import FirmwareKit
 import Foundation
 import HostRuntime
+#if canImport(IOS64Disk)
+import IOS64Disk // The app has it in its bridging header.
+#endif
 
 /// The iPhone 5s with a 64-bit iOS. Light Touch has no such device. This is QEMU's own machine, with a kernel made from
 /// Apple's open source (see engine/ios64), and the system from Apple's firmware file on a disk that the app makes of it.
@@ -9,6 +12,7 @@ enum VirtualPhone {
     static let board = "n51ap"
     static let screen = CGSize(width: 640, height: 1136)
     static let scale = 2
+    static let screenBytes = 640 * 1136 * 4
 
     typealias Failure = LightTouchDevices.Failure
 
@@ -19,6 +23,46 @@ enum VirtualPhone {
         /// engine/ios64/ios11/tree.bin and changes.bin
         var tree: URL
         var changes: URL
+        /// Cydia and what it needs, for a new device that shall have it
+        var cydia: URL?
+    }
+
+    /// Follows the first start of iOS by its picture.
+    struct FirstStart {
+        enum Step { case wait, pressHome, turnOff }
+
+        /// How long the Lock screen has to be there before the device is turned off
+        let delay: TimeInterval
+        private(set) var sawInterface = false
+        private var sawLogo = false
+        private var isBlack = false
+        private var next: Date?
+
+        init(delay: TimeInterval) { self.delay = delay }
+
+        /// What to do now. screen is the picture, or nil if it hasn't changed.
+        mutating func step(_ screen: UnsafeRawPointer?) -> Step {
+            if let next, Date() >= next {
+                self.next = sawInterface ? .distantFuture : Date().addingTimeInterval(20)
+                return sawInterface ? .turnOff : .pressHome
+            }
+            guard !sawInterface, let screen else { return .wait }
+            var colors = Set<UInt32>()
+            for place in stride(from: 0, to: screenBytes, by: 4 * 45) {
+                colors.insert(UInt32(littleEndian: screen.load(fromByteOffset: place, as: UInt32.self)) & 0xf8f8f8)
+            }
+            // Apple's logo has far fewer than the Lock screen. The screen is off once iOS has prepared its data.
+            if colors.count > 64 {
+                sawInterface = true
+                next = Date().addingTimeInterval(delay)
+            } else if colors.count > 1 {
+                (sawLogo, isBlack, next) = (true, false, nil)
+            } else if sawLogo, !isBlack {
+                isBlack = true
+                next = Date().addingTimeInterval(8)
+            }
+            return .wait
+        }
     }
 
     private enum File {
@@ -49,6 +93,7 @@ enum VirtualPhone {
         do {
             let disk = try SystemDisk(ipsw: ipsw, member: members.system)
             try prepare(disk, build: entry.build, changes: Data(contentsOf: parts.changes))
+            if let cydia = parts.cydia { try disk.unpack(Data(contentsOf: cydia, options: .alwaysMapped)) }
             progress("Making the disk", 0.02)
             try disk.write(to: base.appendingPathComponent(File.disk), size: diskSize) {
                 progress("Making the disk", 0.02 + 0.68 * $0)
@@ -63,10 +108,11 @@ enum VirtualPhone {
         let result = try boot(.init(arguments: arguments, serial: serial, powerdown: (marker: "\u{0}", delay: 25), timeout: 1200))
         guard result.sawMarker, result.exited else { throw Failure("iOS did not finish its first start.") }
 
-        var lock = DeviceLock()
-        (lock.board, lock.build) = (entry.board, entry.build)
-        (lock.productType, lock.productVersion) = (entry.productType, entry.version)
-        try JSONEncoder().encode(lock).write(to: base.appendingPathComponent(DeviceLock.fileName))
+        let lock = try DeviceLock(json: [
+            "format": 1, "board": entry.board, "build": entry.build, "product_type": entry.productType,
+            "product_version": entry.version, "jailbroken": parts.cydia != nil
+        ])
+        try lock.data().write(to: base.appendingPathComponent(DeviceLock.fileName))
         try FileManager.default.moveItem(at: base, to: destination)
     }
 
@@ -261,6 +307,10 @@ private final class SystemDisk {
         try check(changes.withUnsafeBytes { i64_change_cache(disk, path, $0.baseAddress, $0.count) })
     }
 
+    func unpack(_ archive: Data) throws {
+        try check(archive.withUnsafeBytes { i64_unpack(disk, $0.baseAddress, $0.count) })
+    }
+
     /// Adds values to the settings of the user.
     func setPreferences(_ name: String, _ values: [String: Any]) throws {
         let folder = "private/var/mobile/Library/Preferences", file = "\(folder)/\(name).plist"
@@ -323,40 +373,193 @@ private enum Services {
         var library = library
         var offset = 0, size = 0
         guard library.withUnsafeBytes({ i64_section($0.baseAddress, $0.count, "__xpcd_cache", &offset, &size) }),
-              var list = try PropertyListSerialization.propertyList(
-                from: library.subdata(in: offset..<offset + size), format: nil) as? [String: Any],
-              var services = list["LaunchDaemons"] as? [String: [String: Any]] else {
+              var list = PropertyListEditor(library.subdata(in: offset..<offset + size)),
+              let services = list.value("LaunchDaemons", of: list.top) else {
             throw Failure("The list of iOS's services can't be read.")
         }
-        for (key, var service) in services {
-            guard let label = service["Label"] as? String else { continue }
+        for (path, service) in list.members(of: services) {
+            guard let label = list.value("Label", of: service).flatMap(list.string) else { continue }
             if unusable.contains(label) {
-                services[key] = nil
+                list.remove(path, from: services)
             } else if ["com.apple.SpringBoard", "com.apple.backboardd"].contains(label) {
                 // CoreImage gets no shaders of its own from the emulated graphics.
-                var environment = service["EnvironmentVariables"] as? [String: Any] ?? [:]
-                environment.merge(["CI_USE_SW": "1", "CI_ENABLE_CL_CPU": "1"]) { $1 }
-                service["EnvironmentVariables"] = environment
-                services[key] = service
+                let environment = list.value("EnvironmentVariables", of: service) ?? list.addDictionary()
+                for name in ["CI_USE_SW", "CI_ENABLE_CL_CPU"] { list.set(name, of: environment, to: list.add("1")) }
+                list.set("EnvironmentVariables", of: service, to: environment)
             }
         }
-        list["LaunchDaemons"] = services
-        library.replaceSubrange(offset..<offset + size, with: try filled(VirtualPhone.plist(list), to: size))
+        guard let changed = list.data(filling: size) else { throw Failure("The list of iOS's services has become too long.") }
+        library.replaceSubrange(offset..<offset + size, with: changed)
         guard library.withUnsafeMutableBytes({ i64_sign($0.baseAddress, $0.count) }) else {
             throw Failure("The list of iOS's services can't be signed.")
         }
         return library
     }
+}
 
-    /// Lengthens a binary property list. Its last 32 bytes tell where the table is that comes before them, so the space
-    /// that nothing uses goes in front of that table.
-    private static func filled(_ list: Data, to size: Int) throws -> Data {
-        guard list.count <= size, list.count > 40 else { throw Failure("The list of iOS's services has become too long.") }
-        let table = list.suffix(8).reduce(0) { $0 << 8 | Int($1) }
-        guard table > 8, table < list.count - 32 else { throw Failure("The list of iOS's services is damaged.") }
-        let space = size - list.count
-        var result = list.prefix(table) + Data(count: space) + list.dropFirst(table).dropLast(8)
-        for shift in stride(from: 56, through: 0, by: -8) { result.append(UInt8(truncatingIfNeeded: (table + space) >> shift)) }
-        return Data(result)
+/// Changes a binary property list, and leaves what it doesn't change as it is, down to the bytes of each value.
+struct PropertyListEditor {
+    private enum Object {
+        case value([UInt8])
+        /// An array or a set: its kind, and its members
+        case list(UInt8, [Int])
+        case dictionary([(key: Int, value: Int)])
     }
+
+    private var objects: [Object] = []
+    let top: Int
+
+    init?(_ list: Data) {
+        let bytes = [UInt8](list)
+        func number(_ at: Int, _ size: Int) -> Int? {
+            guard at >= 0, (1...8).contains(size), at + size <= bytes.count else { return nil }
+            return bytes[at..<at + size].reduce(0) { $0 << 8 | UInt64($1) }.nonnegative
+        }
+        let end = bytes.count - 32
+        guard end > 8, bytes.starts(with: Array("bplist00".utf8)),
+              let count = number(end + 8, 8), let top = number(end + 16, 8), let table = number(end + 24, 8),
+              count > 0, count <= end, table <= end, top < count else { return nil }
+        let (offsetSize, referenceSize) = (Int(bytes[end + 6]), Int(bytes[end + 7]))
+        for index in 0..<count {
+            guard let at = number(table + index * offsetSize, offsetSize), at < end else { return nil }
+            let kind = bytes[at] >> 4
+            var length = Int(bytes[at] & 15), start = at + 1
+            if length == 15, kind >= 4 {
+                guard start < end, bytes[start] >> 4 == 1, let long = number(start + 1, 1 << Int(bytes[start] & 15)),
+                      long <= end else { return nil }
+                length = long
+                start += 1 + 1 << Int(bytes[start] & 15)
+            }
+            func references(_ from: Int) -> [Int]? {
+                var found: [Int] = []
+                for index in from..<from + length {
+                    guard let object = number(start + index * referenceSize, referenceSize), object < count else { return nil }
+                    found.append(object)
+                }
+                return found
+            }
+            switch kind {
+            case 0xa, 0xb, 0xc:
+                guard let members = references(0) else { return nil }
+                objects.append(.list(kind, members))
+            case 0xd:
+                guard let keys = references(0), let values = references(length) else { return nil }
+                objects.append(.dictionary(zip(keys, values).map { (key: $0, value: $1) }))
+            default:
+                let size = switch kind {
+                case 0: 0
+                case 1, 2, 3: 1 << length
+                case 6: length * 2
+                case 8: length + 1
+                default: length
+                }
+                guard start + size <= end else { return nil }
+                objects.append(.value(Array(bytes[at..<start + size])))
+            }
+        }
+        self.top = top
+    }
+
+    /// The text of a value, if it is one with only ASCII in it
+    func string(_ object: Int) -> String? {
+        guard case .value(let bytes) = objects[object], bytes[0] >> 4 == 5 else { return nil }
+        var start = 1
+        if bytes[0] & 15 == 15 { start += 1 + 1 << Int(bytes[1] & 15) }
+        return String(decoding: bytes[start...], as: UTF8.self)
+    }
+
+    func members(of dictionary: Int) -> [(name: String, value: Int)] {
+        guard case .dictionary(let members) = objects[dictionary] else { return [] }
+        return members.compactMap { member in string(member.key).map { (name: $0, value: member.value) } }
+    }
+
+    func value(_ name: String, of dictionary: Int) -> Int? {
+        members(of: dictionary).first { $0.name == name }?.value
+    }
+
+    mutating func remove(_ name: String, from dictionary: Int) {
+        guard case .dictionary(let members) = objects[dictionary] else { return }
+        objects[dictionary] = .dictionary(members.filter { string($0.key) != name })
+    }
+
+    mutating func set(_ name: String, of dictionary: Int, to value: Int) {
+        guard case .dictionary(var members) = objects[dictionary] else { return }
+        if let index = members.firstIndex(where: { string($0.key) == name }) {
+            members[index].value = value
+        } else {
+            members.append((key: add(name), value: value))
+        }
+        objects[dictionary] = .dictionary(members)
+    }
+
+    /// Adds a short ASCII text, or finds it.
+    mutating func add(_ text: String) -> Int {
+        let bytes = Self.head(5, text.utf8.count) + Array(text.utf8)
+        for (index, object) in objects.enumerated() {
+            if case .value(bytes) = object { return index }
+        }
+        objects.append(.value(bytes))
+        return objects.count - 1
+    }
+
+    mutating func addDictionary() -> Int {
+        objects.append(.dictionary([]))
+        return objects.count - 1
+    }
+
+    /// The first bytes of a value that has a length
+    private static func head(_ kind: UInt8, _ length: Int) -> [UInt8] {
+        if length < 15 { return [kind << 4 | UInt8(length)] }
+        let size = length < 1 << 8 ? 0 : length < 1 << 16 ? 1 : 2
+        return [kind << 4 | 15, 0x10 | UInt8(size)] + big(length, 1 << size)
+    }
+
+    private static func big(_ number: Int, _ size: Int) -> [UInt8] {
+        (0..<size).reversed().map { UInt8(truncatingIfNeeded: number >> ($0 * 8)) }
+    }
+
+    /// The list with all that is still used, or nil if it needs more than this many bytes
+    func data(filling size: Int) -> Data? {
+        // What a list has in it comes after it, as in Apple's lists.
+        var order = [top], place = [top: 0], next = 0
+        while next < order.count {
+            let inside: [Int] = switch objects[order[next]] {
+            case .value: []
+            case .list(_, let members): members
+            case .dictionary(let members): members.map(\.key) + members.map(\.value)
+            }
+            for object in inside where place[object] == nil {
+                place[object] = order.count
+                order.append(object)
+            }
+            next += 1
+        }
+        let referenceSize = order.count <= 1 << 8 ? 1 : order.count <= 1 << 16 ? 2 : 4
+        func references(_ objects: [Int]) -> [UInt8] { objects.flatMap { Self.big(place[$0] ?? 0, referenceSize) } }
+        var bytes = Array("bplist00".utf8), offsets: [Int] = []
+        for object in order {
+            offsets.append(bytes.count)
+            switch objects[object] {
+            case .value(let value): bytes += value
+            case .list(let kind, let members): bytes += Self.head(kind, members.count) + references(members)
+            case .dictionary(let members):
+                bytes += Self.head(0xd, members.count) + references(members.map(\.key) + members.map(\.value))
+            }
+        }
+        let offsetSize = size < 1 << 16 ? 2 : size < 1 << 24 ? 3 : 4
+        let space = size - bytes.count - offsets.count * offsetSize - 32
+        guard space >= 0 else { return nil }
+        // Nothing points at the space between the last value and the table.
+        let table = bytes.count + space
+        bytes += [UInt8](repeating: 0, count: space)
+        for offset in offsets { bytes += Self.big(offset, offsetSize) }
+        bytes += [0, 0, 0, 0, 0, 0, UInt8(offsetSize), UInt8(referenceSize)]
+        bytes += Self.big(order.count, 8) + Self.big(0, 8) + Self.big(table, 8)
+        return Data(bytes)
+    }
+}
+
+private extension UInt64 {
+    /// As a number for a place, or nil if it is too large for one
+    var nonnegative: Int? { Int(exactly: self) }
 }

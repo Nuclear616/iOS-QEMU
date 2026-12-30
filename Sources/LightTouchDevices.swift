@@ -59,18 +59,20 @@ enum LightTouchDevices {
 
     /// Whether the device has to run once while it is being set up, to create the keys for its data.
     static func startsDuringSetup(_ entry: FirmwareEntry) -> Bool {
-        FirmwareEntry.dataProtection(version: entry.version)
+        entry.board == VirtualPhone.board || FirmwareEntry.dataProtection(version: entry.version)
     }
 
     /// Whether there is a Cydia for this version. The converter has the iPhone 5's for iOS 8 and 9. iOS 10 only loads
-    /// libraries that Apple has signed.
+    /// libraries that Apple has signed. VirtualPhone has its own.
     static func canInstallCydia(_ entry: FirmwareEntry) -> Bool {
-        !encryptsData(entry.board) || isPhone5(entry.board) && (8...9).contains(Int(entry.version.prefix { $0 != "." }) ?? 0)
+        !encryptsData(entry.board) || isPhone5(entry.board) && (8...9).contains(major(entry))
     }
+
+    private static func major(_ entry: FirmwareEntry) -> Int { Int(entry.version.prefix { $0 != "." }) ?? 0 }
 
     /// Whether the setup assistant of this version can be shown. It can be completed without Apple's servers.
     static func hasSetupAssistant(_ entry: FirmwareEntry) -> Bool {
-        (Int(entry.version.prefix { $0 != "." }) ?? 0) >= 5
+        major(entry) >= 5
     }
 
     private static func isPhone5(_ board: String?) -> Bool { board == "n42ap" }
