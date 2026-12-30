@@ -2,6 +2,9 @@
 # Build the engine of LightTouch (samhenrigold/qemu-ios, GPL-2.0-or-later) as a framework for the app.
 # Usage: engine/lighttouch/build.sh <qemu-source-directory> <utm-source-directory> <angle-directory> <output-directory>
 #
+# It makes two of them: LightTouchEngine for the 32-bit devices, and IOS64Engine for the 64-bit iPhone, which has some
+# more changes (engine/ios64/engine-patches). The first one stays as it is without these.
+#
 # It is a library of its own, because it and the app's first engine are both QEMU and cannot be linked into one
 # program, and because the app loads another copy of it for each device that it starts.
 set -euo pipefail
@@ -12,7 +15,6 @@ UTM_SOURCE="$(cd "${2:?Pass the checked-out UTM source directory}" && pwd)"
 ANGLE="$(cd "${3:?Pass what .github/scripts/build-angle.sh made}" && pwd)"
 mkdir -p "${4:?Pass an output directory}"
 OUTPUT="$(cd "$4" && pwd)"
-NAME=LightTouchEngine
 MINIMUM=17.0
 JOBS="${NCPU:-4}"
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
@@ -56,18 +58,29 @@ mkdir -p "$PREFIX"
   make install
 )
 
-# ---- The engine ----
-for patch in "$HERE"/patches/*.patch; do
-  echo "Applying $(basename "$patch")"
-  patch -d "$QEMU_SOURCE" -p1 --forward --fuzz=0 < "$patch"
-done
+# ---- The engines ----
+apply() {
+  local source="$1" patch; shift
+  for patch in "$@"; do
+    echo "Applying $(basename "$patch")"
+    patch -d "$source" -p1 --forward --fuzz=0 < "$patch"
+  done
+}
+apply "$QEMU_SOURCE" "$HERE"/patches/*.patch
+QEMU_SOURCE_64="$QEMU_SOURCE-64"
+rm -rf "$QEMU_SOURCE_64"
+cp -R "$QEMU_SOURCE" "$QEMU_SOURCE_64"
+apply "$QEMU_SOURCE_64" "$HERE"/../ios64/engine-patches/*.patch
 
 export PKG_CONFIG="$DEPS/host/bin/pkg-config"
 export PKG_CONFIG_PATH=
 export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig:$DEPS/lib/pkgconfig"
 export PKG_CONFIG_ALLOW_CROSS=1
 
-BUILD="$QEMU_SOURCE/build"
+# build_engine <source> <name> <arm or aarch64> <name of the list of devices>
+build_engine() {
+local QEMU_SOURCE="$1" NAME="$2" CPU="$3" DEVICES="$4"
+local BUILD="$QEMU_SOURCE/build"
 rm -rf "$BUILD"
 mkdir -p "$BUILD"
 cd "$BUILD"
@@ -77,8 +90,8 @@ cd "$BUILD"
   --cross-prefix= \
   --cc="clang $TARGET" --cxx="clang++ $TARGET" --objcc="clang $TARGET" \
   --cpu=aarch64 \
-  --target-list=arm-softmmu \
-  --without-default-devices --with-devices-arm=lighttouch \
+  --target-list=$CPU-softmmu \
+  --without-default-devices --with-devices-$CPU=$DEVICES \
   --without-default-features \
   --enable-system --enable-tcg --enable-pixman --enable-slirp --enable-nettle --enable-fdt=internal \
   --with-coroutine=ucontext \
@@ -86,13 +99,13 @@ cd "$BUILD"
   -Dltm_opengles=disabled -Dltm_angle_only=true -Dltm_angle_prefix="$ANGLE" \
   --extra-cflags="-include sys/mount.h -I$DEPS/include" \
   --extra-ldflags="-L$DEPS/lib -lucontext -lcrypto"
-ninja -j"$JOBS" qemu-system-arm-unsigned
+ninja -j"$JOBS" "qemu-system-$CPU-unsigned"
 
 # LightTouch makes its library from QEMU's own link step. Do the same for iOS.
-RELINK="$BUILD/make-framework.sh"
-python3 - "$QEMU_SOURCE/contrib/macos-app/make-dylib-macos.sh" "$RELINK" "$QEMU_SOURCE" "$NAME" <<'PY'
+local RELINK="$BUILD/make-framework.sh"
+python3 - "$QEMU_SOURCE/contrib/macos-app/make-dylib-macos.sh" "$RELINK" "$QEMU_SOURCE" "$NAME" "$CPU" <<'PY'
 import pathlib, sys
-source, target, qemu, name = sys.argv[1:]
+source, target, qemu, name, cpu = sys.argv[1:]
 text = pathlib.Path(source).read_text()
 for old, new in (
     ('SRC="$(cd "$(dirname "$0")/../.." && pwd)"', f'SRC="{qemu}"'),
@@ -106,9 +119,14 @@ for old, new in (
     if text.count(old) != 1:
         sys.exit(f"make-dylib-macos.sh has changed: {old!r}")
     text = text.replace(old, new)
+text = text.replace("qemu-system-arm", f"qemu-system-{cpu}")
 pathlib.Path(target).write_text(text)
 PY
 bash "$RELINK" "$BUILD"
 
 bash "$HERE/../make-framework.sh" "$BUILD/$NAME" "$MINIMUM" "$OUTPUT"
+}
+
+(build_engine "$QEMU_SOURCE" LightTouchEngine arm lighttouch)
+(build_engine "$QEMU_SOURCE_64" IOS64Engine aarch64 ios64)
 cp "$QEMU_SOURCE/COPYING" "$OUTPUT/COPYING.LightTouchEngine"

@@ -1,0 +1,87 @@
+From: iOS QEMU
+Subject: ios-app: QEMU's virt machine, for 64-bit iOS
+
+The app's interface to the engine presses the buttons of a virt machine on its
+keyboard (F1 is Home, F2 to F4 are power and the volume) and looks at its
+display 60 times a second. ios64.mak has the devices of the app's 64-bit
+engine: those of LightTouch, which this interface is linked with, and a virt
+machine with what the kernel in engine/ios64/kernel-patches drives. Without any
+CXL device the virt machine still wants one more function of it.
+
+--- a/configs/devices/aarch64-softmmu/ios64.mak
++++ b/configs/devices/aarch64-softmmu/ios64.mak
+@@ -0,0 +1,19 @@
++# The devices of LightTouch, and QEMU's own machine for 64-bit iOS.
++CONFIG_IPOD_TOUCH_1G=y
++CONFIG_IPOD_TOUCH_2G=y
++CONFIG_IPAD1=y
++CONFIG_USB_HID=y
++CONFIG_SSI=y
++CONFIG_FRAMEBUFFER=y
++CONFIG_PL080=y
++CONFIG_I2C=y
++CONFIG_UNIMP=y
++CONFIG_OR_IRQ=y
++CONFIG_SPLIT_IRQ=y
++CONFIG_PFLASH_CFI02=y
++CONFIG_USB_OHCI_SYSBUS=y
++CONFIG_ARM_VIRT=y
++CONFIG_VIRTIO_BLK=y
++CONFIG_VIRTIO_NET=y
++CONFIG_VIRTIO_INPUT=y
++CONFIG_GENERIC_LOADER=y
+--- a/contrib/ios-app/qemu-ios-ui.c
++++ b/contrib/ios-app/qemu-ios-ui.c
+@@ -75,6 +75,7 @@
+ static int ios_is_ipad1;
+ static int ios_is_a6;            /* the iPhone 5 (s5l8950): its own PMU and buttons */
+ static int ios_dsi_panel;       /* the panel is powered over DSI: the iPad's and the S5L8920 boards' */
++static int ios_is_virt;         /* QEMU's own machine, with a 64-bit iOS */
+ 
+ static struct {
+     DisplayChangeListener dcl;
+@@ -466,6 +467,7 @@
+                                                 MACHINE_TYPE_NAME("iPhone-5")) != NULL);
+     qatomic_set(&ios_dsi_panel, qatomic_read(&ios_is_ipad1) || qatomic_read(&ios_is_a6) ||
+                 object_dynamic_cast(qdev_get_machine(), "s5l8920-machine") != NULL);
++    qatomic_set(&ios_is_virt, object_dynamic_cast(qdev_get_machine(), "virt-machine") != NULL);
+     for (i = 0; i < INPUT_EVENT_SLOTS_MAX; i++) {
+         ios.slots[i].tracking_id = -1;
+     }
+@@ -473,6 +475,10 @@
+     ios.dcl.con = ios.con;
+     ios.publish_bh = qemu_bh_new(ios_publish_bh, NULL);
+     register_displaychangelistener(&ios.dcl);
++    if (ios_is_virt) {
++        /* Its display has no frames of its own and is looked at in this interval, 30 ms if not said otherwise. */
++        update_displaychangelistener(&ios.dcl, 1000 / 60);
++    }
+     ios.attached = true;
+     qemu_register_reset(ios_sequence_reset, NULL);
+     qatomic_set(&ios_vm_alive, 1);
+@@ -740,6 +746,13 @@
+ 
+ static void ios_press(IPodTouchButton button, bool down)
+ {
++    if (ios_is_virt) {
++        /* The guest's kernel has its buttons on the first function keys of the keyboard. */
++        qemu_input_event_send_key_qcode(NULL, button == IPOD_TOUCH_BUTTON_HOME ? Q_KEY_CODE_F1 :
++                                              button == IPOD_TOUCH_BUTTON_POWER ? Q_KEY_CODE_F2 :
++                                              button == IPOD_TOUCH_BUTTON_VOLDOWN ? Q_KEY_CODE_F3 : Q_KEY_CODE_F4, down);
++        return;
++    }
+     /* Each is a no-op unless its machine is the one running. */
+     ipod_touch_press_button(button, down);
+     ipad1_press_button(button, down);
+--- a/hw/cxl/cxl-host-stubs.c
++++ b/hw/cxl/cxl-host-stubs.c
+@@ -17,4 +17,9 @@
+ };
+ void cxl_fmws_update_mmio(void) {};
+ 
++GSList *cxl_fmws_get_all_sorted(void)
++{
++    return NULL;
++}
++
+ const MemoryRegionOps cfmws_ops;
