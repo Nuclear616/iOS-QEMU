@@ -63,6 +63,8 @@ STAND_INS = {
 }
 # Tools of which the server has a higher version, but only with 32-bit code
 KEPT_64 = ("ldid",)
+# Tools that need something of newer versions of iOS, and don't start on iOS 11
+TOO_NEW_64 = ("usr/bin/w", "usr/bin/fs_usage")
 DATABASE = "var/lib/dpkg/"
 DATABASE_64 = "Library/dpkg/"  # var/lib/dpkg is a link to it
 AUTO_INSTALL = "var/root/Media/Cydia/AutoInstall/"
@@ -364,13 +366,35 @@ def version_1(directory, output_path):
     finish(output, output_path)
 
 
+def imports(program):
+    """What a 64-bit program wants from the system's libraries."""
+    names = set()
+    if program[:4] != b"\xcf\xfa\xed\xfe":
+        return names
+    position = 32
+    for _ in range(struct.unpack_from("<I", program, 16)[0]):
+        command, size = struct.unpack_from("<II", program, position)
+        if command == 2: # LC_SYMTAB
+            symbols, count, strings = struct.unpack_from("<III", program, position + 8)
+            for i in range(count):
+                name, kind = struct.unpack_from("<IB", program, symbols + 16 * i)
+                if kind & 0xef == 1: # external and undefined
+                    names.add(program[strings + name:program.index(b"\0", strings + name)])
+        position += size
+    return names
+
+
 def tools_64(directory):
     """The packages of base tools, in the names that the workflow which builds them gave them."""
     files = sorted(name for name in os.listdir(directory) if name.endswith(".deb"))
     for package in TOOLS_64:
         name, = [name for name in files if name.split("_")[0] == package]
         with open(os.path.join(directory, name), "rb") as file:
-            yield name, file.read()
+            contents = file.read()
+        for member in (data := open_package(contents)[1]):
+            # iOS 11 doesn't have this function: such a program crashes, at the latest when it wants to use it.
+            assert not member.isfile() or b"_strchrnul" not in imports(data.extractfile(member).read()), member.name
+        yield name, contents
 
 
 def version_64(directory, tools, output_path):
@@ -399,7 +423,7 @@ def version_64(directory, tools, output_path):
                 "setnsfpn": b"exit 0"}
     folder = "usr/libexec/cydia/"
     pack([*listed(directory, LIST_64), *tools_64(tools)], output, more_status=stand_ins,
-         without={folder + name for name in replaced}, kept=KEPT_64)
+         without={folder + name for name in replaced}.union(TOO_NEW_64), kept=KEPT_64)
     for name, command in replaced.items():
         output.add_file(folder + name, b"#!/bin/bash\n" + command + b"\n", 0o755)
     output.add_link("bin/sh", "bash")
