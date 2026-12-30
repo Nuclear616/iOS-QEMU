@@ -60,6 +60,10 @@ static i64_node *kid(const i64_node *f, const char *name, size_t length, uint32_
     return NULL;
 }
 
+#ifndef READABLE
+#define READABLE (1ull << 30) // to read into memory
+#endif
+
 static i64_node *file_of(i64_node *n) { return n && n->link ? n->link : n; }
 
 // The folder a path lies in, and where its last part starts
@@ -195,7 +199,7 @@ bad:
 
 void *i64_read(i64_disk *d, const char *path, size_t *size) {
     i64_node *n = file_of(i64_find(d, path));
-    if (!n || S_ISDIR(n->mode) || n->size > 1u << 30) { i64_fail(d, "%s can't be read", path); return NULL; }
+    if (!n || S_ISDIR(n->mode) || n->size > READABLE) { i64_fail(d, "%s can't be read", path); return NULL; }
     uint8_t *o = NULL;
     size_t k = (size_t)n->size;
     if (n->packing) o = i64_decompress(d->image, n);

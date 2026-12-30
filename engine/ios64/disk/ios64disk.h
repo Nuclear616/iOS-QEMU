@@ -13,6 +13,9 @@ extern "C" {
 
 typedef struct i64_disk i64_disk;
 
+// Where a file lies in a ZIP archive. False unless it is in there without compression, as the system image in a firmware.
+bool i64_stored_member(const char *archive, const char *name, uint64_t *offset, uint64_t *length);
+
 // Reads the folders of the disk image that lies in `path` at `offset` (length 0: up to the end of the file).
 // NULL on failure, with the reason in `error`.
 i64_disk *i64_open(const char *path, uint64_t offset, uint64_t length, char *error, size_t error_size);
@@ -43,6 +46,15 @@ bool i64_put_file(i64_disk *disk, const char *path, const char *source, uint32_t
 bool i64_remove(i64_disk *disk, const char *path);
 // Writes other bytes into a file's contents
 bool i64_patch(i64_disk *disk, const char *path, uint64_t offset, const void *data, size_t size);
+
+// Makes changes to the shared cache of the system's libraries, and to the hashes in its signature. The list of changes
+// comes from ../ios11/make-changes.py and says which version of the cache it is for.
+bool i64_change_cache(i64_disk *disk, const char *path, const void *changes, size_t size);
+
+// Where a section of a Mach-O file is in the file
+bool i64_section(const void *file, size_t size, const char *name, size_t *offset, size_t *length);
+// Calculates the hashes in a Mach-O file's signature again, after changes to the file
+bool i64_sign(void *file, size_t size);
 
 typedef struct {
     uint64_t files, folders, bytes, decompressed;

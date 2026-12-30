@@ -9,3 +9,5 @@ upstream-lighttouchmac/
 upstream-stikjit/
 engine/lighttouch/test/.build/
 engine/lighttouch/test/Package.resolved
+engine/ios64/test/.build/
+engine/ios64/test/Package.resolved

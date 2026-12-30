@@ -220,3 +220,50 @@ void i64_image_close(i64_image *im) {
     for (int i = 0; i < SLOTS; i++) free(im->slot[i].data);
     free(im->packed); free(im->chunks); free(im);
 }
+
+// ---- Where a file lies in a ZIP archive ----
+
+static bool at_end(int fd, uint64_t size, uint8_t *b, size_t n) { return size >= n && pread(fd, b, n, (off_t)(size - n)) == (ssize_t)n; }
+
+bool i64_stored_member(const char *archive, const char *name, uint64_t *offset, uint64_t *length) {
+    int fd = open(archive, O_RDONLY | O_CLOEXEC);
+    struct stat st;
+    enum { TAIL = 65536 + 22 + 20 };
+    uint8_t *b = malloc(TAIL), *list = NULL, h[56];
+    bool found = false;
+    if (fd < 0 || !b || fstat(fd, &st)) goto end;
+    uint64_t size = (uint64_t)st.st_size, at, bytes;
+    size_t n = size < TAIL ? (size_t)size : TAIL, p;
+    if (n < 22 || !at_end(fd, size, b, n)) goto end;
+    for (p = n - 22; memcmp(b + p, "PK\5\6", 4); p--) if (!p) goto end;
+    bytes = le32(b + p + 12); at = le32(b + p + 16);
+    if (p >= 20 && !memcmp(b + p - 20, "PK\6\7", 4)) { // the larger numbers of ZIP64
+        if (pread(fd, h, 56, (off_t)le64(b + p - 12)) != 56 || memcmp(h, "PK\6\6", 4)) goto end;
+        bytes = le64(h + 40); at = le64(h + 48);
+    }
+    if (bytes > 1 << 28 || at > size || bytes > size - at || !(list = malloc((size_t)bytes + 1)) || pread(fd, list, (size_t)bytes, (off_t)at) != (ssize_t)bytes) goto end;
+    for (size_t e = 0; e + 46 <= bytes && !memcmp(list + e, "PK\1\2", 4);) {
+        const uint8_t *q = list + e;
+        size_t names = le16(q + 28), extra = le16(q + 30);
+        uint64_t packed = le32(q + 20), whole = le32(q + 24), local = le32(q + 42);
+        if (e + 46 + names + extra > bytes) goto end;
+        for (const uint8_t *x = q + 46 + names, *stop = x + extra; stop - x >= 4; x += 4 + le16(x + 2)) {
+            const uint8_t *v = x + 4, *last = v + le16(x + 2);
+            if (last > stop) goto end;
+            if (le16(x) != 1) continue;
+            uint64_t *fields[] = { &whole, &packed, &local };
+            for (int i = 0; i < 3; i++) if (*fields[i] == 0xffffffff && last - v >= 8) { *fields[i] = le64(v); v += 8; }
+        }
+        if (names == strlen(name) && !memcmp(q + 46, name, names)) {
+            if (le16(q + 10) || packed != whole || pread(fd, h, 30, (off_t)local) != 30 || memcmp(h, "PK\3\4", 4)) goto end;
+            *offset = local + 30 + le16(h + 26) + le16(h + 28); *length = whole;
+            found = *offset <= size && whole <= size - *offset;
+            goto end;
+        }
+        e += 46 + names + extra + le16(q + 32);
+    }
+end:
+    free(b); free(list);
+    if (fd >= 0) close(fd);
+    return found;
+}
