@@ -1,6 +1,7 @@
 // The tree of files in memory, and what can be changed in it before it is written
 #include "internal.h"
 #include "ios64disk.h"
+#include "libzbitmap.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -84,19 +85,28 @@ i64_node *i64_find(i64_disk *d, const char *path) {
     return f ? *last ? kid(f, last, strlen(last), NULL) : f : NULL;
 }
 
+static i64_node *read_image(i64_disk *d, const char *path, uint64_t offset, uint64_t length, const char **why) {
+    if (d->image_count == I64_IMAGES) { *why = "there are too many images"; return NULL; }
+    i64_image *image = i64_image_open(path, offset, length, why);
+    i64_node *root = image ? i64_apfs_load(image, why) : NULL;
+    if (root) d->images[d->image_count++] = image;
+    else i64_image_close(image);
+    return root;
+}
+
 i64_disk *i64_open(const char *path, uint64_t offset, uint64_t length, char *error, size_t size) {
     i64_disk *d = calloc(1, sizeof *d);
     const char *why = "out of memory";
-    if (d && (d->image = i64_image_open(path, offset, length, &why)) && i64_apfs_load(d)) return d;
-    if (error && size) snprintf(error, size, "%s", d && d->error[0] ? d->error : why);
-    if (d) { i64_image_close(d->image); free(d); }
+    if (d && (d->root = read_image(d, path, offset, length, &why))) return d;
+    if (error && size) snprintf(error, size, "%s", why);
+    free(d);
     return NULL;
 }
 
 void i64_close(i64_disk *d) {
     if (!d) return;
     i64_node_free(d->root);
-    i64_image_close(d->image);
+    for (int i = 0; i < d->image_count; i++) i64_image_close(d->images[i]);
     free(d);
 }
 
@@ -135,12 +145,12 @@ bool i64_extents_read(i64_image *im, const i64_extent *e, uint32_t count, uint64
     return !size;
 }
 
-// The pieces of 64 KB in which decmpfs stores a file. Kinds: 3 and 4 zlib, 7 and 8 LZVN, 11 and 12 LZFSE; the
-// odd ones are in the attribute itself, the even ones in the resource fork.
-static bool piece(uint8_t packing, const uint8_t *from, size_t size, uint8_t *to, size_t wanted) {
-    int kind = (packing - 3) / 4;
+// The pieces of 64 KB in which decmpfs stores a file. Kinds: 3 and 4 zlib, 7 and 8 LZVN, 9 and 10 not
+// compressed, 11 and 12 LZFSE, 13 and 14 LZBITMAP; the odd ones are in the attribute itself, the even ones in the
+// resource fork.
+static bool piece(int kind, const uint8_t *from, size_t size, uint8_t *to, size_t wanted) {
     if (!size) return !wanted;
-    if (kind == 0 ? (from[0] & 15) == 15 : kind == 1 ? from[0] == 6 : from[0] == 0xff) {
+    if (kind == 4 || (kind == 0 ? (from[0] & 15) == 15 : kind == 1 ? from[0] == 6 : from[0] == 0xff)) {
         if (size - 1 < wanted) return false;
         memcpy(to, from + 1, wanted);
         return true;
@@ -149,7 +159,8 @@ static bool piece(uint8_t packing, const uint8_t *from, size_t size, uint8_t *to
     uint8_t *room = malloc(65537), *framed = NULL;
     if (!room) return false;
     size_t got = 0;
-    if (kind == 2) got = i64_unpack_lzfse(room, 65537, from, size);
+    if (kind == 3) got = zbm_decompress(room, 65537, from, size, &got) ? 0 : got;
+    else if (kind == 2) got = i64_unpack_lzfse(room, 65537, from, size);
     else if ((framed = malloc(size + 16))) { // an LZFSE stream with one block of LZVN
         uint32_t h[3] = { 0x6e787662, (uint32_t)wanted, (uint32_t)size };
         for (int i = 0; i < 12; i++) framed[i] = (uint8_t)(h[i / 4] >> 8 * (i % 4));
@@ -161,8 +172,16 @@ static bool piece(uint8_t packing, const uint8_t *from, size_t size, uint8_t *to
     return got == wanted;
 }
 
-uint8_t *i64_decompress(i64_image *im, const i64_node *n) {
-    if (n->size > 1u << 30 || (n->packing != 1 && (n->packing < 3 || n->packing > 12 || ((n->packing - 3) & 3) > 1))) return NULL;
+// What piece() shall do for this file: 0 to 4, -1 for an unknown kind
+static int kind_of(const i64_node *n) {
+    if (n->packing == 13 || n->packing == 14) return 3;
+    if (n->packing == 9 || n->packing == 10) return 4;
+    return n->packing < 3 || n->packing > 12 || ((n->packing - 3) & 3) > 1 ? -1 : (n->packing - 3) / 4;
+}
+
+uint8_t *i64_decompress(const i64_node *n) {
+    int kind = kind_of(n);
+    if (n->size > 1u << 30 || (n->packing != 1 && kind < 0)) return NULL;
     uint8_t *o = malloc((size_t)n->size + 1), *fork = NULL;
     size_t size = (size_t)n->size, count = (size + 65535) / 65536, length = 0;
     if (!o) return NULL;
@@ -172,11 +191,11 @@ uint8_t *i64_decompress(i64_image *im, const i64_node *n) {
         return o;
     }
     if (n->packing & 1) {
-        if (!piece(n->packing, n->packed + 16, n->packed_size - 16, o, size)) goto bad;
+        if (!piece(kind, n->packed + 16, n->packed_size - 16, o, size)) goto bad;
         return o;
     }
     for (uint32_t i = 0; i < n->extent_count; i++) if (n->extents[i].logical + n->extents[i].bytes > length) length = (size_t)(n->extents[i].logical + n->extents[i].bytes);
-    if (length < 1024 || length > (size_t)1 << 30 || !(fork = malloc(length)) || !i64_extents_read(im, n->extents, n->extent_count, 0, fork, length)) goto bad;
+    if (length < 1024 || length > (size_t)1 << 30 || !(fork = malloc(length)) || !i64_extents_read(n->image, n->extents, n->extent_count, 0, fork, length)) goto bad;
     size_t base = 0, places;
     if (n->packing == 4) {
         base = (size_t)be32(fork) + 4;
@@ -188,7 +207,7 @@ uint8_t *i64_decompress(i64_image *im, const i64_node *n) {
     for (size_t i = 0; i < count; i++) {
         size_t at = base + le32(fork + places + each * i), k = n->packing == 4 ? le32(fork + places + 8 * i + 4) : base + le32(fork + places + 4 * i + 4) - at;
         size_t wanted = i + 1 < count ? 65536 : size - 65536 * i;
-        if (at > length || k > length - at || !piece(n->packing, fork + at, k, o + 65536 * i, wanted)) goto bad;
+        if (at > length || k > length - at || !piece(kind, fork + at, k, o + 65536 * i, wanted)) goto bad;
     }
     free(fork);
     return o;
@@ -202,7 +221,7 @@ void *i64_read(i64_disk *d, const char *path, size_t *size) {
     if (!n || S_ISDIR(n->mode) || n->size > READABLE) { i64_fail(d, "%s can't be read", path); return NULL; }
     uint8_t *o = NULL;
     size_t k = (size_t)n->size;
-    if (n->packing) o = i64_decompress(d->image, n);
+    if (n->packing) o = i64_decompress(n);
     else if ((o = malloc(k + 1))) {
         bool ok = true;
         if (n->data) memcpy(o, n->data, k);
@@ -212,7 +231,7 @@ void *i64_read(i64_disk *d, const char *path, size_t *size) {
             for (ssize_t r; fd >= 0 && at < k && (r = read(fd, o + at, k - at)) > 0; ) at += (size_t)r;
             if (fd >= 0) close(fd);
             ok = at == k;
-        } else ok = !k || i64_extents_read(d->image, n->extents, n->extent_count, 0, o, k);
+        } else ok = !k || i64_extents_read(n->image, n->extents, n->extent_count, 0, o, k);
         if (!ok) { free(o); o = NULL; }
     }
     if (!o) { i64_fail(d, "%s can't be read", path); return NULL; }
@@ -294,5 +313,81 @@ bool i64_patch(i64_disk *d, const char *path, uint64_t offset, const void *data,
     if (!(p[n->patch_count].data = malloc(size + 1))) return i64_fail(d, "out of memory");
     memcpy(p[n->patch_count].data, data, size);
     p[n->patch_count].at = offset; p[n->patch_count++].size = size;
+    return true;
+}
+
+bool i64_attach(i64_disk *d, const char *path, uint64_t offset, uint64_t length, const char *at) {
+    const char *last, *why = "out of memory";
+    i64_node *f = folder_of(d, at, &last);
+    if (!f || !*last || kid(f, last, strlen(last), NULL)) return i64_fail(d, "%s has no place", at);
+    i64_node *n = read_image(d, path, offset, length, &why);
+    if (!n) return i64_fail(d, "%s", why);
+    free(n->name);
+    if (!(n->name = strdup(last)) || !i64_node_add(f, n)) { i64_node_free(n); return i64_fail(d, "out of memory"); }
+    return true;
+}
+
+void i64_consume(i64_disk *d) { d->consumes = true; }
+
+// Gives a file one more name. Links are copied, as they have only one.
+static bool name_again(i64_node *f, const char *name, i64_node *n) {
+    i64_node *x = i64_node_new(name, n->mode);
+    if (!x) return false;
+    if (S_ISLNK(n->mode)) {
+        if (n->link) n = n->link;
+        x->uid = n->uid; x->gid = n->gid; x->mtime = n->mtime; x->size = n->size; x->names = 1;
+        if (!(x->data = malloc((size_t)n->size + 1))) { i64_node_free(x); return false; }
+        memcpy(x->data, n->data, (size_t)n->size); x->data[n->size] = 0;
+        return i64_node_add(f, x);
+    }
+    if (!n->link) { // its first name becomes one of several
+        i64_node *file = malloc(sizeof *file), first = { .name = n->name, .mode = n->mode, .link = file };
+        if (!file) { i64_node_free(x); return false; }
+        *file = *n; file->name = NULL; file->names = 1;
+        *n = first;
+    }
+    if (!i64_node_add(f, x)) { i64_node_free(x); return false; }
+    x->link = n->link; x->link->names++;
+    return true;
+}
+
+static bool has_files(const i64_node *f) {
+    for (uint32_t i = 0; i < f->kid_count; i++) if (!S_ISDIR(f->kids[i]->mode) || has_files(f->kids[i])) return true;
+    return false;
+}
+
+static bool name_all(i64_node *from, i64_node *to) {
+    for (uint32_t i = 0; i < from->kid_count; i++) {
+        i64_node *n = from->kids[i], *there = kid(to, n->name, strlen(n->name), NULL);
+        if (!S_ISDIR(n->mode)) { if (!there && !name_again(to, n->name, n)) return false; continue; }
+        if (there ? !S_ISDIR(there->mode) : !has_files(n)) continue;
+        if (!there) {
+            if (!(there = i64_node_new(n->name, n->mode)) || !i64_node_add(to, there)) { i64_node_free(there); return false; }
+            there->uid = n->uid; there->gid = n->gid; there->mtime = n->mtime; there->names = 1;
+        }
+        if (!name_all(n, there)) return false;
+    }
+    return true;
+}
+
+bool i64_name_again(i64_disk *d, const char *from, const char *to) {
+    i64_node *a = i64_find(d, from), *b = i64_find(d, to);
+    if (!a || !b || !S_ISDIR(a->mode) || !S_ISDIR(b->mode)) return i64_fail(d, "%s has no folder %s", from, to);
+    return name_all(a, b) || i64_fail(d, "out of memory");
+}
+
+bool i64_move(i64_disk *d, const char *from, const char *to) {
+    const char *last, *name;
+    uint32_t at;
+    i64_node *f = folder_of(d, from, &last), *n = f && *last ? kid(f, last, strlen(last), &at) : NULL, *t = folder_of(d, to, &name);
+    if (!n) return i64_fail(d, "%s isn't there", from);
+    size_t length = strlen(from);
+    if (!strncmp(from, to, length) && (!to[length] || to[length] == '/')) return i64_fail(d, "%s can't go into itself", from);
+    if (!t || !*name || kid(t, name, strlen(name), NULL)) return i64_fail(d, "%s has no place", to);
+    char *renamed = strdup(name);
+    if (!renamed || !i64_node_add(t, n)) { free(renamed); return i64_fail(d, "out of memory"); }
+    if (t == f) for (at = 0; f->kids[at] != n; at++) {} // the first of the two
+    memmove(f->kids + at, f->kids + at + 1, (--f->kid_count - at) * sizeof *f->kids);
+    free(n->name); n->name = renamed;
     return true;
 }

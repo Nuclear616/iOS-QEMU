@@ -20,6 +20,7 @@ NAMES = {
     "n94ap": "iPhone 4S",
     "n42ap": "iPhone 5",
     "n51ap": "iPhone 5s",
+    "d201ap": "iPhone 8",
     "n45ap": "iPod touch (1st generation)",
     "n72ap": "iPod touch (2nd generation)",
     "n18ap": "iPod touch (3rd generation)",

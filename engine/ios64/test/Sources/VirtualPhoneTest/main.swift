@@ -1,4 +1,4 @@
-// Does what the app does with the iPhone 5s, but on a computer.
+// Does what the app does with a 64-bit iPhone, but on a computer. The variable BOARD names it, n51ap without one.
 //
 // VirtualPhoneTest setup <ipsw> <kernel> <tree.bin> <changes.bin> <engine> <new device>
 //     Sets the device up. engine is a qemu-system-aarch64 with engine/lighttouch/patches and engine/ios64/engine-patches.
@@ -14,17 +14,18 @@ setvbuf(stdout, nil, _IOLBF, 0)
 let command = Array(CommandLine.arguments.dropFirst())
 func url(_ index: Int) -> URL { URL(fileURLWithPath: command[index]) }
 func parts(_ index: Int) -> VirtualPhone.Parts { .init(kernel: url(index), tree: url(index + 1), changes: url(index + 2),
-                                                         sound: sound, soundInfo: URL(fileURLWithPath: "../sound/Info.plist"), cydia: cydia) }
+                                                         sound: sound, soundInfo: sound.map { _ in URL(fileURLWithPath: "../sound/Info.plist") }, cydia: cydia) }
+let phone = VirtualPhone.board(ProcessInfo.processInfo.environment["BOARD"] ?? "n51ap")!
 let inPlace = ProcessInfo.processInfo.environment["IN_PLACE"] != nil
-let sound = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SOUND"] ?? "sound")
+let sound = ProcessInfo.processInfo.environment["SOUND"].map(URL.init(fileURLWithPath:))
 let cydia = ProcessInfo.processInfo.environment["CYDIA"].map(URL.init(fileURLWithPath:))
 
 /// The picture in a PPM file as the engine has it for the app
 func screen(_ picture: URL) -> [UInt8]? {
-    guard let data = try? Data(contentsOf: picture), data.count > VirtualPhone.screenBytes / 4 * 3 else { return nil }
-    let colors = [UInt8](data.suffix(VirtualPhone.screenBytes / 4 * 3))
-    var screen = [UInt8](repeating: 0, count: VirtualPhone.screenBytes)
-    for pixel in 0..<VirtualPhone.screenBytes / 4 {
+    guard let data = try? Data(contentsOf: picture), data.count > phone.screenBytes / 4 * 3 else { return nil }
+    let colors = [UInt8](data.suffix(phone.screenBytes / 4 * 3))
+    var screen = [UInt8](repeating: 0, count: phone.screenBytes)
+    for pixel in 0..<phone.screenBytes / 4 {
         for part in 0..<3 { screen[pixel * 4 + part] = colors[pixel * 3 + part] }
     }
     return screen
@@ -43,7 +44,7 @@ func boot(_ run: LightTouchDevices.Run, engine: URL) throws -> (exited: Bool, sa
     send(#"{"execute":"qmp_capabilities"}"#)
     let picture = run.serial.deletingLastPathComponent().appendingPathComponent("picture.ppm")
     let start = Date()
-    var first = VirtualPhone.Start(turnOffAfter: run.powerdown?.delay)
+    var first = VirtualPhone.Start(phone, turnOffAfter: run.powerdown?.delay)
     func note(_ text: String) { print("boot: \(text) after \(Int(-start.timeIntervalSinceNow)) s") }
     while process.isRunning, -start.timeIntervalSinceNow < run.timeout {
         Thread.sleep(forTimeInterval: 1)
@@ -78,12 +79,12 @@ case "setup" where command.count == 7:
     try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
     let entry = try JSONDecoder().decode(FirmwareEntry.self, from: Data(contentsOf: url(1).appendingPathExtension("json")))
     let start = Date()
-    try VirtualPhone.setUp(entry, ipsw: url(1), parts: parts(2), at: device.appendingPathComponent("base", isDirectory: true), work: work) {
+    try phone.setUp(entry, ipsw: url(1), parts: parts(2), at: device.appendingPathComponent("base", isDirectory: true), work: work) {
         print(String(format: "%6.1f s %3.0f%% %@", -start.timeIntervalSinceNow, $1 * 100, $0 as NSString))
     } boot: { try boot($0, engine: engine) }
     try FileManager.default.removeItem(at: work)
 case "arguments" where command.count == 6:
-    print(try VirtualPhone.arguments(
+    print(try phone.arguments(
         base: url(4).appendingPathComponent("base", isDirectory: true),
         changes: inPlace ? nil : url(4).appendingPathComponent("changes", isDirectory: true), parts: parts(1), serial: url(5),
         work: url(4).appendingPathComponent("start", isDirectory: true)).joined(separator: "\n"))

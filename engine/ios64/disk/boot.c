@@ -10,7 +10,6 @@
 
 enum { LINE = 608, SEGMENTS = 0x48 + LINE, PAGE = 0x4000 };
 static const uint64_t FRAMES = 0x44000000, START = 0x40200000;
-static const uint32_t WIDTH = 640, HEIGHT = 1136;
 
 static void set32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> 8 * i); }
 static void set64(uint8_t *p, uint64_t v) { set32(p, (uint32_t)v); set32(p + 4, (uint32_t)(v >> 32)); }
@@ -149,6 +148,11 @@ bool i64_boot_files(const void *kernel, size_t kernel_size, const void *tree_, s
     uint8_t *seed = value(tree, length, chosen, "random-seed", 64), *dram = value(tree, length, chosen, "dram-size", 8), *place = value(tree, length, chosen, "dram-base", 8);
     if (!seed || !dram || !place || le64(place) != physical) goto end;
     set64(dram, memory);
+    size_t display = 0;
+    if (!find_node(tree, length, 0, "disp0", 0, &next, &end, &display) || !display) goto end;
+    const uint8_t *across = value(tree, length, display, "canvas-width", 4), *down = value(tree, length, display, "canvas-height", 4);
+    if (!across || !down) goto end;
+    uint32_t width = le32(across), height = le32(down);
     if (files_size) {
         uint8_t *more = add_property(tree, length, chosen, "start-files", files, files_size, &length);
         if (!more) { why = "out of memory"; goto end; }
@@ -171,7 +175,7 @@ bool i64_boot_files(const void *kernel, size_t kernel_size, const void *tree_, s
     uint8_t *a = b + arguments; // the structure boot_args
     a[0] = 2; a[2] = 2;
     set64(a + 8, base); set64(a + 16, physical); set64(a + 24, memory); set64(a + 32, physical + size);
-    set64(a + 40, FRAMES); set64(a + 48, 1); set64(a + 56, WIDTH * 4); set64(a + 64, WIDTH); set64(a + 72, HEIGHT); set64(a + 80, 32);
+    set64(a + 40, FRAMES); set64(a + 48, 1); set64(a + 56, (width * 4 + 63) & ~63u); set64(a + 64, width); set64(a + 72, height); set64(a + 80, 32);
     set64(a + 96, base + tree_at); set32(a + 104, (uint32_t)length);
     memcpy(a + 108, line, strlen(line));
     set64(a + 728, memory);

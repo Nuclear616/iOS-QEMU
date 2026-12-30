@@ -1492,6 +1492,20 @@
   ]
  },
  {
+  "board": "d201ap",
+  "name": "iPhone 8",
+  "versions": [
+   {
+    "version": "16.7.16",
+    "build": "20H392",
+    "status": "untested",
+    "id": "d201ap-20H392",
+    "setup": "download",
+    "size": 6035280776
+   }
+  ]
+ },
+ {
   "board": "n45ap",
   "name": "iPod touch (1st generation)",
   "versions": [

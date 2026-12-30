@@ -5,14 +5,28 @@ import HostRuntime
 import IOS64Disk // The app has it in its bridging header.
 #endif
 
-/// The iPhone 5s with a 64-bit iOS. Light Touch has no such device. This is QEMU's own machine, with a kernel made from
+/// The iPhones with a 64-bit iOS. Light Touch has no such devices. This is QEMU's own machine, with a kernel made from
 /// Apple's open source (see engine/ios64), and the system from Apple's firmware file on a disk that the app makes of it.
 /// There is nothing of iOS in here, so that a computer can test it.
-enum VirtualPhone {
-    static let board = "n51ap"
-    static let screen = CGSize(width: 640, height: 1136)
+struct VirtualPhone {
+    let board: String
+    let name: String
+    /// The number of the only version of iOS it is for: the app's changes fit no other.
+    let system: Int
+    let width, height: Int
+    /// For iOS, in bytes
+    let memory: UInt64
+    let diskSize: UInt64
+
+    static let all = [
+        VirtualPhone(board: "n51ap", name: "iPhone 5s", system: 11, width: 640, height: 1136, memory: 2 << 30, diskSize: 8 << 30),
+        VirtualPhone(board: "d201ap", name: "iPhone 8", system: 16, width: 750, height: 1334, memory: 3 << 30, diskSize: 32 << 30)
+    ]
+    static func board(_ board: String) -> VirtualPhone? { all.first { $0.board == board } }
+
+    var screen: CGSize { CGSize(width: width, height: height) }
+    var screenBytes: Int { width * height * 4 }
     static let scale = 2
-    static let screenBytes = 640 * 1136 * 4
 
     typealias Failure = LightTouchDevices.Failure
 
@@ -20,12 +34,12 @@ enum VirtualPhone {
     struct Parts {
         /// Made by .github/workflows/build-ios16-kernel.yml
         var kernel: URL
-        /// engine/ios64/ios11/tree.bin and changes.bin
+        /// tree.bin and changes.bin of engine/ios64/ios11 or ios16
         var tree: URL
         var changes: URL
         /// The driver for sound, see engine/ios64/sound
-        var sound: URL
-        var soundInfo: URL
+        var sound: URL?
+        var soundInfo: URL?
         /// Cydia and what it needs, for a new device that shall have it
         var cydia: URL?
     }
@@ -40,8 +54,12 @@ enum VirtualPhone {
         private var sawLogo = false
         private var colors: [UInt32] = []
         private var lastChange = Date()
+        private let screenBytes: Int
 
-        init(turnOffAfter delay: TimeInterval?) { self.delay = delay }
+        init(_ phone: VirtualPhone, turnOffAfter delay: TimeInterval?) {
+            self.delay = delay
+            screenBytes = phone.screenBytes
+        }
 
         /// What to do now. screen is the picture, or nil if it hasn't changed.
         mutating func step(_ screen: UnsafeRawPointer?) -> Step {
@@ -80,16 +98,15 @@ enum VirtualPhone {
         static let image = "kernel.img"
         static let start = "start.bin"
     }
-    private static let diskSize: UInt64 = 8 << 30
-    private static let memory: UInt64 = 2048 << 20
     /// What the engine keeps of the memory for the picture
     private static let screenMemory: UInt64 = 128 << 20
 
     // MARK: Setting up
 
-    /// Makes the files of a device in the folder at destination. work must be empty, and on the same volume.
-    static func setUp(
-        _ entry: FirmwareEntry, ipsw: URL, parts: Parts, at destination: URL, work: URL, console: URL? = nil,
+    /// Makes the files of a device in the folder at destination. work must be empty, and on the same volume. Without
+    /// keepsFirmware, the firmware file is deleted as soon as it isn't needed any more, for its space.
+    func setUp(
+        _ entry: FirmwareEntry, ipsw: URL, keepsFirmware: Bool = true, parts: Parts, at destination: URL, work: URL, console: URL? = nil,
         progress: @escaping @Sendable (_ step: String, _ fraction: Double) -> Void,
         boot: (LightTouchDevices.Run) throws -> (exited: Bool, sawMarker: Bool)
     ) throws {
@@ -100,14 +117,32 @@ enum VirtualPhone {
         let members = try components(of: archive)
         try archive.read(members.tree).write(to: base.appendingPathComponent(File.tree))
         do {
+            // Later versions have parts of the system in images of their own.
+            var more: [(image: URL, folder: String)] = []
+            for (index, part) in members.more.enumerated() {
+                let image = work.appendingPathComponent("system-\(index).dmg"), share = 0.1 / Double(members.more.count)
+                try SystemDisk.extract(part.member, from: ipsw, to: image) {
+                    progress("Unpacking the system", share * (Double(index) + $0))
+                    return !Task.isCancelled
+                }
+                more.append((image, part.folder))
+            }
+            let begin = more.isEmpty ? 0.02 : 0.12
+            progress("Making the disk", begin)
             let disk = try SystemDisk(ipsw: ipsw, member: members.system)
-            try prepare(disk, build: entry.build, changes: Data(contentsOf: parts.changes))
+            let changes = try Data(contentsOf: parts.changes)
+            if system >= 16 {
+                try prepare16(disk, more: more, build: entry.build, changes: changes)
+            } else {
+                try prepare11(disk, build: entry.build, changes: changes)
+            }
             if let cydia = parts.cydia { try disk.unpack(Data(contentsOf: cydia, options: .alwaysMapped)) }
-            progress("Making the disk", 0.02)
+            if !keepsFirmware { disk.deletesImages() }
             try disk.write(to: base.appendingPathComponent(File.disk), size: diskSize) {
-                progress("Making the disk", 0.02 + 0.68 * $0)
+                progress("Making the disk", begin + (0.7 - begin) * $0)
                 return !Task.isCancelled
             }
+            for part in more { try? FileManager.default.removeItem(at: part.image) }
         }
         try Task.checkCancellation()
 
@@ -130,17 +165,22 @@ enum VirtualPhone {
         try FileManager.default.moveItem(at: base, to: destination)
     }
 
+    private typealias Members = (system: String, tree: String, more: [(member: String, folder: String)])
+
     /// Where the system and the device tree of this board are in the firmware file
-    private static func components(of archive: IPSWArchive) throws -> (system: String, tree: String) {
+    private func components(of archive: IPSWArchive) throws -> Members {
         let manifest = try PropertyListSerialization.propertyList(from: archive.read("BuildManifest.plist"), format: nil)
         let identities = (manifest as? [String: Any])?["BuildIdentities"] as? [[String: Any]] ?? []
         for identity in identities {
             guard ((identity["Info"] as? [String: Any])?["DeviceClass"] as? String)?.lowercased() == board,
                   let parts = identity["Manifest"] as? [String: Any],
-                  let system = path(of: "OS", in: parts), let tree = path(of: "DeviceTree", in: parts) else { continue }
-            return (system, tree)
+                  let system = Self.path(of: "OS", in: parts), let tree = Self.path(of: "DeviceTree", in: parts) else { continue }
+            let more = [("Cryptex1,SystemOS", "OS"), ("Cryptex1,AppOS", "App")].compactMap { part, folder in
+                Self.path(of: part, in: parts).map { (member: $0, folder: "private/preboot/Cryptexes/" + folder) }
+            }
+            return (system, tree, more)
         }
-        throw Failure("This firmware is not for the iPhone 5s.")
+        throw Failure("This firmware is not for the \(name).")
     }
 
     private static func path(of part: String, in manifest: [String: Any]) -> String? {
@@ -148,21 +188,14 @@ enum VirtualPhone {
     }
 
     /// Everything that is different from the system in the firmware
-    private static func prepare(_ disk: SystemDisk, build: String, changes: Data) throws {
-        for name in try disk.list("") where [".fseventsd", ".Trashes", ".ba", ".mb"].contains(name) || name.hasPrefix(".HFS+") {
-            try disk.remove(name)
-        }
+    private func prepare11(_ disk: SystemDisk, build: String, changes: Data) throws {
+        try prepare(disk, build: build)
         try disk.replace("private/etc/fstab", with: Data("/dev/vblkroot0 / hfs rw 0 1\n".utf8))
         try disk.changeCache("System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64", changes)
         try disk.change("System/Library/Caches/com.apple.xpcd/xpcd_cache.dylib", Services.withoutUnusable)
         // It looks for Bluetooth that isn't there, and has the sound wait for it.
         try disk.remove("Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver")
-
-        // The keys for the data of the user. There is no chip that could keep them.
-        try disk.makeFolder("private/var/keybags", mode: 0o700)
-        try disk.put("private/var/keybags/systembag.kb", plist(["KeyBagKeys": Data("SWEET".utf8)], .xml), mode: 0o600)
-        for (name, owner) in [("", 0), ("/Bundle", 33), ("/Data", 0), ("/Data/System", 0), ("/Shared", 0),
-                              ("/Shared/SystemGroup", 0), ("/Temp", 0)] as [(String, UInt32)] {
+        for (name, owner) in [("/Data", 0), ("/Shared", 0)] as [(String, UInt32)] {
             try disk.makeFolder("private/var/containers" + name, owner: owner)
         }
         // It joins the network of the engine on its own, like one that somebody chose in Settings.
@@ -171,10 +204,79 @@ enum VirtualPhone {
             "WiFiManagerKnownNetworksEventType": 1, "lastUpdated": Date(), "lastJoined": Date()
         ]
         try disk.makeFolder("private/var/preferences/SystemConfiguration")
-        try disk.put("private/var/preferences/SystemConfiguration/com.apple.wifi.plist", plist([
+        try disk.put("private/var/preferences/SystemConfiguration/com.apple.wifi.plist", Self.plist([
             "AllowEnable": 1, "JoinMode": "Automatic", "Version": 7, "List of known networks": [network]
         ] as [String: Any]), mode: 0o644)
+    }
 
+    private func prepare16(_ disk: SystemDisk, more: [(image: URL, folder: String)], build: String, changes: Data) throws {
+        try prepare(disk, build: build)
+        // On a device, the parts of the system that are in images of their own appear in their places on the start.
+        try disk.makeFolder("private/preboot/Cryptexes")
+        let cache = "System/Library/Caches/com.apple.dyld"
+        for part in more { try disk.attach(part.image, at: part.folder) }
+        if let system = more.first?.folder {
+            try disk.remove("\(system)/\(cache)/dyld_shared_cache_arm64.symbols") // names for debuggers
+            try disk.changeCaches("\(system)/\(cache)", changes)
+        }
+        for part in more { try disk.nameAgain(part.folder, at: "") }
+        // The apps that a device installs from there after it was set up
+        for app in try disk.list("private/var/staged_system_apps") where app.hasSuffix(".app") {
+            try disk.move("private/var/staged_system_apps/" + app, to: "Applications/" + app)
+        }
+        for folder in ["diagnostics", "uuidtext", "diagnostics/timesync"] {
+            try disk.makeFolder("private/var/db/" + folder, owner: 272)
+            try disk.put("private/var/db/\(folder)/.migrated", Data(), owner: 272, mode: 0o644)
+        }
+
+        // A service that ends must not end the whole system, and some need parts of a real phone.
+        try disk.change("System/Library/xpc/launchd.plist") {
+            guard var list = try PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any],
+                  var services = list["LaunchDaemons"] as? [String: [String: Any]] else {
+                throw Failure("The list of iOS's services can't be read.")
+            }
+            let unusable = Set(["CommCenter", "driverkitd", "bluetoothd"].map { "com.apple." + $0 })
+            services = services.filter { !unusable.contains($0.value["Label"] as? String ?? "") }
+            for name in services.keys { services[name]?["_PanicOnCrash"] = nil }
+            list["LaunchDaemons"] = services
+            return try Self.plist(list)
+        }
+        // They end whenever they start: voices, a wallpaper that only Metal can draw, and the sound's real driver.
+        for part in [
+            "System/Library/PrivateFrameworks/MacinTalk.framework/PlugIns/MacinTalkAUSP.appex",
+            "System/Library/PrivateFrameworks/SiriTTSService.framework/PlugIns/SiriTTSSynthesizerAU.appex",
+            "System/Library/PrivateFrameworks/TextToSpeechKonaSupport.framework/PlugIns/KonaSynthesizer.appex",
+            "System/Library/CoreServices/AegirProxyApp.app/PlugIns/AegirPoster.appex",
+            "Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin",
+            // This one looks for Bluetooth that isn't there, and has the sound wait for it.
+            "System/Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver"
+        ] { try disk.remove(part) }
+        let media = "System/Library/Frameworks/MediaToolbox.framework"
+        for folder in try disk.list(media).map({ "\(media)/\($0)" }) + [media] {
+            let file = folder + "/SubServerConfiguration.plist"
+            guard (try? disk.list(folder))?.contains("SubServerConfiguration.plist") == true else { continue }
+            try disk.change(file) {
+                var list = try PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] ?? [:]
+                list["StartRecorderServer"] = false
+                return try Self.plist(list, .xml)
+            }
+        }
+        try disk.setPreferences("com.apple.managedconfiguration.notbackedup", [
+            "LockdownActivationIndicatesCloudConfigurationAvailable": false
+        ])
+    }
+
+    /// What is the same for all versions
+    private func prepare(_ disk: SystemDisk, build: String) throws {
+        for name in try disk.list("") where [".fseventsd", ".Trashes", ".ba", ".mb"].contains(name) || name.hasPrefix(".HFS+") {
+            try disk.remove(name)
+        }
+        // The keys for the data of the user. There is no chip that could keep them.
+        try disk.makeFolder("private/var/keybags", mode: 0o700)
+        try disk.put("private/var/keybags/systembag.kb", Self.plist(["KeyBagKeys": Data("SWEET".utf8)], .xml), mode: 0o600)
+        for (name, owner) in [("", 0), ("/Bundle", 33), ("/Data/System", 0), ("/Shared/SystemGroup", 0), ("/Temp", 0)] as [(String, UInt32)] {
+            try disk.makeFolder("private/var/containers" + name, owner: owner)
+        }
         // For the status bar, see StartFiles
         try disk.makeFolder("private/var/mobile/Library/SpringBoard", owner: 501)
 
@@ -204,9 +306,9 @@ enum VirtualPhone {
 
     /// The arguments that start the device in the folder at base. What it saves goes to the folder at changes, or to the
     /// base itself without one. work is for files that this start needs.
-    static func arguments(
+    func arguments(
         base: URL, changes: URL?, parts: Parts, serial: URL, work: URL, processors: Int = 4,
-        files: StartFiles = StartFiles(cellular: Cellular(), symbol: .wiFi)
+        files: StartFiles? = nil
     ) throws -> [String] {
         let manager = FileManager.default
         var disk = base.appendingPathComponent(File.disk)
@@ -225,8 +327,10 @@ enum VirtualPhone {
         let image = work.appendingPathComponent(File.image), start = work.appendingPathComponent(File.start)
         try manager.createDirectory(at: work, withIntermediateDirectories: true)
         let line = bootArguments(processors: processors)
-        var files = files
-        try files.addSound(Data(contentsOf: parts.sound), info: Data(contentsOf: parts.soundInfo))
+        var files = files ?? StartFiles(system: system, cellular: Cellular(), symbol: .wiFi)
+        if let sound = parts.sound, let info = parts.soundInfo {
+            try files.addSound(Data(contentsOf: sound), info: Data(contentsOf: info))
+        }
         let kernel = try Data(contentsOf: parts.kernel, options: .alwaysMapped), tree = try Data(contentsOf: parts.tree)
         let appleTree = try Data(contentsOf: base.appendingPathComponent(File.tree))
         var message = [CChar](repeating: 0, count: 256)
@@ -243,28 +347,32 @@ enum VirtualPhone {
         func hex(_ number: UInt64) -> String { "0x" + String(number, radix: 16) }
         return [
             "qemu-system-aarch64", "-M", "virt,gic-version=3", "-cpu", "cortex-a76", "-smp", String(processors),
-            "-m", "\((memory + screenMemory) >> 20)M", "-accel", "tcg,thread=multi,split-wx=on,tb-size=\(engine_code_size() >> 20)",
+            "-m", "\((memory + Self.screenMemory) >> 20)M", "-accel", "tcg,thread=multi,split-wx=on,tb-size=\(engine_code_size() >> 20)",
             "-display", "none", "-monitor", "none", "-parallel", "none", "-serial", "file:" + serial.path, "-nic", "none",
             "-no-reboot", "-device", "ramfb", "-device", "virtio-keyboard-device", "-device", "virtio-tablet-device",
             "-device", "virt-gles", "-global", "virtio-mmio.force-legacy=false",
             "-netdev", "user,id=net0,lan=off", "-device", "virtio-net-device,netdev=net0",
-            "-drive", "file=\(escaped(disk)),if=none,id=root,cache=writeback,format=raw,discard=unmap",
+            "-drive", "file=\(Self.escaped(disk)),if=none,id=root,cache=writeback,format=raw,discard=unmap",
             "-device", "virtio-blk-device,drive=root",
-            "-device", "loader,file=\(escaped(image)),addr=\(hex(address)),force-raw=on",
-            "-device", "loader,file=\(escaped(start)),addr=\(hex(entry)),force-raw=on",
+            "-device", "loader,file=\(Self.escaped(image)),addr=\(hex(address)),force-raw=on",
+            "-device", "loader,file=\(Self.escaped(start)),addr=\(hex(entry)),force-raw=on",
             "-device", "loader,addr=\(hex(entry)),cpu-num=0"
         ]
     }
 
     /// What Apple's boot loader would tell the kernel, and the settings of the kernel for this machine
-    private static func bootArguments(processors: Int) -> String {
+    private func bootArguments(processors: Int) -> String {
         """
             debug=0xc serial=3 cpus=\(processors) keepsyms=1 -enable_kprintf_spam -noprogress rd=vblkroot0 vblkrw=1 rootrw=1 \
             unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin launchd_unsecure_cache=1 wdt=-1 \
-            launchd_disable_all_timeouts=1 sweetfb_hz=60 sweetfb_noconsole=1 sweetfb_keepon=1 \
-            maxmem=\(memory >> 20) old_userland=1 ipc_control_port_options=0 reply_port_semantics=0 task_exc_guard_default=0 -disable_aslr
+            launchd_disable_all_timeouts=1 sweetfb_hz=60 sweetfb_noconsole=1 sweetfb_keepon=1 sweetsample=- \
+            maxmem=\(memory >> 20)\(system < 16 ? " \(Self.oldUserland)" : "")
             """
     }
+
+    /// For a system that is older than the kernel
+    private static let oldUserland =
+        "old_userland=1 ipc_control_port_options=0 reply_port_semantics=0 task_exc_guard_default=0 -disable_aslr"
 
     /// A path for an option of the engine, where a comma starts the next option
     private static func escaped(_ file: URL) -> String { file.path.replacingOccurrences(of: ",", with: ",,") }
@@ -286,6 +394,24 @@ private final class SystemDisk {
     }
 
     deinit { i64_close(disk) }
+
+    /// Unpacks a file of the firmware that isn't stored as it is.
+    static func extract(_ member: String, from ipsw: URL, to file: URL, progress: @escaping (Double) -> Bool) throws {
+        let isDone = withProgress(progress) { i64_extract_member(ipsw.path, member, file.path, $0, $1) }
+        try Task.checkCancellation()
+        guard isDone else { throw Failure("The firmware file's \(member) can't be unpacked.") }
+    }
+
+    /// Adds the contents of one more image as a new folder.
+    func attach(_ image: URL, at folder: String) throws { try check(i64_attach(disk, image.path, 0, 0, folder)) }
+
+    /// Lets write delete the files that the system comes from when it is done with them.
+    func deletesImages() { i64_consume(disk) }
+
+    /// Gives all files below a folder a second name in another, where there isn't one already.
+    func nameAgain(_ folder: String, at other: String) throws { try check(i64_name_again(disk, folder, other)) }
+
+    func move(_ path: String, to other: String) throws { try check(i64_move(disk, path, other)) }
 
     private func check(_ isDone: Bool) throws {
         guard isDone else { throw Failure("The system can't be changed: \(String(cString: i64_error(disk))).") }
@@ -333,6 +459,10 @@ private final class SystemDisk {
         try check(changes.withUnsafeBytes { i64_change_cache(disk, path, $0.baseAddress, $0.count) })
     }
 
+    func changeCaches(_ folder: String, _ changes: Data) throws {
+        try check(changes.withUnsafeBytes { i64_change_caches(disk, folder, $0.baseAddress, $0.count) })
+    }
+
     func unpack(_ archive: Data) throws {
         try check(archive.withUnsafeBytes { i64_unpack(disk, $0.baseAddress, $0.count) })
     }
@@ -350,24 +480,31 @@ private final class SystemDisk {
     }
 
     func write(to file: URL, size: UInt64, progress: @escaping (Double) -> Bool) throws {
-        final class Box {
-            let progress: (Double) -> Bool
-            init(_ progress: @escaping (Double) -> Bool) { self.progress = progress }
-        }
-        let box = Box(progress)
-        let isDone = withExtendedLifetime(box) {
+        let isDone = Self.withProgress(progress) { report, context in
             i64_write(disk, file.path, size, { name, out, room in
                 // The volume wants letters and their accents apart.
                 let units = Array(String(cString: name!).decomposedStringWithCanonicalMapping.utf16)
                 guard units.count <= room else { return 0 }
                 for (index, unit) in units.enumerated() { out![index] = unit }
                 return units.count
-            }, { context, fraction in
-                Unmanaged<Box>.fromOpaque(context!).takeUnretainedValue().progress(fraction)
-            }, Unmanaged.passUnretained(box).toOpaque(), nil)
+            }, report, context, nil)
         }
         try Task.checkCancellation()
         try check(isDone)
+    }
+
+    private static func withProgress(
+        _ progress: @escaping (Double) -> Bool, _ body: (i64_progress, UnsafeMutableRawPointer) -> Bool
+    ) -> Bool {
+        final class Box {
+            let progress: (Double) -> Bool
+            init(_ progress: @escaping (Double) -> Bool) { self.progress = progress }
+        }
+        let box = Box(progress)
+        return withExtendedLifetime(box) {
+            body({ context, fraction in Unmanaged<Box>.fromOpaque(context!).takeUnretainedValue().progress(fraction) },
+                 Unmanaged.passUnretained(box).toOpaque())
+        }
     }
 }
 

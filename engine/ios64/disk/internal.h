@@ -20,6 +20,8 @@ typedef struct i64_image i64_image;
 i64_image *i64_image_open(const char *path, uint64_t offset, uint64_t length, const char **why);
 bool i64_image_read(i64_image *image, uint64_t at, void *to, size_t size);
 void i64_image_close(i64_image *image);
+// Deletes the image's file, whose contents nobody needs any more
+void i64_image_delete(i64_image *image);
 // 0 when the data is damaged
 size_t i64_unpack_lzfse(void *to, size_t room, const void *from, size_t size);
 size_t i64_unpack_zlib(void *to, size_t room, const void *from, size_t size);
@@ -38,7 +40,8 @@ struct i64_node {
     uint16_t mode;
     int64_t mtime;
     uint64_t size;
-    // where the contents are: `data`, `source`, or the extents
+    // where the contents are: `data`, `source`, or the extents in one of the images
+    i64_image *image;
     uint8_t *data;
     char *source;
     i64_extent *extents;
@@ -50,16 +53,20 @@ struct i64_node {
     uint32_t patch_count;
     // for the new volume
     uint32_t id, start;
+    int place; // of its image
 };
 
+enum { I64_IMAGES = 8 };
 struct i64_disk {
-    i64_image *image;
+    i64_image *images[I64_IMAGES];
+    int image_count;
+    bool consumes; // see i64_consume
     i64_node *root;
     char error[256];
 };
 
-// apfs.c
-bool i64_apfs_load(struct i64_disk *disk);
+// apfs.c: the folders of an image. NULL on failure, with the reason in `why`.
+i64_node *i64_apfs_load(i64_image *image, const char **why);
 // tree.c
 i64_node *i64_node_new(const char *name, uint16_t mode);
 bool i64_node_add(i64_node *folder, i64_node *kid);
@@ -68,7 +75,7 @@ i64_node *i64_find(struct i64_disk *disk, const char *path);
 // Reads contents that are given as extents
 bool i64_extents_read(i64_image *image, const i64_extent *extents, uint32_t count, uint64_t at, void *to, size_t size);
 // The contents of a file with decmpfs's compression: free() the result
-uint8_t *i64_decompress(i64_image *image, const i64_node *node);
+uint8_t *i64_decompress(const i64_node *node);
 bool i64_fail(struct i64_disk *disk, const char *format, ...) __attribute__((format(printf, 2, 3)));
 
 #endif

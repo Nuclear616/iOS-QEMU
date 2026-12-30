@@ -1,15 +1,20 @@
 import CoreGraphics
 import Foundation
 
-/// Follows the iPhone 5s while it starts. It leaves its screen off, so this presses Home for the Lock screen to appear.
+/// Follows a 64-bit iPhone while it starts. It leaves its screen off, so this presses Home for the Lock screen to appear.
 final class PhoneStart {
+    private let phone: VirtualPhone
     private var start: VirtualPhone.Start
-    private let screen = UnsafeMutableRawPointer.allocate(byteCount: VirtualPhone.screenBytes, alignment: 16)
+    private let screen: UnsafeMutableRawPointer
     private var info = qemu_ios_frame_info()
     private var hasNewPicture = false
 
     /// With a delay, it also asks the device to turn itself off that long after its Lock screen appeared.
-    init(turnOffAfter delay: TimeInterval? = nil) { start = .init(turnOffAfter: delay) }
+    init(_ phone: VirtualPhone, turnOffAfter delay: TimeInterval? = nil) {
+        self.phone = phone
+        start = .init(phone, turnOffAfter: delay)
+        screen = .allocate(byteCount: phone.screenBytes, alignment: 16)
+    }
     deinit { screen.deallocate() }
 
     var sawInterface: Bool { start.sawInterface }
@@ -20,13 +25,13 @@ final class PhoneStart {
         hasNewPicture = false
         let format = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         return CGContext(
-            data: screen, width: Int(VirtualPhone.screen.width), height: Int(VirtualPhone.screen.height), bitsPerComponent: 8,
-            bytesPerRow: Int(VirtualPhone.screen.width) * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format)?.makeImage()
+            data: screen, width: phone.width, height: phone.height, bitsPerComponent: 8,
+            bytesPerRow: phone.width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format)?.makeImage()
     }
 
     /// Has to be called about twice a second.
     func step() {
-        let isNew = lighttouch_copy_frame(screen, VirtualPhone.screenBytes, &info)
+        let isNew = lighttouch_copy_frame(screen, phone.screenBytes, &info)
         if isNew { hasNewPicture = true }
         switch start.step(isNew ? UnsafeRawPointer(screen) : nil) {
         case .wait: break
@@ -39,9 +44,9 @@ final class PhoneStart {
     }
 
     /// Does this on its own, until the Lock screen is there or the device is off.
-    static func follow() {
+    static func follow(_ phone: VirtualPhone) {
         Thread.detachNewThread {
-            let start = PhoneStart()
+            let start = PhoneStart(phone)
             while !start.sawInterface, lighttouch_state() != Int32(QEMU_IOS_STATE_FINISHED.rawValue) {
                 start.step()
                 Thread.sleep(forTimeInterval: 0.5)

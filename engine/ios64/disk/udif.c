@@ -1,5 +1,6 @@
-// Random access to the contents of a compressed Apple disk image (UDIF)
+// Random access to the contents of an Apple disk image, compressed (UDIF) or not
 #include "internal.h"
+#include "ios64disk.h"
 
 #include <fcntl.h>
 #include <stdlib.h>
@@ -23,6 +24,7 @@ typedef struct {
 
 struct i64_image {
     int fd;
+    char *path;
     uint64_t base, partition, partition_size;
     chunk *chunks;
     size_t count, room;
@@ -194,12 +196,17 @@ i64_image *i64_image_open(const char *path, uint64_t offset, uint64_t length, co
     uint8_t k[512];
     im->fd = open(path, O_RDONLY | O_CLOEXEC);
     *why = "the disk image can't be read";
-    if (im->fd < 0 || fstat(im->fd, &st) || (uint64_t)st.st_size < offset) goto bad;
+    if (!(im->path = strdup(path)) || im->fd < 0 || fstat(im->fd, &st) || (uint64_t)st.st_size < offset) goto bad;
     if (!length) length = (uint64_t)st.st_size - offset;
     if (length < 512 || length > (uint64_t)st.st_size - offset || !all(im->fd, k, 512, offset + length - 512)) goto bad;
     im->base = offset;
-    *why = "this isn't a compressed disk image";
-    if (memcmp(k, "koly", 4)) goto bad;
+    if (memcmp(k, "koly", 4)) { // or the volume as it is
+        *why = "this isn't a disk image";
+        if (!all(im->fd, k, 512, offset) || memcmp(k + 32, "NXSB", 4) || !(im->chunks = malloc(sizeof(chunk)))) goto bad;
+        im->chunks[0] = (chunk){ 1, 0, length, offset, length };
+        im->count = im->room = 1; im->partition_size = length;
+        return im;
+    }
     uint64_t data_fork = be64(k + 24), at = be64(k + 216), size = be64(k + 224);
     if (at > length || size > length - at || size > 256 << 20 || !(xml = malloc((size_t)size + 1)) || !all(im->fd, xml, (size_t)size, offset + at)) goto bad;
     *why = "the disk image's tables are damaged";
@@ -218,20 +225,28 @@ void i64_image_close(i64_image *im) {
     if (!im) return;
     if (im->fd >= 0) close(im->fd);
     for (int i = 0; i < SLOTS; i++) free(im->slot[i].data);
-    free(im->packed); free(im->chunks); free(im);
+    free(im->packed); free(im->chunks); free(im->path); free(im);
+}
+
+void i64_image_delete(i64_image *im) {
+    // The space is free only when nobody has the file open any more.
+    if (im->fd >= 0) close(im->fd);
+    im->fd = -1;
+    unlink(im->path);
 }
 
 // ---- Where a file lies in a ZIP archive ----
 
 static bool at_end(int fd, uint64_t size, uint8_t *b, size_t n) { return size >= n && pread(fd, b, n, (off_t)(size - n)) == (ssize_t)n; }
 
-bool i64_stored_member(const char *archive, const char *name, uint64_t *offset, uint64_t *length) {
-    int fd = open(archive, O_RDONLY | O_CLOEXEC);
+typedef struct { uint64_t at, packed, size; uint32_t sum; int method; } member;
+
+static bool find_member(int fd, const char *name, member *out) {
     struct stat st;
     enum { TAIL = 65536 + 22 + 20 };
     uint8_t *b = malloc(TAIL), *list = NULL, h[56];
     bool found = false;
-    if (fd < 0 || !b || fstat(fd, &st)) goto end;
+    if (!b || fstat(fd, &st)) goto end;
     uint64_t size = (uint64_t)st.st_size, at, bytes;
     size_t n = size < TAIL ? (size_t)size : TAIL, p;
     if (n < 22 || !at_end(fd, size, b, n)) goto end;
@@ -255,15 +270,68 @@ bool i64_stored_member(const char *archive, const char *name, uint64_t *offset, 
             for (int i = 0; i < 3; i++) if (*fields[i] == 0xffffffff && last - v >= 8) { *fields[i] = le64(v); v += 8; }
         }
         if (names == strlen(name) && !memcmp(q + 46, name, names)) {
-            if (le16(q + 10) || packed != whole || pread(fd, h, 30, (off_t)local) != 30 || memcmp(h, "PK\3\4", 4)) goto end;
-            *offset = local + 30 + le16(h + 26) + le16(h + 28); *length = whole;
-            found = *offset <= size && whole <= size - *offset;
+            if (pread(fd, h, 30, (off_t)local) != 30 || memcmp(h, "PK\3\4", 4)) goto end;
+            *out = (member){ local + 30 + le16(h + 26) + le16(h + 28), packed, whole, le32(q + 16), le16(q + 10) };
+            found = out->at <= size && packed <= size - out->at && (out->method == 8 || (!out->method && packed == whole));
             goto end;
         }
         e += 46 + names + extra + le16(q + 32);
     }
 end:
     free(b); free(list);
+    return found;
+}
+
+bool i64_stored_member(const char *archive, const char *name, uint64_t *offset, uint64_t *length) {
+    int fd = open(archive, O_RDONLY | O_CLOEXEC);
+    member m;
+    bool found = fd >= 0 && find_member(fd, name, &m) && !m.method;
+    if (found) { *offset = m.at; *length = m.size; }
     if (fd >= 0) close(fd);
     return found;
+}
+
+bool i64_extract_member(const char *archive, const char *name, const char *output, i64_progress progress, void *context) {
+    enum { PIECE = 1 << 20 };
+    int in = open(archive, O_RDONLY | O_CLOEXEC), to = -1;
+    uint8_t *from = malloc(PIECE), *made = malloc(PIECE);
+    member m;
+    z_stream z = { 0 };
+    bool ready = false, ok = false;
+    uint64_t have = 0;
+    if (in < 0 || !from || !made || !find_member(in, name, &m) || !(ready = inflateInit2(&z, -15) == Z_OK)) goto end;
+    if ((to = open(output, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644)) < 0) goto end;
+    uLong sum = crc32(0, NULL, 0);
+    int state = Z_OK;
+    for (uint64_t at = 0; at < m.packed && state != Z_STREAM_END; ) {
+        size_t k = m.packed - at < PIECE ? (size_t)(m.packed - at) : PIECE;
+        if (!all(in, from, k, m.at + at)) goto end;
+        at += k; z.next_in = from; z.avail_in = (uInt)k;
+        do {
+            uint8_t *whole = made;
+            size_t n;
+            if (m.method) {
+                z.next_out = made; z.avail_out = PIECE;
+                state = inflate(&z, Z_NO_FLUSH);
+                if (state != Z_OK && state != Z_STREAM_END && state != Z_BUF_ERROR) goto end;
+                n = PIECE - z.avail_out;
+            } else { whole = from; n = k; z.avail_in = 0; }
+            if (n > m.size - have) goto end;
+            sum = crc32(sum, whole, (uInt)n); have += n;
+            for (size_t done = 0; done < n; ) {
+                ssize_t w = write(to, whole + done, n - done);
+                if (w <= 0) goto end;
+                done += (size_t)w;
+            }
+        } while (state != Z_STREAM_END && (z.avail_in || (m.method && !z.avail_out)));
+        if (progress && !progress(context, (double)at / (double)m.packed)) goto end;
+    }
+    ok = have == m.size && sum == m.sum && (!m.method || state == Z_STREAM_END);
+end:
+    if (ready) inflateEnd(&z);
+    if (in >= 0) close(in);
+    if (to >= 0 && close(to)) ok = false;
+    if (to >= 0 && !ok) unlink(output);
+    free(from); free(made);
+    return ok;
 }

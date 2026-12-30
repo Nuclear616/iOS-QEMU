@@ -1,8 +1,12 @@
 """glblob.py: builds the GL plug-in (gl/glengine64.c) into the places of the cache's stock GLEngine -> gl/patch.json [[address, hex], ...]"""
 import sys,subprocess,struct,json,re; sys.dont_write_bytecode=True
-import os; import dsc
-H=os.path.dirname(os.path.abspath(__file__))+'/'; G=os.environ.get('IOS11_WORK','.')+'/'   # where the results go
-X=0x1a23da000; ROOM=0x1a24a8000-X; BSS=0x1b33dbc30; BSS_SIZE=0x470
+import os
+IOS=int(os.environ.get('IOS','11'))
+if IOS==16: import dsc16 as dsc
+else: import dsc
+H=os.path.dirname(os.path.abspath(__file__))+'/'; G=os.environ.get('IOS%d_WORK'%IOS,'.')+'/'   # where the results go
+# where the code and its variables go, and the end of the place for the code
+X,END,BSS={11:(0x1a23da000,0x1a24a8000,0x1b33dbc30),16:(0x1f6daa000,0x1f6e56000,0x214e27f70)}[IOS]; ROOM=END-X
 STUBS=[l.split() for l in open(H+'stubs.txt') if l.strip()]
 s=['.section __TEXT,__text,regular,pure_instructions','.p2align 2']
 def fn(n,b): s.extend([f'.globl _{n}',f'_{n}:']+b)
@@ -11,7 +15,7 @@ fn('globals',['nop','nop','ret'])
 for n,_ in STUBS+[['memset',''],['memcpy',''],['bzero','']]: fn(n,['nop','nop','nop'])
 open(G+'stubs.s','w').write('\n'.join(s)+'\n')
 def run(*a): r=subprocess.run(a,capture_output=True,text=True); (r.returncode or r.stderr) and print(r.stderr[:4000]); r.returncode and sys.exit(1)
-C=['clang','-target','arm64-apple-ios11.0','-O2','-ffreestanding','-fno-stack-protector','-fno-builtin','-fno-unwind-tables','-fno-asynchronous-unwind-tables','-Wall','-Wno-unused-function','-I',G]
+C=['clang','-target','arm64-apple-ios11.0','-O2','-DIOS=%d'%IOS,'-ffreestanding','-fno-stack-protector','-fno-builtin','-fno-unwind-tables','-fno-asynchronous-unwind-tables','-Wall','-Wno-unused-function','-I',G]
 run(*C,'-c',H+'glengine64.c','-o',G+'a.o'); run(*C,'-c',G+'stubs.s','-o',G+'b.o')
 run('ld64.lld-18','-dylib','-arch','arm64','-platform_version','ios','11.0','11.0','-dead_strip','-exported_symbol','_my_*','-o',G+'gl.dylib',G+'a.o',G+'b.o')
 d=open(G+'gl.dylib','rb').read(); n=struct.unpack_from('<I',d,16)[0]; p=32; secs=[]; sym={}
@@ -45,8 +49,12 @@ for n,img in STUBS+[['memset','libsystem_platform.dylib'],['memcpy','libsystem_p
     put(n,stock(img,{'memset':'_platform_memset','memcpy':'_platform_memmove','bzero':'_platform_bzero'}.get(n,n)),16,0xd61f0200); used+=1
 E=[[X+lo,b.hex()]]
 a,_=dsc.image('GLEngine.bundle/GLEngine$')[0]; gli={s[1:]:v for v,s in dsc.syms(a) if s.startswith('_gli') and v>>32==1}
-for n in ('gliInitializeLibrary','gliTerminateLibrary','gliGetVersion','gliChoosePixelFormat','gliDestroyPixelFormat','gliQueryRendererInfo','gliDestroyRendererInfo','gliCreateContext','gliCreateContextWithShared','gliDestroyContext','gliAttachDrawable','gliAttachDrawableWithOptions','gliSetInteger','gliGetInteger','gliGetAttribute','gliSetAttribute','gliCopyAttributes','gliGetMemoryAnnotationList','gliBindViewES','gliPresentViewES'):
+if IOS==16: gli={n:v for n,v in gli.items() if 0x1f6d95000<=v<0x1f6e5f000 and re.fullmatch(r'gli[A-Z]\w*',n)}
+else: gli={n:gli[n] for n in ('gliInitializeLibrary','gliTerminateLibrary','gliGetVersion','gliChoosePixelFormat','gliDestroyPixelFormat','gliQueryRendererInfo','gliDestroyRendererInfo','gliCreateContext','gliCreateContextWithShared','gliDestroyContext','gliAttachDrawable','gliAttachDrawableWithOptions','gliSetInteger','gliGetInteger','gliGetAttribute','gliSetAttribute','gliCopyAttributes','gliGetMemoryAnnotationList','gliBindViewES','gliPresentViewES')}
+for n in gli:
     to=X+sym.get('_my_'+n,sym['_my_gliNothing']); at=gli[n]; assert not X<=at<X+hi; E.append([at,struct.pack('<I',0x14000000|((to-at)>>2&0x3ffffff)).hex()])
-E.append([0x183f0e284,'01008052'])   # -[EAGLSharegroup loadGLIPlugin:]: the group's common state without a GPU driver in it
-assert dsc.M[dsc.off(0x183f0e284):dsc.off(0x183f0e284)+4]==bytes.fromhex('e1030032')
+def rd(a): return dsc.rd(a,4) if IOS==16 else dsc.M[dsc.off(a):dsc.off(a)+4]
+# -[EAGLSharegroup loadGLIPlugin:]: the group's common state without a GPU driver in it
+at,was={11:(0x183f0e284,'e1030032'),16:(0x1d3f4e168,'21008052')}[IOS]
+E.append([at,'01008052']); assert rd(at)==bytes.fromhex(was)
 json.dump(E,open(G+'patch.json','w')); print('code',hi-lo,'bytes at',hex(X+lo),'stubs',used,'entries',len(E)-1)

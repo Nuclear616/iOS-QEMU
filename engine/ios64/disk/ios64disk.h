@@ -12,9 +12,13 @@ extern "C" {
 #endif
 
 typedef struct i64_disk i64_disk;
+// Called now and then with what has been done so far, 0 to 1. False stops the work.
+typedef bool (*i64_progress)(void *context, double fraction);
 
 // Where a file lies in a ZIP archive. False unless it is in there without compression, as the system image in a firmware.
 bool i64_stored_member(const char *archive, const char *name, uint64_t *offset, uint64_t *length);
+// Writes a file from a ZIP archive to `output`. False, without such a file, when it is damaged or was stopped.
+bool i64_extract_member(const char *archive, const char *name, const char *output, i64_progress progress, void *context);
 
 // Reads the folders of the disk image that lies in `path` at `offset` (length 0: up to the end of the file).
 // NULL on failure, with the reason in `error`.
@@ -30,6 +34,11 @@ typedef struct {
     int64_t mtime;
 } i64_info;
 
+// Adds the contents of one more disk image as the new folder `at`.
+bool i64_attach(i64_disk *disk, const char *path, uint64_t offset, uint64_t length, const char *at);
+// Lets i64_write delete the file of each image as soon as everything from it is on the new disk.
+void i64_consume(i64_disk *disk);
+
 // Paths are relative to the volume, without a slash at the start. Links are not followed.
 bool i64_stat(i64_disk *disk, const char *path, i64_info *info);
 // The names in a folder, one after another, each with a zero at its end. free() the result.
@@ -42,6 +51,10 @@ bool i64_make_folder(i64_disk *disk, const char *path, uint32_t uid, uint32_t gi
 bool i64_put(i64_disk *disk, const char *path, const void *data, size_t size, uint32_t uid, uint32_t gid, uint16_t mode);
 // The same, with the contents of a file on the host, which has to stay until i64_write has returned
 bool i64_put_file(i64_disk *disk, const char *path, const char *source, uint32_t uid, uint32_t gid, uint16_t mode);
+// Gives every file below the folder `from` a second name at the same place below `to`, where nothing has this name yet
+bool i64_name_again(i64_disk *disk, const char *from, const char *to);
+// Moves a file or a whole folder. Nothing may be there already.
+bool i64_move(i64_disk *disk, const char *from, const char *to);
 // Removes a file or a whole folder. False when it was not there.
 bool i64_remove(i64_disk *disk, const char *path);
 // Adds the files of a tar archive (ustar, packed with gzip) with their owners and rights. Folders that exist already
@@ -55,6 +68,9 @@ bool i64_patch(i64_disk *disk, const char *path, uint64_t offset, const void *da
 // comes from ../ios11/make-changes.py and says which version of the cache it is for.
 bool i64_change_cache(i64_disk *disk, const char *path, const void *changes, size_t size);
 
+// The same for a cache in several files, all in one folder. The list is several of those lists, with the names of the files.
+bool i64_change_caches(i64_disk *disk, const char *folder, const void *changes, size_t size);
+
 // Where a section of a Mach-O file is in the file
 bool i64_section(const void *file, size_t size, const char *name, size_t *offset, size_t *length);
 // Calculates the hashes in a Mach-O file's signature again, after changes to the file
@@ -66,9 +82,6 @@ typedef struct {
 
 // Gives a name (UTF-8) in the decomposed form that HFS+ wants, as UTF-16. Needed for names outside ASCII only.
 typedef size_t (*i64_decompose)(const char *name, uint16_t *out, size_t max);
-// Called now and then with what has been written so far, 0 to 1. False stops the work.
-typedef bool (*i64_progress)(void *context, double fraction);
-
 // Writes the volume of `size` bytes. Where nothing is stored, the file has holes.
 bool i64_write(i64_disk *disk, const char *output, uint64_t size, i64_decompose decompose, i64_progress progress,
                void *context, i64_result *result);

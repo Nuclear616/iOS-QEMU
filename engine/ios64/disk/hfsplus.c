@@ -75,6 +75,7 @@ static bool contents(writer *w, i64_node *n) {
             if (!p) return false;
             w->order = p; w->order_room = room;
         }
+        for (k->place = 0; k->place < w->d->image_count && w->d->images[k->place] != k->image; ) k->place++;
         w->order[w->order_count++] = k;
     }
     return true;
@@ -84,6 +85,7 @@ static bool contents(writer *w, i64_node *n) {
 static uint64_t origin(const i64_node *n) { return n->extent_count ? n->extents[0].at : UINT64_MAX; }
 static int by_origin(const void *a, const void *b) {
     const i64_node *x = *(i64_node *const *)a, *y = *(i64_node *const *)b;
+    if (x->extent_count && y->extent_count && x->place != y->place) return x->place < y->place ? -1 : 1;
     uint64_t p = origin(x), q = origin(y);
     return p != q ? p < q ? -1 : 1 : x->id < y->id ? -1 : x->id > y->id;
 }
@@ -260,7 +262,7 @@ static bool copy(writer *w, i64_node *n, uint8_t *part, i64_result *r) {
     int fd = -1;
     if (n->data) ok = pour(w->fd, n->data, (size_t)n->size, to);
     else if (n->packing) {
-        uint8_t *b = i64_decompress(w->d->image, n);
+        uint8_t *b = i64_decompress(n);
         if (!b) return i64_fail(w->d, "%s can't be unpacked (%d)", n->name, n->packing);
         ok = pour(w->fd, b, (size_t)n->size, to);
         free(b); r->decompressed++;
@@ -272,7 +274,7 @@ static bool copy(writer *w, i64_node *n, uint8_t *part, i64_result *r) {
                 size_t have = 0;
                 for (ssize_t g; have < k && (g = pread(fd, part + have, k - have, (off_t)(at + have))) > 0; ) have += (size_t)g;
                 if (have < k) { close(fd); return i64_fail(w->d, "%s has changed", n->source); }
-            } else if (!i64_extents_read(w->d->image, n->extents, n->extent_count, at, part, k)) return i64_fail(w->d, "%s is damaged", n->name);
+            } else if (!i64_extents_read(n->image, n->extents, n->extent_count, at, part, k)) return i64_fail(w->d, "%s is damaged", n->name);
             ok = pour(w->fd, part, k, to + at);
         }
         if (fd >= 0) close(fd);
@@ -330,8 +332,10 @@ static bool write_volume(writer *w, uint64_t size, i64_progress progress, void *
     if (w->pos >= w->total - 16) { i64_fail(d, "the files don't fit on the disk"); goto end; }
     if (ftruncate(w->fd, (off_t)size)) { i64_fail(d, "the new disk can't be written: %s", strerror(errno)); goto end; }
     for (size_t i = 0; i < w->order_count; i++) {
-        if (!copy(w, w->order[i], part, result)) goto end;
-        done += w->order[i]->size;
+        i64_node *n = w->order[i], *next = i + 1 < w->order_count ? w->order[i + 1] : NULL;
+        if (!copy(w, n, part, result)) goto end;
+        if (d->consumes && n->extent_count && (!next || !next->extent_count || next->image != n->image)) i64_image_delete(n->image);
+        done += n->size;
         double f = all ? (double)done / (double)all : 1;
         if (progress && f - told >= 0.002) { told = f; if (!progress(context, f)) { i64_fail(d, "stopped"); goto end; } }
     }

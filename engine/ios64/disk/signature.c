@@ -154,25 +154,26 @@ bool i64_sign(void *file, size_t size) {
 // its place in the file (8), its size (4), and the bytes. All numbers are little-endian.
 enum { HEAD = 32 };
 
-static bool contents(i64_disk *d, const i64_node *n, uint64_t at, void *to, size_t size) {
-    return i64_extents_read(d->image, n->extents, n->extent_count, at, to, size);
+static bool contents(const i64_node *n, uint64_t at, void *to, size_t size) {
+    return i64_extents_read(n->image, n->extents, n->extent_count, at, to, size);
 }
 
 bool i64_change_cache(i64_disk *d, const char *path, const void *changes, size_t changes_size) {
     const uint8_t *e = changes, *end = e + changes_size;
     i64_node *n = i64_find(d, path);
+    if (n && n->link) n = n->link;
     uint8_t head[0x68], *signature = NULL, *page = NULL;
     directory list[4];
     int count = 0;
     bool ok = false;
-    if (!n || !S_ISREG(n->mode) || n->packing || !n->extent_count || n->patch_count || n->size < sizeof head || !contents(d, n, 0, head, sizeof head))
+    if (!n || !S_ISREG(n->mode) || n->packing || !n->extent_count || n->patch_count || n->size < sizeof head || !contents(n, 0, head, sizeof head))
         return i64_fail(d, "%s can't be read", path);
     if (changes_size < HEAD || memcmp(e, "I64E", 4)) return i64_fail(d, "the list of changes is damaged");
     if (memcmp(e + 8, head + 0x58, 16) || le64(e + 24) != n->size) return i64_fail(d, "the changes are for another version of iOS");
     uint64_t at = le64(head + 40), size = le64(head + 48);
     if (at > n->size || size > n->size - at || size > 64 << 20) return i64_fail(d, "the signature of %s is damaged", path);
     if (!(signature = malloc((size_t)size + 1)) || !(page = malloc(65536))) { i64_fail(d, "out of memory"); goto end; }
-    if (!contents(d, n, at, signature, (size_t)size) || !(count = read_directories(signature, (size_t)size, list, 4))) { i64_fail(d, "the signature of %s can't be read", path); goto end; }
+    if (!contents(n, at, signature, (size_t)size) || !(count = read_directories(signature, (size_t)size, list, 4))) { i64_fail(d, "the signature of %s can't be read", path); goto end; }
 
     uint32_t total = le32(e + 4);
     const uint8_t *p = e + HEAD;
@@ -197,7 +198,7 @@ bool i64_change_cache(i64_disk *d, const char *path, const void *changes, size_t
                 for (const uint8_t *o = e + HEAD; o < q; o += 12 + le32(o + 8)) // another change was in this page
                     if (le32(o + 8) && le64(o) / list[i].page <= g && (le64(o) + le32(o + 8) - 1) / list[i].page >= g) seen = true;
                 if (seen) continue;
-                if (g >= list[i].pages || !contents(d, n, from, page, length)) { i64_fail(d, "%s can't be read", path); goto end; }
+                if (g >= list[i].pages || !contents(n, from, page, length)) { i64_fail(d, "%s can't be read", path); goto end; }
                 hash(list[i].kind, page, length, h);
                 if (memcmp(h, old, list[i].size)) { i64_fail(d, "%s is damaged", path); goto end; }
                 const uint8_t *o = e + HEAD;
@@ -214,4 +215,19 @@ bool i64_change_cache(i64_disk *d, const char *path, const void *changes, size_t
 end:
     free(signature); free(page);
     return ok;
+}
+
+// The list for several files: "I64P" and their number (4), then for each its name (64), the size of its list (4) and the list.
+bool i64_change_caches(i64_disk *d, const char *folder, const void *changes, size_t size) {
+    const uint8_t *p = changes, *end = p + size;
+    if (size < 8 || memcmp(p, "I64P", 4)) return i64_fail(d, "the list of changes is damaged");
+    uint32_t count = le32(p + 4);
+    for (p += 8; count--; ) {
+        char path[1024];
+        if (end - p < 68 || p[63] || le32(p + 64) > (size_t)(end - p - 68)) return i64_fail(d, "the list of changes is damaged");
+        snprintf(path, sizeof path, "%s/%s", folder, (const char *)p);
+        if (!i64_change_cache(d, path, p + 68, le32(p + 64))) return false;
+        p += 68 + le32(p + 64);
+    }
+    return true;
 }

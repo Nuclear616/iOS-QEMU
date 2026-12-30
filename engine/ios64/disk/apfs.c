@@ -22,7 +22,8 @@ typedef struct {
     entry *entries; size_t entry_count, entry_room;
     extent *extents; size_t extent_count, extent_room;
     attribute *attributes; size_t attribute_count, attribute_room;
-    bool hashed;
+    bool hashed, sealed;
+    uint64_t first_child; // in a sealed volume, children are counted from here
     const char *why;
     uint64_t visited;
 } volume;
@@ -46,7 +47,8 @@ static bool sum_ok(const uint8_t *b, uint32_t size) {
 
 static bool block(volume *v, uint64_t at, uint8_t *to) {
     if (at >= v->blocks || !i64_image_read(v->im, at * v->block, to, v->block)) { v->why = "a block of the volume can't be read"; return false; }
-    if (!sum_ok(to, v->block)) { v->why = "a block of the volume is damaged"; return false; }
+    // The nodes of a sealed volume's trees have no header with a sum: whoever refers to them has their hash.
+    if (!sum_ok(to, v->block) && !(v->sealed && le16(to + 32) & 0x10)) { v->why = "a block of the volume is damaged"; return false; }
     return true;
 }
 
@@ -80,7 +82,7 @@ static bool walk(volume *v, uint64_t at, bool is_virtual, int depth, uint32_t fi
         if (level) {
             if (ds < 8) { ok = false; break; }
             uint64_t child = le64(value);
-            if (is_virtual) child = resolve(v, child);
+            if (is_virtual) child = resolve(v, v->first_child + child);
             ok = walk(v, child, is_virtual, depth + 1, fixed_key, fixed_value, f);
         } else ok = f(v, key, ks, value, ds);
     }
@@ -186,6 +188,15 @@ static bool give_extents(volume *v, i64_node *n, uint64_t stream) {
     return true;
 }
 
+// A large attribute lies outside of the tree.
+static bool read_stream(volume *v, attribute *a) {
+    i64_node n = { 0 };
+    bool ok = a->size <= 64 << 20 && give_extents(v, &n, a->stream) && (a->data = calloc(1, (size_t)a->size + 1)) &&
+              i64_extents_read(v->im, n.extents, n.extent_count, 0, a->data, (size_t)a->size);
+    free(n.extents);
+    return ok;
+}
+
 static bool give_contents(volume *v, inode *i) {
     i64_node *n = i->node;
     attribute *fork = NULL;
@@ -194,7 +205,7 @@ static bool give_contents(volume *v, inode *i) {
     for (; lo < v->attribute_count && v->attributes[lo].id == i->id; lo++) {
         attribute *a = &v->attributes[lo];
         if (a->fork) { fork = a; continue; }
-        if (!a->data) { v->why = "a file's attribute is stored in an unknown way"; return false; }
+        if (!a->data && !read_stream(v, a)) { v->why = "a file's attribute can't be read"; return false; }
         if (S_ISLNK(n->mode)) { n->data = a->data; a->data = NULL; n->size = strlen((char *)n->data); return true; }
         if (S_ISREG(n->mode) && a->size >= 16 && le32(a->data) == 0x636d7066) {
             packed = true; n->packing = (uint8_t)le32(a->data + 4); n->size = le64(a->data + 8);
@@ -210,7 +221,14 @@ static bool give_contents(volume *v, inode *i) {
     return give_extents(v, n, fork->stream);
 }
 
-static bool load(volume *v, struct i64_disk *disk) {
+// A piece of a file's contents in a sealed volume, which has a tree for these alone
+static bool piece_record(volume *v, const uint8_t *key, uint32_t ks, const uint8_t *value, uint32_t vs) {
+    if (ks < 16 || vs < 16 || !GROW(v, extents, extent)) return false;
+    v->extents[v->extent_count++] = (extent){ le64(key), { le64(key + 8), le64(value) & 0x00ffffffffffffff, le64(value + 8) * v->block } };
+    return true;
+}
+
+static bool load(volume *v, i64_node **root) {
     uint8_t *b = malloc(MAX_BLOCK), *best = NULL;
     uint64_t newest = 0, tree, map;
     if (!b) return false;
@@ -232,12 +250,17 @@ static bool load(volume *v, struct i64_disk *disk) {
     if (memcmp(b + 32, "APSB", 4)) goto bad;
     v->hashed = le64(b + 56) & 9;
     map = le64(b + 128); tree = le64(b + 136);
-    if (!load_map(v, map) || !walk(v, resolve(v, tree), true, 0, 0, 0, file_record)) goto bad;
+    if (!load_map(v, map)) goto bad;
+    uint64_t pieces = le64(b + 1032);
+    v->sealed = le64(b + 56) & 0x20;
+    v->first_child = v->sealed ? tree : 0;
+    if (!walk(v, resolve(v, tree), true, 0, 0, 0, file_record)) goto bad;
+    if (v->sealed && !walk(v, pieces, false, 0, 16, 16, piece_record)) goto bad;
     for (size_t i = 0; i < v->inode_count; i++) if (!give_contents(v, &v->inodes[i])) goto bad;
     inode *top = find_inode(v, 2);
     v->why = "the volume has no folders";
     if (!top || !S_ISDIR(top->node->mode)) goto bad;
-    top->node->names = 1; disk->root = top->node;
+    top->node->names = 1; *root = top->node;
     v->why = "a folder of the volume is damaged";
     for (size_t i = 0; i < v->entry_count; i++) {
         inode *in = find_inode(v, v->entries[i].id);
@@ -264,12 +287,13 @@ bad:
     return false;
 }
 
-bool i64_apfs_load(struct i64_disk *disk) {
-    volume v = { .im = disk->image, .why = "out of memory" };
-    bool ok = load(&v, disk);
-    if (!ok) i64_fail(disk, "%s", v.why);
+i64_node *i64_apfs_load(i64_image *image, const char **why) {
+    volume v = { .im = image, .why = "out of memory" };
+    i64_node *root = NULL;
+    bool ok = load(&v, &root);
+    if (!ok) { *why = v.why; root = NULL; }
+    for (size_t i = 0; i < v.inode_count; i++) v.inodes[i].node->image = image;
     // what has got no name isn't in the tree; after a failure nothing is
-    if (!ok) disk->root = NULL;
     for (size_t i = 0; i < v.inode_count; i++) if (!ok || !v.inodes[i].node->names) {
         if (!ok) v.inodes[i].node->kid_count = 0;
         i64_node_free(v.inodes[i].node);
@@ -277,5 +301,5 @@ bool i64_apfs_load(struct i64_disk *disk) {
     for (size_t i = 0; i < v.entry_count; i++) free(v.entries[i].name);
     for (size_t i = 0; i < v.attribute_count; i++) free(v.attributes[i].data);
     free(v.map); free(v.inodes); free(v.entries); free(v.extents); free(v.attributes);
-    return ok;
+    return root;
 }

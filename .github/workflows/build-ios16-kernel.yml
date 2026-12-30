@@ -3,7 +3,7 @@ name: Build the kernel for 64-bit iOS
 # Apple's open-source kernel (XNU 8796, that of iOS 16) for QEMU's virt machine, with the patches of
 # ios-sweet and asoft-ios (MIT) and the build script of blacktop (MIT). These are the steps of
 # asoft-ios's own workflow. The kernel is under the Apple Public Source License 2.0.
-# engine/ios64/kernel-patches holds this project's own changes, for the userland of iOS 11.
+# engine/ios64/kernel-patches holds this project's own changes, for the userlands of iOS 11 and 16.
 #
 # build-ipa.yml runs this. It keeps the kernel until what goes into it changes.
 

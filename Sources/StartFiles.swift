@@ -1,6 +1,6 @@
 import Foundation
 
-/// Small files that the kernel of iOS 11 writes to the device's disk each time before iOS starts, see
+/// Small files that the kernel of 64-bit iOS writes to the device's disk each time before iOS starts, see
 /// engine/ios64/kernel-patches/0218-files-from-the-start.patch.
 struct StartFiles {
     private(set) var data = Data()
@@ -32,13 +32,14 @@ struct StartFiles {
         add(folder + "/sound", driver, owner: 0, mode: 0o100755)
     }
 
-    init(cellular: Cellular, symbol: Cellular.Symbol, zone: TimeZone = .current) {
+    init(system: Int, cellular: Cellular, symbol: Cellular.Symbol, zone: TimeZone = .current) {
         // Zones that got their names after iOS 11, and the ones there that have been like them
         let newer = [
             "Europe/Kyiv": "Europe/Kiev", "America/Nuuk": "America/Godthab", "America/Ciudad_Juarez": "America/Ojinaga",
             "America/Coyhaique": "America/Punta_Arenas", "Asia/Qostanay": "Asia/Almaty", "Pacific/Kanton": "Pacific/Enderbury"
         ]
         addLink("/private/var/db/timezone/localtime", to: "/usr/share/zoneinfo/" + (newer[zone.identifier] ?? zone.identifier))
+        guard system < 16 else { return } // It has another structure there.
         add("/private/var/mobile/Library/SpringBoard/statusBarOverrides",
             cellular.isOn ? Self.statusBar(cellular, symbol) : Data(), owner: 501)
     }

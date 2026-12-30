@@ -11,6 +11,9 @@
  * relocations: no initialised data, no tables of pointers, and the system's functions are reached by distance
  * (glengine64-stubs.s). Its variables live in the plug-in's own zeroed ones (struct globals).
  */
+#ifndef IOS
+#define IOS 11
+#endif
 typedef unsigned char u8;
 typedef unsigned int u32;
 typedef int i32;
@@ -229,23 +232,28 @@ static void h_glGetFloatv(GC *g, u32 pname, float *v)
     "GL_OES_framebuffer_object GL_OES_matrix_palette GL_OES_packed_depth_stencil GL_OES_point_size_array " \
     "GL_OES_point_sprite GL_OES_read_format GL_OES_rgb8_rgba8 GL_OES_stencil8 GL_OES_stencil_wrap " \
     "GL_OES_texture_mirrored_repeat "
+#if IOS >= 16
+#define ASTC "GL_KHR_texture_compression_astc_ldr "
+#else
+#define ASTC
+#endif
 #define EXT_2 "GL_OES_mapbuffer GL_EXT_map_buffer_range GL_APPLE_clip_distance GL_APPLE_sync " \
     "GL_APPLE_texture_format_BGRA8888 GL_APPLE_texture_max_level GL_EXT_blend_minmax GL_EXT_discard_framebuffer " \
     "GL_EXT_occlusion_query_boolean GL_EXT_read_format_bgra GL_EXT_texture_filter_anisotropic GL_EXT_texture_rg " \
     "GL_EXT_texture_storage GL_IMG_read_format GL_IMG_texture_compression_pvrtc GL_OES_depth24 GL_OES_depth_texture " \
     "GL_OES_fbo_render_mipmap GL_OES_packed_depth_stencil GL_OES_rgb8_rgba8 GL_OES_standard_derivatives " \
-    "GL_OES_texture_float GL_OES_texture_half_float GL_OES_texture_half_float_linear GL_OES_vertex_array_object "
+    "GL_OES_texture_float GL_OES_texture_half_float GL_OES_texture_half_float_linear GL_OES_vertex_array_object " ASTC
 
 static const char *h_glGetString(GC *g, u32 name)
 {
-    int es2 = g->api == 2;
+    int es2 = g->api >= 2;
 
     switch (name) {
     case 0x1F00: return "Apple Inc.";
     case 0x1F01: return "Apple A7 GPU";
-    case 0x1F02: return es2 ? "OpenGL ES 2.0 Apple A7 GPU - 128.3.2" : "OpenGL ES-CM 1.1 Apple A7 GPU - 128.3.2";
+    case 0x1F02: return g->api == 3 ? "OpenGL ES 3.0 Apple A7 GPU - 128.3.2" : es2 ? "OpenGL ES 2.0 Apple A7 GPU - 128.3.2" : "OpenGL ES-CM 1.1 Apple A7 GPU - 128.3.2";
     case 0x1F03: return !es2 ? EXT_1 : g->caps & CAP_FRAMEBUFFER_FETCH ? EXT_2 "GL_EXT_shader_framebuffer_fetch " : EXT_2;
-    case 0x8B8C: if (es2) return "OpenGL ES GLSL ES 1.00";
+    case 0x8B8C: if (g->api == 3) return "OpenGL ES GLSL ES 3.00"; if (es2) return "OpenGL ES GLSL ES 1.00";
     }
     T6(OP_SET_ERROR | 1ul << 32, g, 0x0500 /* GL_INVALID_ENUM */, 0, 0, 0, 0, 0);
     return NULL;
@@ -516,7 +524,7 @@ __attribute__((used)) i32 my_gliChoosePixelFormat(struct pixel_format **out, i32
 
 
     G->format.renderer = 0x01026200;
-    G->format.flags = 0x100;
+    G->format.flags = 0x100 | (IOS >= 16 ? 0x20000 : 0);       /* has a renderer; can do ES 3 */
     *out = &G->format;
     if (n) *n = 1;
     return 0;
@@ -533,10 +541,12 @@ __attribute__((used)) i32 my_gliCreateContextWithShared(GC **out, void *format, 
 
     *out = NULL;
     say(apis == 0x10 ? "[gles] context 1\n" : apis == 0x20 ? "[gles] context 2\n" : "[gles] context 3 asked\n");
-    if (apis != 0x10 && apis != 0x20) return 0x2710;    /* OpenGL ES 3 isn't there: programs then ask for 2 */
+    /* CoreAnimation of iOS 16 draws with an ES 3 context alone, but uses next to nothing that ES 2 doesn't have. For
+     * programs of iOS 11 ES 3 isn't there: they then ask for 2. */
+    if (apis != 0x10 && apis != 0x20 && (IOS < 16 || apis != 0x40)) return 0x2710;
     if (!(g = calloc(1, sizeof(*g)))) return 0x2720;
     if (!(g->queue = calloc(BATCH_WORDS, 4))) { free(g); return 0x2720; }
-    g->api = apis == 0x10 ? 1 : 2;
+    g->api = apis == 0x10 ? 1 : apis == 0x20 ? 2 : 3;
     os_unfair_lock_lock(&G->lock);
     for (p = G->groups; p && p->shared != shared; p = p->next) { }
     if (!p && (p = calloc(1, sizeof(*p)))) {
@@ -548,7 +558,7 @@ __attribute__((used)) i32 my_gliCreateContextWithShared(GC **out, void *format, 
     }
     if (p) p->users++;
     os_unfair_lock_unlock(&G->lock);
-    r = p && p->host ? trap6(OP_NEW_CONTEXT | 2ul << 32, 0, p->host, g->api, 0, 0, 0, 0) : -1;
+    r = p && p->host ? trap6(OP_NEW_CONTEXT | 2ul << 32, 0, p->host, g->api == 1 ? 1 : 2, 0, 0, 0, 0) : -1;
     if (r <= 0) {
         say("[gles] no context\n");
         os_unfair_lock_lock(&G->lock);

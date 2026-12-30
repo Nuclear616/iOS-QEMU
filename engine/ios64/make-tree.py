@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Makes the device tree of the emulated iPhone 5s for iOS 11: what a kernel gets to know about its machine.
+"""Makes the device tree of an emulated iPhone with 64-bit iOS: what a kernel gets to know about its machine.
 
-Usage: ASOFT_TOOLS=<asoft-ios>/tools make-tree.py <output>
+Usage: ASOFT_TOOLS=<asoft-ios>/tools make-tree.py n51ap|d201ap <output>
 
-It is asoft-ios's tree for QEMU's machine "virt" (mkadt.py, MIT) with the 5s's identity, screen and network adapters.
-Apple's description of the product isn't in it: the app adds it from the firmware file, see ../disk/boot.c.
+It is asoft-ios's tree for QEMU's machine "virt" (mkadt.py, MIT) with the device's identity, screen and network adapters.
+Apple's description of the product isn't in it: the app adds it from the firmware file, see disk/boot.c.
 """
 import os
 import sys
@@ -14,12 +14,17 @@ sys.path.insert(0, os.environ["ASOFT_TOOLS"])
 import adt  # noqa: E402
 import mkadt  # noqa: E402
 
-WIDTH, HEIGHT, SCALE = 640, 1136, 2
+SCALE = 2
+DEVICES = {  # width, height, model, chip
+    "n51ap": (640, 1136, "iPhone6,1", 0x8960),  # iPhone 5s, iOS 11
+    "d201ap": (750, 1334, "iPhone10,4", 0x8015),  # iPhone 8, iOS 16
+}
 WIFI, BLUETOOTH = b"\x02QEMU\x01", b"\x02QEMU\x02"
 
 
-def main(output):
-    mkadt.FB, mkadt.FB_W, mkadt.FB_H, mkadt.FB_STRIDE = 0x44000000, WIDTH, HEIGHT, WIDTH * 4
+def main(board, output):
+    width, height, model, chip = DEVICES[board]
+    mkadt.FB, mkadt.FB_W, mkadt.FB_H, mkadt.FB_STRIDE = 0x44000000, width, height, width * 4 + 63 & ~63
     mkadt.HIGH_PHYS_BASE, mkadt.HIGH_MEM_SIZE = 0x48000000, 2 << 30
     mkadt.d22ap_product = lambda: [("PLACE", b"")]
     root = mkadt.build(seed=bytes(64), qemu=True, highmem=True)
@@ -44,26 +49,27 @@ def main(output):
     chosen = find("chosen")
     put(chosen, "mac-address-wifi0", WIFI)
     put(chosen, "mac-address-bluetooth0", BLUETOOTH)
-    put(chosen, "chip-id", number(0x8960))
+    put(chosen, "chip-id", number(chip))
     put(chosen, "display-scale", number(SCALE))
-    put(chosen, "crypto-hash-method", text("sha1"))
+    if board == "n51ap":
+        put(chosen, "crypto-hash-method", text("sha1"))
     add(find("arm-io"), "wlan", ("local-mac-address", WIFI))
     add(find("arm-io"), "bluetooth", ("local-mac-address", BLUETOOTH))
-    put(find("arm-io", "disp0"), "canvas-width", number(WIDTH))
-    put(find("arm-io", "disp0"), "canvas-height", number(HEIGHT))
+    put(find("arm-io", "disp0"), "canvas-width", number(width))
+    put(find("arm-io", "disp0"), "canvas-height", number(height))
     put(find("buttons"), "home-button-type", number(0))
     product = find("product")
     product.props = [prop for prop in product.props if prop[0] != "PLACE"]
     put(root, "serial-number", b"QEMU00000001".ljust(32, b"\0"))
-    put(root, "compatible", b"".join(map(text, ("N51AP", "iPhone6,1", "xiaomi,sweet", "qcom,sm7150", "AppleARM"))))
-    put(root, "model", text("iPhone6,1"))
-    put(root, "target-type", text("N51"))
-    put(root, "target-sub-type", text("N51AP"))
+    put(root, "compatible", b"".join(map(text, (board.upper(), model, "xiaomi,sweet", "qcom,sm7150", "AppleARM"))))
+    put(root, "model", text(model))
+    put(root, "target-type", text(board[:-2].upper()))
+    put(root, "target-sub-type", text(board.upper()))
     with open(output, "wb") as file:
         file.write(adt.serialize(root))
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) != 3 or sys.argv[1] not in DEVICES:
         sys.exit(__doc__)
-    main(sys.argv[1])
+    main(*sys.argv[1:])

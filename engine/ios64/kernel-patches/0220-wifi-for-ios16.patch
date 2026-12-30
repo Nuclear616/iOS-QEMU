@@ -1,0 +1,16 @@
+The Wi-Fi service of iOS 16 takes the interface that says it is for the "Infrastructure" role, whatever its class. Its requests are those
+of iOS 11.
+
+diff --git a/iokit/Kernel/arm/SweetWiFi.cpp b/iokit/Kernel/arm/SweetWiFi.cpp
+index dc69a20..a9cb6b6 100644
+--- a/iokit/Kernel/arm/SweetWiFi.cpp
++++ b/iokit/Kernel/arm/SweetWiFi.cpp
+@@ -193,6 +193,8 @@ IO80211Interface::init(IONetworkController *controller)
+ 	setProperty("IO80211DriverVersion", "SWEET virtio Wi-Fi");
+ 	setProperty("IO80211CountryCode", WIFI_COUNTRY);
+ 	setProperty("IO80211Locale", "FCC");
++	/* The wifid of iOS 16 looks for this instead of the class. */
++	setProperty("IO80211InterfaceRole", "Infrastructure");
+ 	/* An iOS without wifid still gets its connection. */
+ 	after(fFallback, 90 * 1000);
+ 	return true;
