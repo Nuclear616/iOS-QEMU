@@ -86,10 +86,10 @@ index 7ee8e86..bec393e 100755
  SweetVirtioNet::reclaimTx()
 diff --git a/iokit/Kernel/arm/SweetWiFi.cpp b/iokit/Kernel/arm/SweetWiFi.cpp
 new file mode 100644
-index 0000000..3e07765
+index 0000000..0609ff5
 --- /dev/null
 +++ b/iokit/Kernel/arm/SweetWiFi.cpp
-@@ -0,0 +1,579 @@
+@@ -0,0 +1,578 @@
 +/*
 + * SWEET Wi-Fi: makes the virtio network card (SweetVirtioNet.cpp) a Wi-Fi
 + * adapter for iOS's wifid. The card's interface has the class name wifid,
@@ -111,9 +111,8 @@ index 0000000..3e07765
 +#include <pexpert/pexpert.h>
 +
 +extern "C" {
++#include <libkern/copyio.h>
 +#include <sys/kern_event.h>
-+extern int copyin(const uint64_t uaddr, void *kaddr, size_t len);
-+extern int copyout(const void *kaddr, uint64_t udaddr, size_t len);
 +extern void proc_selfname(char *buf, int size);
 +}
 +
