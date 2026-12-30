@@ -84,8 +84,8 @@ static engine_library libraries[ENGINE_COUNT] = {
 };
 /* Neither this nor what it has changes while an engine runs. */
 static engine_functions engines[ENGINE_COUNT];
-static _Atomic(engine_functions *) running = &engines[ENGINE_32];
-#define engine (*atomic_load_explicit(&running, memory_order_relaxed))
+static _Atomic(engine_functions *) current_engine = &engines[ENGINE_32];
+#define engine (*atomic_load_explicit(&current_engine, memory_order_relaxed))
 
 static atomic_int engine_state = QEMU_IOS_STATE_IDLE;
 static int engine_argc;
@@ -118,7 +118,7 @@ static bool load_unused(int kind, char *error_message, size_t error_capacity) {
             engines[kind] = found;
         }
         library->is_used = true;
-        atomic_store(&running, &engines[kind]);
+        atomic_store(&current_engine, &engines[kind]);
     }
     pthread_mutex_unlock(&library_lock);
     return result;
