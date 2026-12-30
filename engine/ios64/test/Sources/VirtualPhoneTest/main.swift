@@ -4,7 +4,7 @@
 //     Sets the device up. engine is a qemu-system-aarch64 with engine/lighttouch/patches and engine/ios64/engine-patches.
 // VirtualPhoneTest arguments <kernel> <tree.bin> <changes.bin> <device> <serial log>
 //     Prints the arguments to start it with, one per line, and writes the files that they name. What the device saves
-//     goes to a copy of its disk, or to the disk itself with IN_PLACE=1.
+//     goes to a copy of its disk, or to the disk itself with IN_PLACE=1. SYMBOL is lte or wiFi, for the status bar.
 // Cydia comes from the archive CYDIA, if there is one, and the driver for sound from SOUND. Run it in this folder.
 
 import FirmwareKit
@@ -18,15 +18,20 @@ func parts(_ index: Int) -> VirtualPhone.Parts { .init(kernel: url(index), tree:
 let phone = VirtualPhone.board(ProcessInfo.processInfo.environment["BOARD"] ?? "n51ap")!
 let inPlace = ProcessInfo.processInfo.environment["IN_PLACE"] != nil
 let sound = ProcessInfo.processInfo.environment["SOUND"].map(URL.init(fileURLWithPath:))
+let symbol = Cellular.Symbol(rawValue: ProcessInfo.processInfo.environment["SYMBOL"] ?? "") ?? .wiFi
 let cydia = ProcessInfo.processInfo.environment["CYDIA"].map(URL.init(fileURLWithPath:))
 
 /// The picture in a PPM file as the engine has it for the app
 func screen(_ picture: URL) -> [UInt8]? {
-    guard let data = try? Data(contentsOf: picture), data.count > phone.screenBytes / 4 * 3 else { return nil }
-    let colors = [UInt8](data.suffix(phone.screenBytes / 4 * 3))
+    // QEMU fills its rows up to a multiple of 4 bytes, which the format doesn't know.
+    let row = (phone.width * 3 + 3) & ~3
+    guard let data = try? Data(contentsOf: picture), data.count > row * phone.height else { return nil }
+    let colors = [UInt8](data.suffix(row * phone.height))
     var screen = [UInt8](repeating: 0, count: phone.screenBytes)
-    for pixel in 0..<phone.screenBytes / 4 {
-        for part in 0..<3 { screen[pixel * 4 + part] = colors[pixel * 3 + part] }
+    for y in 0..<phone.height {
+        for x in 0..<phone.width {
+            for part in 0..<3 { screen[(y * phone.width + x) * 4 + part] = colors[y * row + x * 3 + part] }
+        }
     }
     return screen
 }
@@ -87,7 +92,8 @@ case "arguments" where command.count == 6:
     print(try phone.arguments(
         base: url(4).appendingPathComponent("base", isDirectory: true),
         changes: inPlace ? nil : url(4).appendingPathComponent("changes", isDirectory: true), parts: parts(1), serial: url(5),
-        work: url(4).appendingPathComponent("start", isDirectory: true)).joined(separator: "\n"))
+        work: url(4).appendingPathComponent("start", isDirectory: true),
+        files: StartFiles(system: phone.system, cellular: Cellular(), symbol: symbol)).joined(separator: "\n"))
 default:
     print("See main.swift for the arguments.")
     exit(2)

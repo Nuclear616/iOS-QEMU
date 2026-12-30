@@ -39,36 +39,52 @@ struct StartFiles {
             "America/Coyhaique": "America/Punta_Arenas", "Asia/Qostanay": "Asia/Almaty", "Pacific/Kanton": "Pacific/Enderbury"
         ]
         addLink("/private/var/db/timezone/localtime", to: "/usr/share/zoneinfo/" + (newer[zone.identifier] ?? zone.identifier))
-        guard system < 16 else { return } // It has another structure there.
         add("/private/var/mobile/Library/SpringBoard/statusBarOverrides",
-            cellular.isOn ? Self.statusBar(cellular, symbol) : Data(), owner: 501)
+            cellular.isOn ? Self.statusBar(cellular, symbol, system < 16 ? .ios11 : .ios16) : Data(), owner: 501)
     }
 
-    /// What iOS 11's status bar shows in place of what it finds out itself: UIKit's structure StatusBarOverrideData
-    private static func statusBar(_ cellular: Cellular, _ symbol: Cellular.Symbol) -> Data {
-        let values = 48
-        var bar = Data(count: 0xaa8)
+    /// Where the parts of UIKit's structure StatusBarOverrideData are. It has a byte for each symbol, bits for the values
+    /// that count, and then StatusBarData with a byte for each symbol and the values.
+    private struct StatusBarLayout {
+        var size: Int, values: Int
+        /// Among the symbols: the bars, the name, the kind of network
+        var barsItem: Int, nameItem: Int, networkItem: Int
+        /// The byte with the first bits, and the bits of those values and of what the name is on its own
+        var bits: Int, barsBit: Int, nameBits: [Int], networkBit: Int
+        /// Among the values. The name may have a second place, for when there is less room.
+        var bars: Int, names: [Int], network: Int
+
+        static let ios11 = StatusBarLayout(
+            size: 0xaa8, values: 48, barsItem: 3, nameItem: 4, networkItem: 5,
+            bits: 35, barsBit: 2, nameBits: [3, 7], networkBit: 10, bars: 168, names: [172, 272], network: 1608)
+        /// As +[UIStatusBar getData:forRequestedData:withOverrides:] of 16.7.16 reads it
+        static let ios16 = StatusBarLayout(
+            size: 0xf68, values: 64, barsItem: 4, nameItem: 6, networkItem: 9,
+            bits: 46, barsBit: 4, nameBits: [6, 11], networkBit: 15, bars: 0x1b8, names: [0x1c0, 0x288], network: 0x830)
+    }
+
+    /// What the status bar shows in place of what iOS finds out itself
+    private static func statusBar(_ cellular: Cellular, _ symbol: Cellular.Symbol, _ layout: StatusBarLayout) -> Data {
+        var bar = Data(count: layout.size)
         func put(_ number: Int32, at offset: Int) {
             withUnsafeBytes(of: number.littleEndian) { bar.replaceSubrange(offset..<offset + 4, with: $0) }
         }
-        // The symbols that shall be there: the bars, the name, the kind of network
-        for item in [3, 4, 5] {
+        func use(_ bit: Int) { bar[layout.bits + bit / 8] |= 1 << (bit % 8) }
+        func show(_ item: Int) {
             bar[item] = 1
-            bar[values + item] = 1
+            bar[layout.values + item] = 1
         }
-        // The values below that count: the bars, the name and what it is, and the kind of network
-        bar[35] = 1 << 2 | 1 << 3 | 1 << 7
-        put(Int32(cellular.bars), at: values + 168)
-        for offset in [172, 272] {
-            let name = Data(cellular.name.utf8.prefix(99))
-            bar.replaceSubrange(values + offset..<values + offset + name.count, with: name)
-        }
+        show(layout.barsItem)
+        use(layout.barsBit)
+        put(Int32(cellular.bars), at: layout.values + layout.bars)
+        show(layout.nameItem)
+        layout.nameBits.forEach(use)
+        let name = Data(cellular.name.utf8.prefix(99))
+        for place in layout.names.map({ layout.values + $0 }) { bar.replaceSubrange(place..<place + name.count, with: name) }
         if symbol == .lte {
-            bar[36] = 1 << 2
-            put(4, at: values + 1608)
-        } else {
-            bar[5] = 0
-            bar[values + 5] = 0
+            show(layout.networkItem)
+            use(layout.networkBit)
+            put(4, at: layout.values + layout.network)
         }
         return bar
     }
