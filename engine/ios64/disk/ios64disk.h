@@ -57,6 +57,14 @@ typedef bool (*i64_progress)(void *context, double fraction);
 bool i64_write(i64_disk *disk, const char *output, uint64_t size, i64_decompose decompose, i64_progress progress,
                void *context, i64_result *result);
 
+// What the kernel needs in memory at its start. `kernel` is the app's packed kernel (mkpayload.py's format), `tree`
+// the app's device tree, and `apple_tree` the firmware's DeviceTree file: its description of the product goes into the
+// app's tree. Writes `image`, which belongs into memory at `*address`, and `start`, a few instructions for *entry.
+bool i64_boot_files(const void *kernel, size_t kernel_size, const void *tree, size_t tree_size,
+                    const void *apple_tree, size_t apple_tree_size, const char *command_line, uint64_t memory,
+                    const char *image, const char *start, uint64_t *address, uint64_t *entry,
+                    char *error, size_t error_size);
+
 #ifdef __cplusplus
 }
 #endif
