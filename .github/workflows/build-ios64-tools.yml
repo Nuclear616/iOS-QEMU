@@ -21,8 +21,8 @@ jobs:
       PROCURSUS: b6185221bf1ce3dda8b4baeee61e75e3f7c7d399
       PACKAGES: >-
         coreutils bash sed grep findutils diffutils gzip bzip2 tar xz dpkg debianutils
-        shell-cmds system-cmds uikittools ldid firmware-sbin profile.d
-        gettext ncurses readline zstd zlib-ng libmd pcre2 libxcrypt openssl libgmp10 openpam libiosexec file-cmds dash
+        shell-cmds uikittools ldid firmware-sbin profile.d
+        gettext ncurses readline zstd zlib-ng libmd pcre2 libxcrypt openssl libgmp10 openpam libiosexec file-cmds
     steps:
       - name: Get the recipes
         run: |
@@ -50,19 +50,23 @@ jobs:
             https://downloads.sourceforge.net/project/lzmautils/xz-5.4.4.tar.xz
           get dpkg_1.22.6.tar.xz $L/dpkg/1.22.6/dpkg_1.22.6.tar.xz $D/20240601T000000Z/pool/main/d/dpkg/dpkg_1.22.6.tar.xz
           get debianutils_5.19.tar.xz $L/debianutils/5.19/debianutils_5.19.tar.xz $D/20240715T000000Z/pool/main/d/debianutils/debianutils_5.19.tar.xz
-          get dash-0.5.12.tar.gz https://git.kernel.org/pub/scm/utils/dash/dash.git/snapshot/dash-0.5.12.tar.gz
+          get libmd-1.1.0.tar.xz $L/libmd/1.1.0-2/libmd_1.1.0.orig.tar.xz $D/20230901T000000Z/pool/main/libm/libmd/libmd_1.1.0.orig.tar.xz
           # iOS has no pthread_jit_write_protect_np
           sed -i '' 's/--enable-jit/--disable-jit/' makefiles/pcre2.mk
-          # tar's own Makefile.in is good; without this it asks for the automake version it was made with
-          sed -i '' 's|$(MAKE) -C $(BUILD_WORK)/tar|$(MAKE) AUTOMAKE=: ACLOCAL=: AUTOCONF=: AUTOHEADER=: -C $(BUILD_WORK)/tar|' makefiles/tar.mk
+          # tar's own Makefile.in is good; without this it asks for the automake version it was made with. It also misses the
+          # libraries for translations.
+          sed -i '' 's|$(MAKE) -C $(BUILD_WORK)/tar|$(MAKE) AUTOMAKE=: ACLOCAL=: AUTOCONF=: AUTOHEADER=: LIBS="-lintl -liconv" -C $(BUILD_WORK)/tar|' makefiles/tar.mk
           # new compilers want [[maybe_unused]] in another place than coreutils has it
           python3 - <<'P'
           p = 'makefiles/coreutils.mk'; s = open(p).read()
           k = "\tcd $(BUILD_WORK)/coreutils && autoreconf -fi\n"; assert k in s
           s = s.replace(k, k + "\tsed -i 's/_GL_ATTRIBUTE_MAYBE_UNUSED \\[\\[__maybe_unused__\\]\\]/_GL_ATTRIBUTE_MAYBE_UNUSED __attribute__ ((__unused__))/' $(BUILD_WORK)/coreutils/lib/config.hin\n", 1)
+          # the additional program getent can't be downloaded any more
+          import re
+          s, n = re.subn(r"\t\$\(call DOWNLOAD_FILES[^\n]*\n[^\n]*getent-darwin[^\n]*\n|\t\$\(call EXTRACT_TAR,getent-darwin[^\n]*\n|"
+                         r"\t\+\$\(MAKE\) -C \$\(BUILD_WORK\)/coreutils/getent-darwin(?:[^\n]*\\\n)+[^\n]*\n", "", s)
+          assert n == 3 and "getent-darwin" not in s, n
           open(p, 'w').write(s)
-          p = 'makefiles/system-cmds.mk'; s = open(p).read(); k = '-DPRIVATE -D__APPLE_PRIVATE'; assert k in s
-          open(p, 'w').write(s.replace(k, '-Wno-int-conversion -Wno-incompatible-pointer-types ' + k, 1))
           P
           git diff --stat
 

@@ -84,9 +84,10 @@ static int read_directories(const uint8_t *s, size_t size, directory *out, int r
     if (count > 64 || 12 + 8ull * count > size) return 0;
     for (uint32_t i = 0; i < count; i++) {
         uint32_t at = be32(s + 12 + 8 * i + 4);
-        if (at > size - 44) return 0;
+        if (at > size - 4) return 0;
         const uint8_t *c = s + at;
         if (be32(c) != 0xfade0c02) continue;
+        if (size - at < 44) return 0;
         directory d = { at + (size_t)be32(c + 16), be32(c + 28), 0, c[36], be32(c + 32), c[37] };
         if (n == room || c[39] < 12 || c[39] > 16 || (d.kind != 1 && d.kind != 2 && d.kind != 3) || d.size > (d.kind == 1 ? 20 : 32)) return 0;
         d.page = 1u << c[39];
