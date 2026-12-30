@@ -1,8 +1,9 @@
-CoreAnimation of iOS 16, when it draws with OpenGL ES, asks for surfaces around pictures that are in memory already. It was
-told that this had worked, without a surface, and crashed. Refused, it copies the picture into a texture, as on iOS 11.
+CoreAnimation of iOS 16, when it draws with OpenGL ES, asks for surfaces around pictures that are in memory already, with calls of their
+own and by an address in the properties of a new surface. It was told that this had worked: without a surface it crashed, with an empty
+one app icons stayed invisible. Refused, it copies the picture into a texture, as on iOS 11.
 
 diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
-index 41e43bf..ad60ca9 100644
+index 41e43bf..a176455 100644
 --- a/iokit/Kernel/arm/SweetSurface.cpp
 +++ b/iokit/Kernel/arm/SweetSurface.cpp
 @@ -45,6 +45,8 @@
@@ -14,7 +15,19 @@ index 41e43bf..ad60ca9 100644
  	kSweetSurfaceLimits             = 13,
  	kSweetSurfaceLookupFromPort     = 34,
  	kSweetSurfaceCreatePort         = 35,
-@@ -914,6 +916,10 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
+@@ -775,6 +777,11 @@ IOSurfaceRootUserClient::create(IOExternalMethodArguments *args)
+ 		return kIOReturnBadArgument;
+ 	}
+ 
++	if (!sweet_old_userland() && props->getObject("IOSurfaceAddress") != NULL) {
++		/* Around memory the caller has already: a surface with memory of its own would show nothing of it. */
++		props->release();
++		return kIOReturnUnsupported;
++	}
+ 	SweetSurface *s = sweet_surface_alloc();
+ 	if (s == NULL) {
+ 		props->release();
+@@ -914,6 +921,10 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
  		sweet_surf_log_once("sel", selector);
  		return kIOReturnSuccess;
  	}
