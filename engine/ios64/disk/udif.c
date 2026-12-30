@@ -1,0 +1,222 @@
+// Random access to the contents of a compressed Apple disk image (UDIF)
+#include "internal.h"
+
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <zlib.h>
+
+#ifdef __APPLE__
+#include <compression.h>
+#else
+#include <lzfse.h>
+#endif
+
+enum { SECTOR = 512, SLOTS = 48, LARGEST = 64 << 20 };
+
+typedef struct {
+    uint32_t type;
+    uint64_t start, bytes, at, length; // in bytes: the place on the disk, and in the file
+} chunk;
+
+struct i64_image {
+    int fd;
+    uint64_t base, partition, partition_size;
+    chunk *chunks;
+    size_t count, room;
+    struct { size_t index; uint8_t *data; uint64_t used; } slot[SLOTS];
+    uint64_t clock;
+    uint8_t *packed;
+    size_t packed_room;
+};
+
+static bool all(int fd, void *to, size_t size, uint64_t at) {
+    for (uint8_t *p = to; size;) {
+        ssize_t n = pread(fd, p, size < 1 << 26 ? size : 1 << 26, (off_t)at);
+        if (n <= 0) return false;
+        p += n; at += (uint64_t)n; size -= (size_t)n;
+    }
+    return true;
+}
+
+size_t i64_unpack_lzfse(void *to, size_t room, const void *from, size_t size) {
+#ifdef __APPLE__
+    return compression_decode_buffer(to, room, from, size, NULL, COMPRESSION_LZFSE);
+#else
+    return lzfse_decode_buffer(to, room, from, size, NULL);
+#endif
+}
+
+size_t i64_unpack_zlib(void *to, size_t room, const void *from, size_t size) {
+    uLongf n = room;
+    return uncompress(to, &n, from, size) == Z_OK ? n : 0;
+}
+
+static int by_start(const void *a, const void *b) {
+    const chunk *x = a, *y = b;
+    return x->start < y->start ? -1 : x->start > y->start;
+}
+
+// One table of chunks ("mish"), as it lies base64-coded in the image's property list
+static bool table(i64_image *im, const uint8_t *m, size_t size, uint64_t data_fork, uint64_t limit) {
+    if (size < 204 || be32(m) != 0x6d697368) return false;
+    uint64_t first = be64(m + 8), n = be32(m + 200);
+    if (n > (size - 204) / 40 || first > UINT64_MAX / SECTOR / 4) return false;
+    for (uint64_t i = 0; i < n; i++) {
+        const uint8_t *e = m + 204 + 40 * i;
+        chunk c = { be32(e), 0, 0, 0, be64(e + 32) };
+        uint64_t sector = be64(e + 8), sectors = be64(e + 16), at = be64(e + 24);
+        if (c.type == 0xffffffff || c.type == 0x7ffffffe || !sectors) continue;
+        if (sector > UINT64_MAX / SECTOR / 4 || sectors > UINT64_MAX / SECTOR / 4) return false;
+        c.start = (first + sector) * SECTOR; c.bytes = sectors * SECTOR;
+        if (c.type != 0 && c.type != 2) {
+            if (at > limit || data_fork > limit - at || c.length > limit - at - data_fork) return false;
+            if (c.bytes > LARGEST && c.type != 1) return false;
+            c.at = im->base + data_fork + at;
+        }
+        if (im->count == im->room) {
+            size_t room = im->room ? im->room * 2 : 4096;
+            chunk *p = realloc(im->chunks, room * sizeof *p);
+            if (!p) return false;
+            im->chunks = p; im->room = room;
+        }
+        im->chunks[im->count++] = c;
+    }
+    return true;
+}
+
+static size_t base64(const char *s, const char *end, uint8_t *out) {
+    uint32_t v = 0; int bits = 0; uint8_t *o = out;
+    for (; s < end; s++) {
+        int c = *s, d = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
+        if (d < 0) continue;
+        v = v << 6 | (uint32_t)d; bits += 6;
+        if (bits >= 8) { bits -= 8; *o++ = (uint8_t)(v >> bits); }
+    }
+    return (size_t)(o - out);
+}
+
+static bool tables(i64_image *im, char *xml, size_t size, uint64_t data_fork, uint64_t limit) {
+    char *end = xml + size, *p = memmem(xml, size, "<key>blkx</key>", 15);
+    if (!p) return false;
+    char *stop = memmem(p, (size_t)(end - p), "</array>", 8);
+    if (!stop) return false;
+    while ((p = memmem(p, (size_t)(stop - p), "<data>", 6))) {
+        p += 6;
+        char *q = memmem(p, (size_t)(stop - p), "</data>", 7);
+        if (!q) return false;
+        size_t n = base64(p, q, (uint8_t *)p); // the decoded bytes never reach the part that is still to be read
+        if (!table(im, (uint8_t *)p, n, data_fork, limit)) return false;
+        p = q;
+    }
+    return im->count > 0;
+}
+
+static bool disk_read(i64_image *im, uint64_t at, void *to, size_t size) {
+    uint8_t *out = to;
+    while (size) {
+        size_t lo = 0, hi = im->count;
+        while (lo < hi) { size_t mid = (lo + hi) / 2; if (im->chunks[mid].start <= at) lo = mid + 1; else hi = mid; }
+        if (!lo) return false;
+        chunk *c = &im->chunks[lo - 1];
+        uint64_t in = at - c->start;
+        if (in >= c->bytes) return false;
+        size_t n = c->bytes - in < size ? (size_t)(c->bytes - in) : size;
+        if (c->type == 0 || c->type == 2) memset(out, 0, n);
+        else if (c->type == 1) {
+            if (in + n > c->length || !all(im->fd, out, n, c->at + in)) return false;
+        } else {
+            int s = -1, old = 0;
+            for (int i = 0; i < SLOTS; i++) {
+                if (im->slot[i].data && im->slot[i].index == lo) { s = i; break; }
+                if (im->slot[i].used < im->slot[old].used) old = i;
+            }
+            if (s < 0) {
+                s = old;
+                if (c->length > LARGEST) return false;
+                if (im->packed_room < c->length) {
+                    uint8_t *p = realloc(im->packed, (size_t)c->length);
+                    if (!p) return false;
+                    im->packed = p; im->packed_room = (size_t)c->length;
+                }
+                free(im->slot[s].data);
+                im->slot[s].index = 0;
+                im->slot[s].data = malloc((size_t)c->bytes + 1);
+                if (!im->slot[s].data || !all(im->fd, im->packed, (size_t)c->length, c->at)) return false;
+                size_t got = c->type == 0x80000007 ? i64_unpack_lzfse(im->slot[s].data, (size_t)c->bytes + 1, im->packed, (size_t)c->length)
+                    : c->type == 0x80000005 ? i64_unpack_zlib(im->slot[s].data, (size_t)c->bytes, im->packed, (size_t)c->length) : 0;
+                if (got != c->bytes) return false;
+                im->slot[s].index = lo;
+            }
+            im->slot[s].used = ++im->clock;
+            memcpy(out, im->slot[s].data + in, n);
+        }
+        out += n; at += n; size -= n;
+    }
+    return true;
+}
+
+bool i64_image_read(i64_image *im, uint64_t at, void *to, size_t size) {
+    return at <= im->partition_size && size <= im->partition_size - at && disk_read(im, im->partition + at, to, size);
+}
+
+// The partition with APFS from the disk's table
+static bool partition(i64_image *im) {
+    static const uint8_t APFS[16] = { 0xef, 0x57, 0x34, 0x7c, 0, 0, 0xaa, 0x11, 0xaa, 0x11, 0, 0x30, 0x65, 0x43, 0xec, 0xac };
+    uint8_t h[4096];
+    for (int size = 512; size <= 4096; size *= 8) {
+        if (!disk_read(im, (uint64_t)size, h, 512) || memcmp(h, "EFI PART", 8)) continue;
+        uint64_t at = le64(h + 72) * (uint64_t)size; uint32_t n = le32(h + 80), each = le32(h + 84);
+        if (each < 128 || each > sizeof h || n > 1024) return false;
+        for (uint32_t i = 0; i < n; i++) {
+            if (!disk_read(im, at + (uint64_t)i * each, h, each)) return false;
+            if (memcmp(h, APFS, 16)) continue;
+            uint64_t first = le64(h + 32), last = le64(h + 40);
+            if (last < first || last > UINT64_MAX / 8192) return false;
+            im->partition = first * (uint64_t)size; im->partition_size = (last - first + 1) * (uint64_t)size;
+            return true;
+        }
+        return false;
+    }
+    // no table: the volume itself
+    chunk *c = &im->chunks[im->count - 1];
+    im->partition = 0; im->partition_size = c->start + c->bytes;
+    return true;
+}
+
+i64_image *i64_image_open(const char *path, uint64_t offset, uint64_t length, const char **why) {
+    i64_image *im = calloc(1, sizeof *im);
+    if (!im) { *why = "out of memory"; return NULL; }
+    char *xml = NULL;
+    struct stat st;
+    uint8_t k[512];
+    im->fd = open(path, O_RDONLY | O_CLOEXEC);
+    *why = "the disk image can't be read";
+    if (im->fd < 0 || fstat(im->fd, &st) || (uint64_t)st.st_size < offset) goto bad;
+    if (!length) length = (uint64_t)st.st_size - offset;
+    if (length < 512 || length > (uint64_t)st.st_size - offset || !all(im->fd, k, 512, offset + length - 512)) goto bad;
+    im->base = offset;
+    *why = "this isn't a compressed disk image";
+    if (memcmp(k, "koly", 4)) goto bad;
+    uint64_t data_fork = be64(k + 24), at = be64(k + 216), size = be64(k + 224);
+    if (at > length || size > length - at || size > 256 << 20 || !(xml = malloc((size_t)size + 1)) || !all(im->fd, xml, (size_t)size, offset + at)) goto bad;
+    *why = "the disk image's tables are damaged";
+    if (!tables(im, xml, (size_t)size, data_fork, length)) goto bad;
+    qsort(im->chunks, im->count, sizeof(chunk), by_start);
+    if (!partition(im)) { *why = "the disk image has no APFS partition"; goto bad; }
+    free(xml);
+    return im;
+bad:
+    free(xml);
+    i64_image_close(im);
+    return NULL;
+}
+
+void i64_image_close(i64_image *im) {
+    if (!im) return;
+    if (im->fd >= 0) close(im->fd);
+    for (int i = 0; i < SLOTS; i++) free(im->slot[i].data);
+    free(im->packed); free(im->chunks); free(im);
+}
