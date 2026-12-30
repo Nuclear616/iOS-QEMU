@@ -44,7 +44,10 @@ private struct SpeedPage: View {
                     }
                 }
             }
-            ClassicNote(text: "iOS 8 to 10 are slow for some minutes after the first start, while they put their files in order.")
+            ClassicGroup(footer: "A line on the picture of the device: how many pictures it shows per second while something moves, the longest wait between two of them, how much of the processor the app uses, and whether this \(BuiltInJIT.device) is too warm to be fast.") {
+                ClassicToggle(icon: .speed, title: "Show Speed", isOn: $fileStore.showsSpeed)
+            }
+            ClassicNote(text: "iOS 8 to 11 are slow for some minutes after the first start, while they put their files in order.")
         }
     }
 }

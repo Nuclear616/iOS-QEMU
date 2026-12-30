@@ -30,6 +30,9 @@ final class QEMUFileStore: ObservableObject {
     @Published var showsSetupAssistant = UserDefaults.standard.bool(forKey: "showsSetupAssistant") {
         didSet { UserDefaults.standard.set(showsSetupAssistant, forKey: "showsSetupAssistant") }
     }
+    @Published var showsSpeed = UserDefaults.standard.bool(forKey: "showsSpeed") {
+        didSet { UserDefaults.standard.set(showsSpeed, forKey: "showsSpeed") }
+    }
     @Published var speed = Speed(rawValue: UserDefaults.standard.string(forKey: "speed") ?? "") ?? .balanced {
         didSet { UserDefaults.standard.set(speed.rawValue, forKey: "speed") }
     }

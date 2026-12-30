@@ -22,7 +22,8 @@ enum Speed: String, CaseIterable {
         }
     }
 
-    /// How often the screen of a device with one processor draws, per second
+    /// How often the screen of a device with one processor draws, per second. The others draw at their own pace: with half
+    /// of the moments to show a picture, they would miss every other one, and only get slower.
     var refreshRate: Int { self == .performance ? 30 : 60 }
 
     /// Of the pictures of web pages, see WebPage. Those of 1 are exact, and several times as large.

@@ -46,6 +46,7 @@ final class GuestScreenView: UIView {
     /// The iPad's panel is mounted on its side, with the top of the device at its left edge.
     private let isTurned: Bool
     private let screenLayer = CALayer()
+    private var meter: SpeedMeter?
     /// The fingers that the guest knows of, at most as many as the engine can follow.
     private var fingers: [UITouch?]
 
@@ -83,10 +84,15 @@ final class GuestScreenView: UIView {
         } else if displayLink == nil {
             // The proxy keeps the display link from retaining this view.
             let link = CADisplayLink(target: DisplayLinkProxy(self), selector: #selector(DisplayLinkProxy.tick))
-            let rate = Float(Speed.current.refreshRate)
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: min(rate, 30), maximum: rate, preferred: rate)
+            // Also for a device that draws less often, since it doesn't do that in step with this one.
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
             link.add(to: .main, forMode: .common)
             displayLink = link
+            if UserDefaults.standard.bool(forKey: "showsSpeed") {
+                let meter = SpeedMeter()
+                addSubview(meter)
+                self.meter = meter
+            }
         }
     }
 
@@ -102,6 +108,7 @@ final class GuestScreenView: UIView {
         screenLayer.position = CGPoint(x: rect.midX, y: rect.midY)
         screenLayer.bounds.size = isTurned ? CGSize(width: rect.height, height: rect.width) : rect.size
         cover?.frame = rect
+        meter?.frame = CGRect(x: rect.minX + 4, y: rect.maxY - 20, width: rect.width - 8, height: 16)
     }
 
     /// The guest picture, centred and as large as fits without distortion.
@@ -115,7 +122,10 @@ final class GuestScreenView: UIView {
     }
 
     fileprivate func refresh() {
+        meter?.update()
         guard let frame = engine.frame(after: shownSequence) else { return }
+        meter?.countPicture()
+        if let meter, meter !== subviews.last { bringSubviewToFront(meter) }
         let isFirst = shownSequence == 0
         shownSequence = frame.sequence
         let size = CGSize(width: frame.image.width, height: frame.image.height)

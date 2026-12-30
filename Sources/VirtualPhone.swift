@@ -199,7 +199,7 @@ enum VirtualPhone {
     /// The arguments that start the device in the folder at base. What it saves goes to the folder at changes, or to the
     /// base itself without one. work is for files that this start needs.
     static func arguments(
-        base: URL, changes: URL?, parts: Parts, serial: URL, work: URL, processors: Int = 4, refreshRate: Int = 60
+        base: URL, changes: URL?, parts: Parts, serial: URL, work: URL, processors: Int = 4
     ) throws -> [String] {
         let manager = FileManager.default
         var disk = base.appendingPathComponent(File.disk)
@@ -217,7 +217,7 @@ enum VirtualPhone {
         }
         let image = work.appendingPathComponent(File.image), start = work.appendingPathComponent(File.start)
         try manager.createDirectory(at: work, withIntermediateDirectories: true)
-        let line = bootArguments(processors: processors, refreshRate: refreshRate)
+        let line = bootArguments(processors: processors)
         let kernel = try Data(contentsOf: parts.kernel, options: .alwaysMapped), tree = try Data(contentsOf: parts.tree)
         let appleTree = try Data(contentsOf: base.appendingPathComponent(File.tree))
         var message = [CChar](repeating: 0, count: 256)
@@ -248,14 +248,14 @@ enum VirtualPhone {
     }
 
     /// What Apple's boot loader would tell the kernel, and the settings of the kernel for this machine
-    private static func bootArguments(processors: Int, refreshRate: Int) -> String {
+    private static func bootArguments(processors: Int) -> String {
         let locale = Locale.current
         let region = locale.regionCode ?? "US"
         let clock = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale)?.contains("a") == false ? 24 : 12
         return """
             debug=0xc serial=3 cpus=\(processors) keepsyms=1 -enable_kprintf_spam -noprogress rd=vblkroot0 vblkrw=1 rootrw=1 \
             unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin launchd_unsecure_cache=1 wdt=-1 \
-            launchd_disable_all_timeouts=1 sweetfb_hz=\(refreshRate) sweetfb_noconsole=1 sweetfb_keepon=1 \
+            launchd_disable_all_timeouts=1 sweetfb_hz=60 sweetfb_noconsole=1 sweetfb_keepon=1 \
             maxmem=\(memory >> 20) asoft_tz=\(TimeZone.current.identifier) asoft_region=\(region) asoft_clock=\(clock) \
             old_userland=1 ipc_control_port_options=0 reply_port_semantics=0 task_exc_guard_default=0 -disable_aslr
             """

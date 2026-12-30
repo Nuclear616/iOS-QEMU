@@ -581,7 +581,7 @@ final class DeviceLibrary: ObservableObject {
             base: folder.appendingPathComponent("base", isDirectory: true),
             changes: folder.appendingPathComponent("changes", isDirectory: true),
             parts: Self.virtualPhoneParts(), serial: Self.console(of: id),
-            work: Self.workFolder.appendingPathComponent("start", isDirectory: true), refreshRate: store.speed.refreshRate)
+            work: Self.workFolder.appendingPathComponent("start", isDirectory: true))
         try Self.start(arguments, log: folder.appendingPathComponent("emulator.log"), is64Bit: true)
         message = nil
         let engine = LightTouchGuestEngine(panelSize: VirtualPhone.screen, turnsOff: true)
