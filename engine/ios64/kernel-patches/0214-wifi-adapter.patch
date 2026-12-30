@@ -106,10 +106,10 @@ index 7ee8e86..c9fc8aa 100755
  SweetVirtioNet::reclaimTx()
 diff --git a/iokit/Kernel/arm/SweetWiFi.cpp b/iokit/Kernel/arm/SweetWiFi.cpp
 new file mode 100644
-index 0000000..31dca1f
+index 0000000..6694dd0
 --- /dev/null
 +++ b/iokit/Kernel/arm/SweetWiFi.cpp
-@@ -0,0 +1,584 @@
+@@ -0,0 +1,599 @@
 +/*
 + * SWEET Wi-Fi: makes the virtio network card (SweetVirtioNet.cpp) a Wi-Fi
 + * adapter for iOS's wifid. The card's interface has the class name wifid,
@@ -189,6 +189,17 @@ index 0000000..31dca1f
 +	uint32_t     count;
 +	wifi_channel channel[128];
 +};
++
++/* With EVENT_LINK: wifid drops one that is shorter than this. */
++struct wifi_link_event {
++	uint8_t  down;
++	int32_t  rssi;
++	uint32_t unknown[2];
++	uint8_t  involuntary;
++	uint32_t reason;
++	uint32_t subreason;
++};
++static_assert(sizeof(wifi_link_event) == 28, "the length that wifid checks");
 +
 +/* A network in the list, 0x98 bytes; the caller gives the place for its information elements */
 +struct wifi_network {
@@ -348,9 +359,13 @@ index 0000000..31dca1f
 +		removeProperty("IO80211SSID");
 +	}
 +	sweet_vnet_link(fController, joined);
-+	event(EVENT_LINK, NULL, 0);
++	wifi_link_event link = {};
++	uint32_t status[2] = { 0, 0 };  /* and the reason */
++	link.down = !joined;
++	link.rssi = WIFI_RSSI;
++	event(EVENT_LINK, &link, sizeof(link));
 +	event(EVENT_BSSID, NULL, 0);
-+	event(EVENT_SSID, NULL, 0);
++	event(EVENT_SSID, status, sizeof(status));
 +}
 +
 +void
