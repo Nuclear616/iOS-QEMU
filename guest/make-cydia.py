@@ -41,13 +41,14 @@ FOLDER = os.path.dirname(os.path.abspath(__file__))
 LIST = os.path.join(FOLDER, "cydia-packages.txt")
 LIST_1 = os.path.join(FOLDER, "cydia-1-packages.txt")
 LIST_64 = os.path.join(FOLDER, "cydia-64-packages.txt")
+FEATURES_64 = os.path.join(FOLDER, "cydia-64-features.txt")
 # Its packages came without the address of their server.
 SOURCES_1 = b"deb http://apt.saurik.com/ tangelo main\n"
 # The base tools for 64-bit iOS that Cydia, its scripts and those of packages use, and what these need
-TOOLS_64 = """bash bzip2 coreutils darwintools debianutils diffutils dpkg file-cmds findutils firmware-sbin gpgv grep gzip ldid
-    libassuan0 libcrypt2 libgcrypt20 libgmp10 libgpg-error0 libintl8 libiosexec1 liblz4-1 liblzma5 libmd0 libncursesw6 libnpth0 libpam-modules libpam2 libpcre2-8-0
-    libplist3 libreadline8 libssl3 libz-ng2 libzstd1 ncurses-bin ncurses-term profile.d sed shell-cmds system-cmds tar
-    uikittools xz-utils zstd""".split()
+TOOLS_64 = """bash bzip2 coreutils darwintools debianutils diffutils dpkg file-cmds findutils firmware-sbin gpgv grep gzip
+    ldid libassuan0 libcrypt2 libgcrypt20 libgmp10 libgpg-error0 libintl8 libiosexec1 liblz4-1 liblzma5 libmd0
+    libncursesw6 libnpth0 libpam-modules libpam2 libpcre2-8-0 libplist3 libreadline8 libssl3 libz-ng2 libzstd1
+    ncurses-bin ncurses-term profile.d sed shell-cmds system-cmds tar uikittools xz-utils zstd""".split()
 # Packages which others on Cydia's servers ask for, and whose newest versions there only have 32-bit code. These empty
 # ones take their places, so that Cydia doesn't install those.
 STAND_INS = {
@@ -289,8 +290,8 @@ def listed(directory, list_path):
         yield name, fetch(directory, name, digest)
 
 
-def pack(packages, output, repair_path=None, more_status=()):
-    """Adds the packages, and what dpkg knows about them."""
+def pack(packages, output, repair_path=None, more_status=(), without=()):
+    """Adds the packages but for some of their files, and what dpkg knows about them."""
     status = list(more_status)
     for name, contents in packages:
         if repair_path and os.path.basename(name).startswith("cydia_"):
@@ -309,7 +310,7 @@ def pack(packages, output, repair_path=None, more_status=()):
             path = clean(member.name)
             if path:
                 paths.append("/" + path)
-                if package in WITHOUT_FILES:
+                if package in WITHOUT_FILES or path in without:
                     continue
                 output.add(member, path, data.extractfile(member).read() if member.isfile() else b"")
         info = output.database + "info/" + package + "."
@@ -362,8 +363,28 @@ def version_64(directory, tools, output_path):
         stand_ins.append(f"Package: {package}\nStatus: install ok installed\nPriority: required\nSection: System\n"
                          "Installed-Size: 0\nMaintainer: iOS QEMU\nArchitecture: iphoneos-arm\nVersion: 99:1\n"
                          f"Description: stand-in ({reason})\nTag: role::cydia")
-    pack([*listed(directory, LIST_64), *tools_64(tools)], output, more_status=stand_ins)
+    with open(FEATURES_64) as file:
+        features = [line.split() for line in file if line[0] != "#"]
+    for feature, number in features:
+        name, about = "", "virtual dependency"
+        if feature == "firmware":
+            name, about = "\nName: iOS Firmware", "almost impressive Apple frameworks"
+        output.add_file(output.database + "info/" + feature + ".list", b"/.\n")
+        stand_ins.append(f"Package: {feature}\nEssential: yes\nStatus: install ok installed\nPriority: required\nSection: System\n"
+                         f"Installed-Size: 0\nMaintainer: Jay Freeman (saurik) <saurik@saurik.com>\nArchitecture: iphoneos-arm\n"
+                         f"Version: {number}\nDescription: {about}\nTag: role::cydia{name}")
+    # Cydia adds those itself if this is not there.
+    output.add_file("var/lib/cydia/firmware.ver", b"6\n")
+    # These programs of Cydia only have 32-bit code. The last one is for encrypted disks, which this one isn't.
+    replaced = {"du": b'exec /usr/bin/du "$@"', "cfversion": b"echo " + dict(features)["cy+lib.corefoundation"].encode(),
+                "setnsfpn": b"exit 0"}
+    folder = "usr/libexec/cydia/"
+    pack([*listed(directory, LIST_64), *tools_64(tools)], output, more_status=stand_ins,
+         without={folder + name for name in replaced})
+    for name, command in replaced.items():
+        output.add_file(folder + name, b"#!/bin/bash\n" + command + b"\n", 0o755)
     output.add_link("bin/sh", "bash")
+    output.add_link("User", "/var/mobile")
     # APT's helpers, see apt-methods.m. They are one program, which does what its name says.
     with open(os.path.join(tools, "apt-methods"), "rb") as file:
         output.add_file("usr/lib/apt/methods/http", file.read(), 0o755)

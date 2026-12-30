@@ -100,6 +100,8 @@ Apps have to fit the device: they name the oldest version that they run on, and 
 
 iOS 8 and 9 can't write to their system volume while they run. There, a script takes the place of `dpkg` and keeps what Cydia asks for. The next time that you start the device, the app first starts it from Apple's restore disk, which can write to that volume, and lets the real `dpkg` finish (`engine/lighttouch/guest/it_packages.c`). There is no Substrate for them, so tweaks do not work. iOS 10 has no Cydia, as it only loads libraries that Apple has signed.
 
+iOS 11 gets Cydia 1.1.30, the last one, which has 64-bit code. The tools under it in Saurik's repository are 32-bit, which iOS 11 can't run, so the app brings its own: `.github/workflows/build-ios64-tools.yml` builds `dpkg`, `bash` and the others from their sources, and `guest/apt-methods.m` takes the place of APT's helpers for downloads and signatures. `guest/make-cydia.py --64-bit` puts them together. Packages install as on a real device, but only those with 64-bit code work, and there are no tweaks.
+
 The iPhone 5, the iPhone 4S, the iPhone 4 and the iPod touch 4G use the cameras of the iPhone that the app runs on, while a camera app is open in them (`Sources/GuestCamera.swift`, `engine/lighttouch/patches/0010-cameras-show-what-the-host-sees.patch`). Without permission for the camera, they see a test picture. Photos were tried with both cameras of the iPhone 5 and the iPhone 4, videos were not. The small preview of the last photo stays black on the iPhone 4.
 
 **Settings → Start with “Hello”** shows Apple's setup assistant on devices with iOS 5 or later that you get from then on. It is off by default, and they start at the Home screen.

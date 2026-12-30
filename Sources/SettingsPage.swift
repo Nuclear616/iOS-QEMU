@@ -15,7 +15,7 @@ struct SettingsPage: View {
                 .buttonStyle(ClassicRowStyle())
                 ClassicLink(icon: .internet, title: "Internet") { InternetPage() }
             }
-            ClassicGroup(footer: "Every version up to iOS 9 gets Cydia while it is set up. For one that you have already, delete it and get it again.") {
+            ClassicGroup(footer: "Every version but iOS 10 gets Cydia while it is set up. For one that you have already, delete it and get it again.") {
                 ClassicToggle(icon: .cydia, title: "Install Cydia", isOn: $fileStore.installsCydia)
                 ClassicLink(title: "About Cydia") { CydiaPage() }
             }
@@ -81,6 +81,7 @@ private struct CydiaPage: View {
                 }
                 ClassicLabel(title: "iOS 8 and 9", detail: "Cydia downloads the packages, and the app installs them the next time that you start the device. Tweaks do not work there.").classicRow()
                 ClassicLabel(title: "iOS 10", detail: "There is no Cydia. This version does not load the libraries that it needs.").classicRow()
+                ClassicLabel(title: "iOS 11", detail: "Cydia installs packages as on a real device, but only those for 64-bit processors work. Tweaks do not work there.").classicRow()
             }
         }
     }
@@ -92,7 +93,7 @@ private struct StoragePage: View {
 
     var body: some View {
         ClassicPage(title: "Storage", back: "Settings") {
-            ClassicGroup(footer: "Most iOS versions take up 0.5 to 2 GB, iOS 8 to 10 about 6 GB, and more as you use them. To delete one, tap the trash next to it.") {
+            ClassicGroup(footer: "Most iOS versions take up 0.5 to 2 GB, iOS 8 to 11 about 6 GB, and more as you use them. To delete one, tap the trash next to it.") {
                 ClassicLabel(title: "Available", value: fileStore.availableStorage).classicRow()
             }
             // Only for those who still have the iPod touch 2G that the app began with.
