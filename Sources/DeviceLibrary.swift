@@ -17,7 +17,7 @@ final class DeviceLibrary: ObservableObject {
 
     /// The ones that are set up
     @Published private(set) var installed: Set<String> = []
-    /// Those of them with Cydia
+    /// Those of them with Cydia or Sileo
     @Published private(set) var jailbroken: Set<String> = []
     @Published private(set) var job: Job?
     /// How the last thing that was done to a device ended
@@ -299,7 +299,7 @@ final class DeviceLibrary: ObservableObject {
         let folder = "ios\(phone.system)", isOld = phone.system < 16
         return try .init(kernel: part("ios64-kernel"), tree: part(folder + "-tree.bin"), changes: part(folder + "-changes.bin"),
                          sound: isOld ? part("ios11-sound") : nil, soundInfo: isOld ? part("ios11-sound.plist") : nil,
-                         cydia: installsCydia && isOld ? part("cydia-64.tar.gz") : nil)
+                         cydia: installsCydia ? part(isOld ? "cydia-64.tar.gz" : "sileo-16.tar.gz") : nil)
     }
 
     /// Runs a 64-bit iPhone for the first time, until its Lock screen has been there for a while.

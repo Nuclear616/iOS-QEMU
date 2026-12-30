@@ -21,9 +21,9 @@ struct SettingsPage: View {
                 }
                 .buttonStyle(ClassicRowStyle())
             }
-            ClassicGroup(footer: "Every version but iOS 10 gets Cydia while it is set up. For one that you have already, delete it and get it again.") {
-                ClassicToggle(icon: .cydia, title: "Install Cydia", isOn: $fileStore.installsCydia)
-                ClassicLink(title: "About Cydia") { CydiaPage() }
+            ClassicGroup(footer: "Every version but iOS 10 gets Cydia while it is set up, and iOS 16 gets Sileo, which does the same. For one that you have already, delete it and get it again.") {
+                ClassicToggle(icon: .cydia, title: "Install Cydia or Sileo", isOn: $fileStore.installsCydia)
+                ClassicLink(title: "About Cydia and Sileo") { CydiaPage() }
             }
             ClassicGroup(footer: "iOS 5 and later then begin with Apple’s setup assistant, as a new iPhone does. This counts for versions that you get from now on.") {
                 ClassicToggle(icon: .setup, title: "Start with “Hello”", isOn: $fileStore.showsSetupAssistant)
@@ -123,7 +123,7 @@ private struct CydiaPage: View {
     @EnvironmentObject private var fileStore: QEMUFileStore
 
     var body: some View {
-        ClassicPage(title: "About Cydia", back: "Settings") {
+        ClassicPage(title: "Cydia and Sileo", back: "Settings") {
             ClassicGroup {
                 ClassicLabel(title: "iPhone OS 1 to iOS 7", detail: "Cydia installs packages as on a real device.").classicRow()
                 if fileStore.hasGuest {
@@ -132,7 +132,7 @@ private struct CydiaPage: View {
                 ClassicLabel(title: "iOS 8 and 9", detail: "Cydia downloads the packages, and the app installs them the next time that you start the device. Tweaks do not work there.").classicRow()
                 ClassicLabel(title: "iOS 10", detail: "There is no Cydia. This version does not load the libraries that it needs.").classicRow()
                 ClassicLabel(title: "iOS 11", detail: "Cydia installs packages as on a real device, but only those for 64-bit processors work. Tweaks do not work there.").classicRow()
-                ClassicLabel(title: "iOS 16", detail: "There is no Cydia, which nobody makes for this version.").classicRow()
+                ClassicLabel(title: "iOS 16", detail: "Nobody makes Cydia for this version. Sileo installs packages for iOS 15 and 16, the ones for “rootless” jailbreaks. Tweaks do not work there.").classicRow()
             }
         }
     }
@@ -144,7 +144,7 @@ private struct StoragePage: View {
 
     var body: some View {
         ClassicPage(title: "Storage", back: "Settings") {
-            ClassicGroup(footer: "Most iOS versions take up 0.5 to 2 GB, iOS 8 to 11 about 6 GB, and more as you use them. To delete one, tap the trash next to it.") {
+            ClassicGroup(footer: "Most iOS versions take up 0.5 to 2 GB, iOS 8 to 11 about 6 GB, iOS 16 about 11 GB, and more as you use them. To delete one, tap the trash next to it.") {
                 ClassicLabel(title: "Available", value: fileStore.availableStorage).classicRow()
             }
             // Only for those who still have the iPod touch 2G that the app began with.

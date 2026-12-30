@@ -1,0 +1,131 @@
+Textures that iOS 16 uses: half floats by ES 3's name of the type, 10 bits per colour, bytes in the other order, and
+blocks of ASTC, for its icons and symbols. The GPU gets the blocks as they are.
+
+--- a/hw/arm/gles-host-angle-gl.h
++++ b/hw/arm/gles-host-angle-gl.h
+@@ -41,6 +41,7 @@
+     F(glColorPointer) \
+     F(glCompileShader) \
+     F(glCopyTexImage2D) \
++    F(glCompressedTexImage2D) \
+     F(glCopyTexSubImage2D) \
+     F(glCreateProgram) \
+     F(glCreateShader) \
+@@ -254,6 +255,7 @@
+ #define glColorPointer (*gles_angle_fn_glColorPointer)
+ #define glCompileShader (*gles_angle_fn_glCompileShader)
+ #define glCopyTexImage2D (*gles_angle_fn_glCopyTexImage2D)
++#define glCompressedTexImage2D (*gles_angle_fn_glCompressedTexImage2D)
+ #define glCopyTexSubImage2D (*gles_angle_fn_glCopyTexSubImage2D)
+ #define glCreateProgram (*gles_angle_fn_glCreateProgram)
+ #define glCreateShader (*gles_angle_fn_glCreateShader)
+--- a/hw/arm/gles-host.c
++++ b/hw/arm/gles-host.c
+@@ -2136,7 +2136,10 @@
+     case GL_FLOAT:
+         return 4 * gles_components(fmt);
+     case GLES_HALF_FLOAT_OES:
++    case GL_HALF_FLOAT_ARB:                     /* ES 3's name of it */
+         return 2 * gles_components(fmt);
++    case 0x8368:                                /* GL_UNSIGNED_INT_2_10_10_10_REV */
++        return fmt == GL_RGBA ? 4 : 0;
+     default:
+         return 0;
+     }
+@@ -2151,6 +2154,42 @@
+     return type;
+ }
+ 
++/*
++ * glTexImage2D and glTexSubImage2D (sub: ifmt unused). An ES 3 host takes half floats by ES 3's name of the type and
++ * with a sized internal format; one of an earlier version only by the name of the extension, with an unsized one.
++ */
++static void gles_tex_image(bool sub, GLenum target, GLint level, GLint x, GLint y, GLenum ifmt, GLsizei w, GLsizei h,
++                           GLint border, GLenum fmt, uint32_t type, const void *px, size_t bytes)
++{
++    g_autofree uint8_t *turned = NULL;
++
++    bool half = type == GLES_HALF_FLOAT_OES || type == GL_HALF_FLOAT_ARB;
++    if (type == 0x8368 && ifmt == GL_RGBA) ifmt = 0x8059;   /* RGB10_A2 */
++#ifdef GLES_HOST_ANGLE
++    /* ES has no packed 32-bit types: bytes in the other order are turned around. */
++    if (type == GL_UNSIGNED_INT_8_8_8_8 && px) {
++        const uint8_t *p = px;
++
++        turned = g_malloc(bytes);
++        for (size_t i = 0; i + 4 <= bytes; i += 4) stl_le_p(turned + i, ldl_be_p(p + i));
++        px = turned;
++    }
++    if (type == GL_UNSIGNED_INT_8_8_8_8 || type == GL_UNSIGNED_INT_8_8_8_8_REV) type = GL_UNSIGNED_BYTE;
++    if (half && (fmt == GL_RGBA || fmt == GL_RGB || fmt == GL_RG)) {
++        while (glGetError() != GL_NO_ERROR) {
++        }
++        if (sub) glTexSubImage2D(target, level, x, y, w, h, fmt, GL_HALF_FLOAT, px);
++        else glTexImage2D(target, level, fmt == GL_RGBA ? GL_RGBA16F : fmt == GL_RGB ? GL_RGB16F : GL_RG16F, w, h, border,
++                          fmt, GL_HALF_FLOAT, px);
++        if (glGetError() == GL_NO_ERROR) return;
++        ifmt = fmt;
++    }
++#endif
++    if (half) type = GLES_HALF_FLOAT_OES;
++    if (sub) glTexSubImage2D(target, level, x, y, w, h, fmt, gles_host_type(type), px);
++    else glTexImage2D(target, level, ifmt, w, h, border, fmt, gles_host_type(type), px);
++}
++
+ /* GL_UNPACK_ALIGNMENT in force, defaulting to ES 1.1's 4 if the guest never
+  * set it. */
+ static uint32_t gles_unpack(void)
+@@ -4866,7 +4905,7 @@
+         }
+         /* No client data: unpack row-byte settings cannot affect allocation. */
+         gles_texture_begin();
+-        glTexImage2D(target, level, host_internal, w, h, 0, format, type, NULL);
++        gles_tex_image(false, target, level, 0, 0, host_internal, w, h, 0, format, type, NULL, 0);
+         if (gles_texture_end(target, level, (GLESPVRTCLevel){0})) return -1;
+         w = MAX(w / 2, 1u); h = MAX(h / 2, 1u);
+     }
+@@ -8552,8 +8591,8 @@
+          * row layout verbatim, so the host unpacks it with that layout. */
+         gles_unpack_apply(&unpack);
+         gles_texture_begin();
+-        glTexImage2D(target, level, ifmt == GL_BGRA ? GL_RGBA : ifmt, w, h,
+-                     border, fmt, gles_host_type(type), px);
++        gles_tex_image(false, target, level, 0, 0, ifmt == GL_BGRA ? GL_RGBA : ifmt, w, h, border, fmt, type, px,
++                       n);
+         glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+         if (gles_texture_end(target, level, (GLESPVRTCLevel){0})) {
+             gles_debug_texture(target);
+@@ -8666,7 +8705,7 @@
+         }
+         gles_unpack_apply(&unpack);
+         gles_texture_begin();
+-        glTexSubImage2D(target, level, xoff, yoff, w, h, fmt, gles_host_type(type), px);
++        gles_tex_image(true, target, level, xoff, yoff, 0, w, h, 0, fmt, type, px, n);
+         glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+         if (gles_texture_end(target, level, (GLESPVRTCLevel){0})) {
+             gles_debug_texture(target);
+@@ -8695,6 +8734,24 @@
+         if (!src) {
+             return -1;
+         }
++#ifdef GLES_HOST_ANGLE
++        /* ASTC (KHR_texture_compression_astc_ldr, linear and sRGB): iOS 16's icons and symbols. Every GPU the app runs
++         * on reads it, so the blocks go there as they are. */
++        if ((ifmt >= 0x93B0 && ifmt <= 0x93BD) || (ifmt >= 0x93D0 && ifmt <= 0x93DD)) {
++            if (!gles_charge_texture(target, level, imgsz)) {
++                gles_debug_texture(target);
++                return gles_reject(GL_OUT_OF_MEMORY);
++            }
++            gles_texture_begin();
++            glCompressedTexImage2D(target, level, ifmt, w, h, 0, imgsz, src);
++            if (gles_texture_end(target, level, (GLESPVRTCLevel){0})) {
++                gles_refuse("astc:0x%x", ifmt);
++                gles_debug_texture(target);
++                return -1;
++            }
++            return 0;
++        }
++#endif
+         /* Decoded output is always tightly packed RGBA8, whatever the guest's
+          * GL_UNPACK_ALIGNMENT says about its own compressed bytes. */
+         gles_unpack_tight();

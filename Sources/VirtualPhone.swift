@@ -40,7 +40,7 @@ struct VirtualPhone {
         /// The driver for sound, see engine/ios64/sound
         var sound: URL?
         var soundInfo: URL?
-        /// Cydia and what it needs, for a new device that shall have it
+        /// Cydia, or Sileo from iOS 16 on, and what it needs, for a new device that shall have it
         var cydia: URL?
     }
 
@@ -132,7 +132,7 @@ struct VirtualPhone {
             let disk = try SystemDisk(ipsw: ipsw, member: members.system)
             let changes = try Data(contentsOf: parts.changes)
             if system >= 16 {
-                try prepare16(disk, more: more, build: entry.build, changes: changes)
+                try prepare16(disk, more: more, build: entry.build, changes: changes, hasSileo: parts.cydia != nil)
             } else {
                 try prepare11(disk, build: entry.build, changes: changes)
             }
@@ -190,6 +190,11 @@ struct VirtualPhone {
     /// Everything that is different from the system in the firmware
     private func prepare11(_ disk: SystemDisk, build: String, changes: Data) throws {
         try prepare(disk, build: build)
+        // Depending on the country, there is either Videos or TV. A step of the first start removes the other one, and would
+        // wait forever, as neither is installed the usual way.
+        try disk.remove("private/var/staged_system_apps/Videos.app")
+        try disk.remove("System/Library/DataClassMigrators/VideosMigrator.migrator")
+        try installApps(on: disk)
         try disk.replace("private/etc/fstab", with: Data("/dev/vblkroot0 / hfs rw 0 1\n".utf8))
         try disk.changeCache("System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64", changes)
         try disk.change("System/Library/Caches/com.apple.xpcd/xpcd_cache.dylib", Services.withoutUnusable)
@@ -209,7 +214,7 @@ struct VirtualPhone {
         ] as [String: Any]), mode: 0o644)
     }
 
-    private func prepare16(_ disk: SystemDisk, more: [(image: URL, folder: String)], build: String, changes: Data) throws {
+    private func prepare16(_ disk: SystemDisk, more: [(image: URL, folder: String)], build: String, changes: Data, hasSileo: Bool) throws {
         try prepare(disk, build: build)
         // On a device, the parts of the system that are in images of their own appear in their places on the start.
         try disk.makeFolder("private/preboot/Cryptexes")
@@ -220,10 +225,7 @@ struct VirtualPhone {
             try disk.changeCaches("\(system)/\(cache)", changes)
         }
         for part in more { try disk.nameAgain(part.folder, at: "") }
-        // The apps that a device installs from there after it was set up
-        for app in try disk.list("private/var/staged_system_apps") where app.hasSuffix(".app") {
-            try disk.move("private/var/staged_system_apps/" + app, to: "Applications/" + app)
-        }
+        try installApps(on: disk)
         for folder in ["diagnostics", "uuidtext", "diagnostics/timesync"] {
             try disk.makeFolder("private/var/db/" + folder, owner: 272)
             try disk.put("private/var/db/\(folder)/.migrated", Data(), owner: 272, mode: 0o644)
@@ -238,6 +240,13 @@ struct VirtualPhone {
             let unusable = Set(["CommCenter", "driverkitd", "bluetoothd"].map { "com.apple." + $0 })
             services = services.filter { !unusable.contains($0.value["Label"] as? String ?? "") }
             for name in services.keys { services[name]?["_PanicOnCrash"] = nil }
+            if hasSileo {
+                // What make-sileo.py adds: the script sets up the tools, and starts the services of packages.
+                services["/System/Library/LaunchDaemons/ios-qemu.start.plist"] = [
+                    "Label": "ios-qemu.start", "RunAtLoad": true, "UserName": "root", "AbandonProcessGroup": true,
+                    "ProgramArguments": ["/var/jb/usr/bin/sh", "/var/jb/usr/libexec/ios-qemu-start"]
+                ]
+            }
             list["LaunchDaemons"] = services
             return try Self.plist(list)
         }
@@ -264,6 +273,22 @@ struct VirtualPhone {
         try disk.setPreferences("com.apple.managedconfiguration.notbackedup", [
             "LockdownActivationIndicatesCloudConfigurationAvailable": false
         ])
+    }
+
+    /// The apps that the user can delete: a device installs them from this folder while it is set up.
+    private func installApps(on disk: SystemDisk) throws {
+        let folder = "private/var/staged_system_apps/"
+        for app in try disk.list(folder) where app.hasSuffix(".app") {
+            // As they aren't installed, iOS looks for their own libraries only among those of the system.
+            if let libraries = try? disk.list(folder + app + "/Frameworks") {
+                for library in libraries where library.hasSuffix(".framework") {
+                    let place = "System/Library/Frameworks/" + library
+                    try disk.makeFolder(place)
+                    try disk.nameAgain(folder + app + "/Frameworks/" + library, at: place)
+                }
+            }
+            try disk.move(folder + app, to: "Applications/" + app)
+        }
     }
 
     /// What is the same for all versions
