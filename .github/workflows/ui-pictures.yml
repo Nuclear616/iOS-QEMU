@@ -33,7 +33,7 @@ permissions:
 jobs:
   pictures:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout app repository
         uses: actions/checkout@v4
