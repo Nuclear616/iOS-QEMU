@@ -111,7 +111,7 @@ enum VirtualPhone {
         progress("Starting iOS for the first time", 0.7)
         let serial = work.appendingPathComponent("serial.log")
         let arguments = try arguments(base: base, changes: nil, parts: parts, serial: serial, work: work)
-        let result = try boot(.init(arguments: arguments, serial: serial, powerdown: (marker: "\u{0}", delay: 25), timeout: 1200))
+        let result = try boot(.init(arguments: arguments, serial: serial, powerdown: (marker: "\u{0}", delay: 25), timeout: 2400))
         guard result.sawMarker, result.exited else { throw Failure("iOS did not finish its first start.") }
 
         let lock = try DeviceLock(json: [
