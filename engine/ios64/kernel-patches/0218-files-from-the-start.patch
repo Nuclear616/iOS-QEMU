@@ -17,7 +17,7 @@ index bb2a2bf..29976d3 100644
  	bsd_utaskbootstrap();
  
 diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
-index 90e68bb..20f2040 100644
+index 90e68bb..7a705c2 100644
 --- a/bsd/vfs/vfs_syscalls.c
 +++ b/bsd/vfs/vfs_syscalls.c
 @@ -71,6 +71,7 @@
@@ -28,7 +28,7 @@ index 90e68bb..20f2040 100644
  #include <sys/param.h>
  #include <sys/systm.h>
  #include <sys/namei.h>
-@@ -6271,6 +6272,80 @@ unlink1(vfs_context_t ctx, vnode_t start_dvp, user_addr_t path_arg,
+@@ -6271,6 +6272,82 @@ unlink1(vfs_context_t ctx, vnode_t start_dvp, user_addr_t path_arg,
  	           unlink_flags);
  }
  
@@ -97,6 +97,8 @@ index 90e68bb..20f2040 100644
 +			VATTR_SET(&va, va_uid, n[1]);
 +			VATTR_SET(&va, va_gid, n[2]);
 +			VATTR_SET(&va, va_mode, n[0] & ALLPERMS);
++			/* vnode_open() leaves O_TRUNC to its caller */
++			VATTR_SET(&va, va_data_size, n[4]);
 +			if (error == 0) {
 +				error = vnode_setattr(vp, &va, ctx);
 +			}
