@@ -2,6 +2,7 @@
 #include "internal.h"
 #include "ios64disk.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <zlib.h>
@@ -52,6 +53,17 @@ static bool path_of(const uint8_t *header, char out[260]) {
     return *out && *out != '/';
 }
 
+// Makes the folder for an entry whose folder the archive doesn't have before it.
+static bool make_parent(i64_disk *disk, const char *path) {
+    char folder[260];
+    i64_info info;
+    snprintf(folder, sizeof folder, "%s", path);
+    char *end = strrchr(folder, '/');
+    if (!end) return true;
+    *end = 0;
+    return i64_stat(disk, folder, &info) || i64_make_folder(disk, folder, 0, 0, 0755);
+}
+
 bool i64_unpack(i64_disk *disk, const void *archive, size_t size) {
     size_t length = 0, at = 0;
     uint8_t *tar = inflated(archive, size, &length);
@@ -67,6 +79,7 @@ bool i64_unpack(i64_disk *disk, const void *archive, size_t size) {
         at += BLOCK;
         if (bytes > length - at || !path_of(h, path)) { ok = i64_fail(disk, "the archive has a wrong entry"); break; }
         memcpy(target, h + 157, 100);
+        if (h[156] != '5' && !make_parent(disk, path)) { ok = false; break; }
         switch (h[156]) {
         case '5': // The folders that iOS has stay as they are.
             if (!i64_stat(disk, path, &info)) ok = i64_make_folder(disk, path, uid, gid, mode);

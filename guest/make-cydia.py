@@ -59,6 +59,7 @@ STAND_INS = {
     "ca-certificates": "iOS has its own", "zsh": "bash is there instead",
 }
 DATABASE = "var/lib/dpkg/"
+DATABASE_64 = "Library/dpkg/"  # var/lib/dpkg is a link to it
 AUTO_INSTALL = "var/root/Media/Cydia/AutoInstall/"
 INSTALL_AGAIN = ("cydia", "uikittools")
 # Contains empty files in the places of the programs which mount the file system, for
@@ -221,6 +222,7 @@ class Output:
         self.tar = tarfile.open(name, "w", file, format=tarfile.USTAR_FORMAT)
         self.folders = set()
         self.folder = folder
+        self.database = DATABASE
 
     def place(self, name):
         return self.folder + name if name.split("/")[0] in ("etc", "tmp", "var") else name
@@ -310,7 +312,7 @@ def pack(packages, output, repair_path=None, more_status=()):
                 if package in WITHOUT_FILES:
                     continue
                 output.add(member, path, data.extractfile(member).read() if member.isfile() else b"")
-        info = DATABASE + "info/" + package + "."
+        info = output.database + "info/" + package + "."
         output.add_file(info + "list", "".join(path + "\n" for path in paths).encode())
         for kind, (member, script) in about.items():
             if kind != "control":
@@ -324,8 +326,8 @@ def pack(packages, output, repair_path=None, more_status=()):
                 original = data.extractfile(next(m for m in data if clean(m.name) == clean(path)))
                 entry += f"\n {path} {hashlib.md5(original.read()).hexdigest()}"
         status.append(entry)
-    output.add_file(DATABASE + "status", ("\n\n".join(status) + "\n\n").encode())
-    output.add_file(DATABASE + "available", b"")
+    output.add_file(output.database + "status", ("\n\n".join(status) + "\n\n").encode())
+    output.add_file(output.database + "available", b"")
 
 
 def main(directory, output_path, repair_path):
@@ -353,9 +355,10 @@ def tools_64(directory):
 
 def version_64(directory, tools, output_path):
     output = Output(io.BytesIO(), folder="private/")
+    output.database = DATABASE_64
     stand_ins = []
     for package, reason in STAND_INS.items():
-        output.add_file(DATABASE + "info/" + package + ".list", b"/.\n")
+        output.add_file(output.database + "info/" + package + ".list", b"/.\n")
         stand_ins.append(f"Package: {package}\nStatus: install ok installed\nPriority: required\nSection: System\n"
                          "Installed-Size: 0\nMaintainer: iOS QEMU\nArchitecture: iphoneos-arm\nVersion: 99:1\n"
                          f"Description: stand-in ({reason})\nTag: role::cydia")
@@ -369,9 +372,14 @@ def version_64(directory, tools, output_path):
 def finish(output, output_path):
     """Adds the folders which these packages leave to the script that put them on a device, and writes the archive."""
     for path in ("etc/apt", "etc/apt/apt.conf.d", "etc/apt/preferences.d", "var/cache/apt/archives/partial",
-                 "var/lib/apt/lists/partial", "var/lib/apt/periodic", "var/lib/dpkg/updates", "var/lib/dpkg/parts",
-                 "var/lib/dpkg/triggers", "var/log/apt"):
+                 "var/lib/apt/lists/partial", "var/lib/apt/periodic", output.database + "updates",
+                 output.database + "parts", output.database + "triggers", "var/log/apt"):
         output.add_folder(path)
+    links = {member.name for member in output.tar.getmembers() if member.issym()}
+    for name in output.tar.getnames():
+        parts = name.split("/")
+        for i in range(1, len(parts)):
+            assert "/".join(parts[:i]) not in links, name + " is below a link"
     output.tar.close()
     with open(output_path, "wb") as file:
         file.write(gzip.compress(output.contents.getvalue(), mtime=0))
