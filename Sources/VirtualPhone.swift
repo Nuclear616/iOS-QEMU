@@ -172,6 +172,9 @@ enum VirtualPhone {
             "AllowEnable": 1, "JoinMode": "Automatic", "Version": 7, "List of known networks": [network]
         ] as [String: Any]), mode: 0o644)
 
+        // For the status bar, see StartFiles
+        try disk.makeFolder("private/var/mobile/Library/SpringBoard", owner: 501)
+
         // The first start is not an update, and doesn't lead through the setup assistant.
         try disk.setPreferences("com.apple.migration", [
             "LastSystemVersion": build,
@@ -199,7 +202,8 @@ enum VirtualPhone {
     /// The arguments that start the device in the folder at base. What it saves goes to the folder at changes, or to the
     /// base itself without one. work is for files that this start needs.
     static func arguments(
-        base: URL, changes: URL?, parts: Parts, serial: URL, work: URL, processors: Int = 4
+        base: URL, changes: URL?, parts: Parts, serial: URL, work: URL, processors: Int = 4,
+        files: StartFiles = StartFiles(cellular: Cellular(), symbol: .wiFi)
     ) throws -> [String] {
         let manager = FileManager.default
         var disk = base.appendingPathComponent(File.disk)
@@ -224,10 +228,10 @@ enum VirtualPhone {
         var address: UInt64 = 0, entry: UInt64 = 0
         let isDone = kernel.withUnsafeBytes { kernel in
             tree.withUnsafeBytes { tree in
-                appleTree.withUnsafeBytes {
-                    i64_boot_files(kernel.baseAddress, kernel.count, tree.baseAddress, tree.count, $0.baseAddress, $0.count, line,
-                                   memory, image.path, start.path, &address, &entry, &message, message.count)
-                }
+                appleTree.withUnsafeBytes { appleTree in files.data.withUnsafeBytes {
+                    i64_boot_files(kernel.baseAddress, kernel.count, tree.baseAddress, tree.count, appleTree.baseAddress, appleTree.count,
+                                   line, $0.baseAddress, $0.count, memory, image.path, start.path, &address, &entry, &message, message.count)
+                } }
             }
         }
         guard isDone else { throw Failure("iOS can't be started: \(String(cString: message)).") }
@@ -249,15 +253,11 @@ enum VirtualPhone {
 
     /// What Apple's boot loader would tell the kernel, and the settings of the kernel for this machine
     private static func bootArguments(processors: Int) -> String {
-        let locale = Locale.current
-        let region = locale.regionCode ?? "US"
-        let clock = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale)?.contains("a") == false ? 24 : 12
-        return """
+        """
             debug=0xc serial=3 cpus=\(processors) keepsyms=1 -enable_kprintf_spam -noprogress rd=vblkroot0 vblkrw=1 rootrw=1 \
             unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin launchd_unsecure_cache=1 wdt=-1 \
             launchd_disable_all_timeouts=1 sweetfb_hz=60 sweetfb_noconsole=1 sweetfb_keepon=1 \
-            maxmem=\(memory >> 20) asoft_tz=\(TimeZone.current.identifier) asoft_region=\(region) asoft_clock=\(clock) \
-            old_userland=1 ipc_control_port_options=0 reply_port_semantics=0 task_exc_guard_default=0 -disable_aslr
+            maxmem=\(memory >> 20) old_userland=1 ipc_control_port_options=0 reply_port_semantics=0 task_exc_guard_default=0 -disable_aslr
             """
     }
 

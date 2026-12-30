@@ -117,8 +117,21 @@ static uint8_t *join(const uint8_t *tree, size_t size, const uint8_t *apple, siz
     return o;
 }
 
+// Adds a property at the start of the node whose number of properties is at `node`. free() the result.
+static uint8_t *add_property(const uint8_t *tree, size_t size, size_t node, const char *name, const void *data, size_t length, size_t *out_size) {
+    size_t room = 36 + ((length + 3) & ~(size_t)3), at = node + 8;
+    uint8_t *o = strlen(name) < 32 && length < 1 << 24 && at <= size ? calloc(1, size + room) : NULL;
+    if (!o) return NULL;
+    memcpy(o, tree, at);
+    set32(o + node, le32(tree + node) + 1);
+    memcpy(o + at, name, strlen(name)); set32(o + at + 32, (uint32_t)length); memcpy(o + at + 36, data, length);
+    memcpy(o + at + room, tree + at, size - at);
+    *out_size = size + room;
+    return o;
+}
+
 bool i64_boot_files(const void *kernel, size_t kernel_size, const void *tree_, size_t tree_size, const void *apple_, size_t apple_size,
-                    const char *line, uint64_t memory, const char *image, const char *start, uint64_t *address, uint64_t *entry, char *error, size_t error_size) {
+                    const char *line, const void *files, size_t files_size, uint64_t memory, const char *image, const char *start, uint64_t *address, uint64_t *entry, char *error, size_t error_size) {
     const uint8_t *k = kernel;
     const char *why = "the kernel's file is damaged";
     uint8_t *apple = NULL, *tree = NULL, *b = NULL;
@@ -136,6 +149,13 @@ bool i64_boot_files(const void *kernel, size_t kernel_size, const void *tree_, s
     uint8_t *seed = value(tree, length, chosen, "random-seed", 64), *dram = value(tree, length, chosen, "dram-size", 8), *place = value(tree, length, chosen, "dram-base", 8);
     if (!seed || !dram || !place || le64(place) != physical) goto end;
     set64(dram, memory);
+    if (files_size) {
+        uint8_t *more = add_property(tree, length, chosen, "start-files", files, files_size, &length);
+        if (!more) { why = "out of memory"; goto end; }
+        free(tree); tree = more;
+        seed = value(tree, length, chosen, "random-seed", 64); // it has moved
+        if (!seed) goto end;
+    }
     int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     if (fd >= 0) { if (read(fd, seed, 64) != 64) seed[0] ^= 1; close(fd); }
     why = "the kernel's file is damaged";

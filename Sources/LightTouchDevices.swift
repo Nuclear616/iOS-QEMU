@@ -252,7 +252,7 @@ enum LightTouchDevices {
     /// guest: roots has the certificates of today's authorities, and authority is the file of the engine's own one.
     static func arguments(
         base: URL, changes: URL, bootroms: URL, serial: URL, https: (roots: URL, authority: URL)? = nil,
-        refreshRate: Int = 60
+        refreshRate: Int = 60, cellular: Cellular = Cellular()
     ) throws -> [String] {
         guard let lock = try DeviceLock.read(base: base), let board = lock.board.flatMap(Board.init(rawValue:)) else {
             throw Failure("The files of this device are incomplete. Delete it and set it up again.")
@@ -268,6 +268,10 @@ enum LightTouchDevices {
         let direct = isPhone5(lock.board) ? ",tls-direct=" + appleNames.joined(separator: ":") : ""
         var carrier = CarrierSettings()
         if let place = placeOfTimeZone() { carrier.location = place }
+        if CarrierSettings.carrierOK(cellular.name) { carrier.carrier = cellular.name }
+        carrier.registered = cellular.isOn
+        // iOS 11 has one step less.
+        carrier.bars = cellular.bars == 0 ? 0 : cellular.bars + 1
         let boot = try PreparedDeviceBoot.prepare(
             board: board, base: base, overlay: changes,
             writableNOR: hasNOR ? changes.appendingPathComponent("nor.bin") : nil, storageKey: nil,

@@ -14,6 +14,8 @@ struct SettingsPage: View {
                 }
                 .buttonStyle(ClassicRowStyle())
                 ClassicLink(icon: .internet, title: "Internet") { InternetPage() }
+                ClassicLink(icon: ClassicIcon(symbol: "antenna.radiowaves.left.and.right", colors: [0x7BD96B, 0x2E9E2B]), title: "Cellular",
+                            value: fileStore.cellular.isOn ? fileStore.cellular.name : "Off") { CellularPage() }
             }
             ClassicGroup(footer: "Every version but iOS 10 gets Cydia while it is set up. For one that you have already, delete it and get it again.") {
                 ClassicToggle(icon: .cydia, title: "Install Cydia", isOn: $fileStore.installsCydia)
@@ -48,6 +50,46 @@ private struct SpeedPage: View {
                 ClassicToggle(icon: .speed, title: "Show Speed", isOn: $fileStore.showsSpeed)
             }
             ClassicNote(text: "iOS 8 to 11 are slow for some minutes after the first start, while they put their files in order.")
+        }
+    }
+}
+
+private struct CellularPage: View {
+    @EnvironmentObject private var fileStore: QEMUFileStore
+    @State private var name = ""
+
+    var body: some View {
+        ClassicPage(title: "Cellular", back: "Settings") {
+            ClassicGroup(footer: "The emulated devices find a mobile network of their own. It isn’t a real one: nobody can call or text them, and it has no number. The internet always comes from this \(BuiltInJIT.device).\n\nIt counts from the next start of a device.") {
+                ClassicToggle(title: "Cellular", isOn: $fileStore.cellular.isOn)
+                if fileStore.cellular.isOn {
+                    HStack {
+                        ClassicLabel(title: "Carrier")
+                        TextField("QEMU", text: $name).multilineTextAlignment(.trailing).autocorrectionDisabled()
+                            .font(Classic.font(17)).foregroundStyle(Classic.detail).submitLabel(.done)
+                    }
+                    .classicRow()
+                }
+            }
+            if fileStore.cellular.isOn {
+                ClassicGroup(header: "Signal") {
+                    ForEach([4, 3, 2, 1, 0], id: \.self) { bars in
+                        ClassicChoice(title: ["None", "Weak", "Fair", "Good", "Full"][bars], isChosen: fileStore.cellular.bars == bars) {
+                            fileStore.cellular.bars = bars
+                        }
+                    }
+                }
+                ClassicGroup(header: "Symbol on iOS 11", footer: "Automatic shows LTE if this \(BuiltInJIT.device) isn’t on Wi-Fi when the device starts.") {
+                    ForEach(Cellular.Symbol.allCases, id: \.self) { symbol in
+                        ClassicChoice(title: symbol.title, isChosen: fileStore.cellular.symbol == symbol) { fileStore.cellular.symbol = symbol }
+                    }
+                }
+            }
+        }
+        .onAppear { name = fileStore.cellular.name }
+        .onChange(of: name) { typed in
+            let typed = typed.trimmingCharacters(in: .whitespaces)
+            fileStore.cellular.name = Cellular.isValid(name: typed) ? typed : Cellular().name
         }
     }
 }

@@ -1,3 +1,4 @@
+import Network
 import SwiftUI
 import UIKit
 
@@ -36,6 +37,21 @@ final class QEMUFileStore: ObservableObject {
     @Published var speed = Speed(rawValue: UserDefaults.standard.string(forKey: "speed") ?? "") ?? .balanced {
         didSet { UserDefaults.standard.set(speed.rawValue, forKey: "speed") }
     }
+    @Published var cellular = UserDefaults.standard.data(forKey: "cellularNetwork").flatMap { try? JSONDecoder().decode(Cellular.self, from: $0) }
+        ?? Cellular() {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(cellular), forKey: "cellularNetwork") }
+    }
+    /// What a device shows that starts now
+    var cellularSymbol: Cellular.Symbol {
+        guard cellular.symbol == .automatic else { return cellular.symbol }
+        let path = connection.currentPath
+        return path.usesInterfaceType(.cellular) && !path.usesInterfaceType(.wifi) ? .lte : .wiFi
+    }
+    private let connection: NWPathMonitor = {
+        let monitor = NWPathMonitor()
+        monitor.start(queue: .global())
+        return monitor
+    }()
     /// Whether the app shows today's web pages to Safari, see PageServer
     @Published var showsModernPages = UserDefaults.standard.object(forKey: "showsModernPages") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showsModernPages, forKey: "showsModernPages") }

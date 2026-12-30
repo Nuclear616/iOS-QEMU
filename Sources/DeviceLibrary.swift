@@ -552,7 +552,7 @@ final class DeviceLibrary: ObservableObject {
                 base: base,
                 changes: folder.appendingPathComponent("changes", isDirectory: true),
                 bootroms: Self.bootROMFolder, serial: Self.console(of: id),
-                https: (roots, Self.authority()), refreshRate: store.speed.refreshRate)
+                https: (roots, Self.authority()), refreshRate: store.speed.refreshRate, cellular: store.cellular)
             GuestPages.prepare(enabled: store.showsModernPages, pixels: machine.screenPixels, scale: machine.screenScale,
                                   quality: store.speed.pictureQuality)
             try Self.start(arguments, log: folder.appendingPathComponent("emulator.log"))
@@ -581,7 +581,8 @@ final class DeviceLibrary: ObservableObject {
             base: folder.appendingPathComponent("base", isDirectory: true),
             changes: folder.appendingPathComponent("changes", isDirectory: true),
             parts: Self.virtualPhoneParts(), serial: Self.console(of: id),
-            work: Self.workFolder.appendingPathComponent("start", isDirectory: true))
+            work: Self.workFolder.appendingPathComponent("start", isDirectory: true),
+            files: StartFiles(cellular: store.cellular, symbol: store.cellularSymbol))
         try Self.start(arguments, log: folder.appendingPathComponent("emulator.log"), is64Bit: true)
         message = nil
         let engine = LightTouchGuestEngine(panelSize: VirtualPhone.screen, turnsOff: true)
