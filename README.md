@@ -1,161 +1,60 @@
-made with the help of claude
 # iOS QEMU
 
-An iOS app that emulates old iPhones and iPads, from the first iPhone to iOS 11 on the iPhone 5s, with QEMU.
+**Old iPhones and iPads, running inside your iPhone.** iOS QEMU is an app that emulates real Apple devices: pick an iOS version, tap **Get**, and Apple's own iOS from back then starts on your screen, with its Home screen, its apps, its Settings and its Safari.
 
-## Current status
+It is not a theme or a remake. The original system runs on an emulated iPhone, from iPhone OS 1.0 of 2007 to iOS 11.
 
-The iOS workflow builds two ARM system emulators and puts them into an unsigned IPA. The app gets the firmware files, sets devices up, and starts and stops them.
+![The app: your devices, the versions to choose from, and the settings](docs/app.png)
 
-The app gets 256 MB of memory for the code that the emulators generate, or 128 MB if iOS leaves it little memory, and all of them use it, one after the other. On iOS 26 and later, the debugger has to prepare it, which the app asks for through StikJIT's universal breakpoint protocol (`Sources/JIT.c`). The guest has been seen running to its home screen and into Safari on an iPhone; everything else has been tested with the headless Linux build.
+## What you can run
 
-## Enabling JIT
-
-The emulators need JIT, which iOS only allows to apps that a debugger has attached to. The app has to be installed in a way that preserves `get-task-allow`, for example with SideStore. The gear next to **JIT** on the Home page chooses who does it.
-
-**Built in** needs iOS 17.4 or later:
-
-1. When you install the app, keep its app extensions if the tool asks.
-2. Pair the device, once. On iOS 27 and later, tap **Pair this iPhone**, go to Settings → Privacy & Security → Developer Mode, tap **Pair with iOS QEMU**, and enter the code. Before iOS 27, choose a remote pairing file (RPPairing), as StikDebug uses it, or make one on a computer with [idevice_pair](https://github.com/jkcoxson/idevice_pair).
-3. Turn on [LocalDevVPN](https://apps.apple.com/app/localdevvpn/id6755608044), which lets apps reach the device that they run on.
-4. Tap **Enable**. The first time, this downloads Apple's developer files from [doronz88/DeveloperDiskImage](https://github.com/doronz88/DeveloperDiskImage) and installs them, which lasts until the device restarts.
-
-LocalDevVPN does not lead back to the device over cellular data, only over Wi-Fi or without any network. So without Wi-Fi, turn LocalDevVPN on, tap **Enable**, and turn Airplane Mode on when the app asks for it. It then enables JIT by itself, and you can turn Airplane Mode off again. The first time after a restart of the device may need Wi-Fi, as Apple's files have to be installed again.
-
-**StikDebug** is a separate app, which **Enable** opens with the **universal** script. Return to this app right away. SideStore's own JIT option works too.
-
-Either way, the app gets the memory for its code as soon as it sees the debugger. After that, JIT is on until the app gets closed, so it can set up and start as many devices as you like.
-
-A process stands still while a debugger attaches to it, so an app cannot do this for itself. That is why the built-in way has a second process, the app extension in `JITHelper`. It contains [StikJIT](https://github.com/StikDebug/StikJIT) (MPL 2.0) with [idevice](https://github.com/jkcoxson/idevice) (MIT). `Sources/BuiltInJIT.swift` starts it with the ID of the app's process and the pairing file, and `Sources/PairingHost.m` pairs the device. If it does not work, `StikJIT/log.txt` in the app's folder in Files says what happened. The pairing file next to it is secret.
-
-## Display and input
-
-While the guest runs, the app shows its 320×480 screen with touch, a Home button, and power, volume and pause controls. Locking, unlocking and waking up from the guest's own sleep work, and the guest clock follows the host.
-
-`engine/ios-bridge.c` connects QEMU to `Sources/QEMUDisplayView.swift`, and `engine/patches` holds the changes to QEMU itself. `engine/test/run-headless.sh` boots your firmware on Linux through the same bridge, plays a script from `engine/test/scenarios` and saves screenshots.
-
-## Storage
-
-The iPod has 7.9 GB, of which about 7.4 GB are free. The file system in the usual images is only 500 MB in size, so it grows to that size at the first boot. This does not take up space on the host until the guest uses it.
-
-What the guest saves goes to `changes.bin` in the folder of the NAND image and is there again after a restart, even if iOS killed the app. As on a real device, the guest writes its files out about every 30 seconds, so the latest changes can be missing then. The image itself is never modified. The trash button next to the version can erase that file only.
-
-`engine/patches/0010-ipod-touch-keep-nand-changes.patch` does this, and explains why it saves logical pages instead of the contents of the flash chips.
-
-## Firmware files
-
-The app does not contain firmware. **Get** gets the firmware of the iPhones and iPads from Apple, see below. The three images of iPhone OS 2.1.1 came from the [release of the qemu-ios project](https://github.com/devos50/qemu-ios/releases/tag/n72ap_v1). Images that are already there are kept.
-
-## Starting another device
-
-QEMU cannot be initialized twice, as it never releases all that it has. So both emulators are frameworks, and the app loads another copy of one for every device that it starts after the first (`Sources/EngineLibrary.c`). A copy has variables of its own. A stopped device gives the memory of the guest back, but 30 to 60 MB stay in use until the app gets closed.
-
-## Devices and versions
-
-The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touch 2G, with Cydia, 8 GB and current certificates. Much of this file is about that one. The app does not offer the iPod touches any more, but those that someone already has still work, and stay on the Home page until they get deleted. The other is [the emulator](https://github.com/samhenrigold/qemu-ios) of [Light Touch](https://github.com/samhenrigold/LightTouchMac) by Sam Henri Gold. It runs everything else on the **iOS Versions** page: from the first iPhone with iPhone OS 1.0 to 3.1.3 (all but 2.0.2) and the iPhone 3G with 2.0 to 4.2.1 to the iPhone 3GS, the iPhone 4, the iPad with all versions from 3.2 to 5.1.1, iOS 6.1.3 on the iPhone 4S, and iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 on the iPhone 5.
-
-**Get** downloads the firmware from Apple, checks it, and turns it into a device on the iPhone itself, with Light Touch's converter. Where Apple does not offer a version, **Open** takes the file from you. Versions from 4.0 start once during that, to create the keys for their data, so they need JIT then. An iPhone runs all devices but the iPad, which needs an iPad.
-
-| Where | What |
+| Device | Versions |
 | --- | --- |
-| `engine/lighttouch/build.sh`, `patches` | Builds the emulator as a framework that the app loads when it needs it |
-| `engine/lighttouch/guest-gl.sh`, `.github/workflows/build-angle.yml` | iOS 7 draws with OpenGL ES: the library in the guest that hands its calls to the emulator, and [ANGLE](https://chromium.googlesource.com/angle/angle), which draws them with Metal |
-| `engine/lighttouch/prepare-converter.sh`, `converter-patches` | What makes Light Touch's converter run on iOS |
-| `engine/lighttouch/guest-tools.sh`, `guest` | Builds the small programs that run inside the devices |
-| `Sources/LightTouchDevices.swift` | Sets devices up and puts the arguments for the emulator together |
-| `engine/lighttouch/test` | Runs that same file on Linux |
-| `guest/make-zone-places.py` | Makes the list of the main cities of the time zones. The emulated GPS receiver says that it is in the one of this iPhone, as iOS sets the clock by it |
-| `guest/make-catalog.py`, `guest/make-device-list.py` | Make the app's catalogs from Light Touch's, and `guest/more-firmware.json` for the iPhone 3G, the iPhone 4S and iOS 8 to 10 |
+| iPhone (the first one) | iPhone OS 1.0 to 3.1.3 |
+| iPhone 3G | iPhone OS 2.0 to iOS 4.2.1 |
+| iPhone 3GS | iPhone OS 3.0 to iOS 6.1.6 |
+| iPhone 4 | iOS 4.0 to 7.1.2 |
+| iPhone 4S | iOS 6.1.3 |
+| iPhone 5 | iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 |
+| iPhone 5s | iOS 11.4.1 |
+| iPad (needs an iPad) | iPadOS 3.2 to 5.1.1 |
 
-Versions marked **TESTED** were set up and started that way on Linux. Light Touch runs the others marked **NEW**, but nobody tried them with this app.
+Each one is a device of its own, with its own apps, settings and storage, and stays as you left it.
 
-## The iPhone 5s with iOS 11.4.1
+## What works
 
-This one works in another way. Nobody has an emulator of the iPhone 5s that shows iOS's interface, so iOS 11.4.1 runs on QEMU's own `virt` machine with four 64-bit processors, and on another kernel: XNU as Apple published it, with the changes of [ios-sweet](https://github.com/asoft-ios/ios-sweet) and those in `engine/ios64/kernel-patches` for iOS 11. The system itself is Apple's, from the firmware that the app downloads.
+- **Touch, Home button, volume, power and sound**, with haptics for the Home button
+- **Internet over Wi-Fi.** Secure connections work with the certificates of today, and Safari shows modern pages that it couldn't open any more
+- **Cydia** on almost every version, also on iOS 11
+- **Your own apps**, from `.ipa` files that aren't encrypted, and a **file editor** for the device's file system
+- **Your iPhone's camera, battery level and charger**, seen by the emulated device
+- **A simulated cellular network** in the status bar, with the name and the bars that you choose. It can't make calls
+- **Performance, Balanced or Quality**, depending on what matters to you
 
-| Where | What |
-| --- | --- |
-| `.github/workflows/build-ios16-kernel.yml`, `engine/ios64/kernel-patches` | Builds the kernel, with drivers for QEMU's display, touch screen, battery and network. iOS sees the network as Wi-Fi |
-| `engine/ios64/disk` | Turns the firmware's APFS image into an HFS+ disk with the changes that this needs, on the iPhone itself |
-| `engine/ios64/ios11` | The device tree, and the few places that change in iOS's libraries |
-| `engine/ios64/gl` | The library that hands OpenGL ES to the emulator, which draws with ANGLE and Metal |
-| `engine/ios64/sound` | The driver for sound in iOS |
-| `engine/ios64/engine-patches` | What the emulator needs for that. It is a second build of the same source, for 64-bit devices |
-| `.github/workflows/build-ios64-tools.yml` | The base tools for Cydia, with [Procursus](https://github.com/ProcursusTeam/Procursus)'s recipes |
-| `Sources/VirtualPhone.swift`, `Sources/PhoneStart.swift` | Set the device up, start it, and press its Home button until the lock screen appears, as iOS leaves the display off after a start |
-| `engine/ios64/test` | Runs `VirtualPhone.swift` on Linux |
+## What you need
 
-Its sound goes through an own driver in iOS's `mediaserverd` (`engine/ios64/sound`). The kernel puts it on the disk at each start, together with the time zone and the settings of the cellular network for the status bar (`Sources/StartFiles.swift`, `engine/ios64/kernel-patches/0218-files-from-the-start.patch`), so devices that were set up before have it too. It has no microphone, camera, Bluetooth or Touch ID, and the data on its disk isn't encrypted.
+- An iPhone or iPad with iOS 17 or later, and a way to install an unsigned `.ipa`, for example SideStore
+- **JIT**, without which emulating is far too slow. iOS gives it only to apps with a debugger attached, so the app has an enabler built in (iOS 17.4 or later); StikDebug and SideStore work too. [How to turn it on](docs/HOW-IT-WORKS.md#enabling-jit)
+- Free storage: from about 1 GB for the first versions to 9 GB for the newest
 
-## Files and apps
+## Getting started
 
-The folder button next to a device, and the one above the screen of a running iPhone 4S or 5, open the page with its apps and its file system. Files and folders can be opened, changed, added, saved to this iPhone, renamed and deleted, and their permissions changed. The same page installs apps from `.ipa` files and removes them again.
+1. Install the `.ipa` and keep its app extensions if your tool asks.
+2. Open **JIT** on the Home page and turn it on. It stays on until you close the app.
+3. Go to **iOS Versions**, choose one, and tap **Get**. The app downloads it from Apple and sets the device up.
+4. Tap **Start**.
 
-The devices up to the iPhone 4 and the iPad have to be shut down for that, as the app then changes their disk itself (`Sources/DiskAccess.swift`, and the converter's own code for the file system). The iPhone 4S and 5 encrypt their data, so they have to run, and a small program in them does the work (`Sources/GuestAgent.swift`, `engine/lighttouch/guest`), so an iPhone 5 that was set up before version 0.16 has to be set up again.
+## Good to know
 
-Apps have to fit the device: they name the oldest version that they run on, and the app says so if the device is older. iPhone OS 1 only takes apps that were made for it. iPhone OS 2 opens an app that the store did not sign only from the folder of the system's own apps, so it goes there. Apps that are still encrypted, as the App Store delivers them, are refused. Opening an imported app was tried on 2.2.1, 3.1.3, 4.2.1, 5.1.1, 6.1.3, 8.4.1 and 10.3.4. `test/app` builds the app for these tests, and `.github/workflows/test-app.yml` also [one by somebody else](https://github.com/ios6-apps/ios6-redditreader), which reads Reddit on iOS 6.
+- Newer versions need more from your iPhone. iPhone OS 1 to iOS 6 run best; iOS 7 to 10 are noticeably slower. iOS 11 draws with your iPhone's graphics chip.
+- Some things can't work: calls and messages, Siri, Touch ID, and signing in to the App Store on old versions.
+- The app contains no Apple software. It gets each version from Apple's servers, or from a file that you give it.
+- Most versions were tested on a computer, and only some on a real iPhone. If something is off, the list of [known limitations](docs/HOW-IT-WORKS.md#current-limitations) may explain it.
 
-## Cydia
+## Behind it
 
-**Settings → Install Cydia** is on by default. Light Touch's emulator gets it while a version is set up: Cydia 1.1.30 from iPhone OS 2 on, with Substrate from 3 to 6, and Cydia 1.0.2473 on iPhone OS 1. The app downloads the first from the repository of [Legacy iOS Kit](https://github.com/LukeZGD/Legacy-iOS-Kit), and checks the SHA-1 hashes. The one for iPhone OS 1 is in the app: `guest/make-cydia.py --version-1` packs it from Saurik's packages with the hashes in `guest/cydia-1-packages.txt`, as he last made them for that version. His server still has 180 packages for it. On the iPod touch 2G, Substrate does not start again after a restart, because iOS 4.2.1 then hangs at the Apple logo.
+The app stands on the work of others: [QEMU](https://www.qemu.org), [devos50's qemu-ios](https://github.com/devos50/qemu-ios), [Light Touch](https://github.com/samhenrigold/LightTouchMac) by Sam Henri Gold, [ios-sweet](https://github.com/asoft-ios/ios-sweet) for 64-bit iOS, [StikJIT](https://github.com/StikDebug/StikJIT) with [idevice](https://github.com/jkcoxson/idevice) for JIT, and [ANGLE](https://chromium.googlesource.com/angle/angle) for graphics. [How iOS QEMU works](docs/HOW-IT-WORKS.md) explains all of it, and how to build the app.
 
-iOS 8 and 9 can't write to their system volume while they run. There, a script takes the place of `dpkg` and keeps what Cydia asks for. The next time that you start the device, the app first starts it from Apple's restore disk, which can write to that volume, and lets the real `dpkg` finish (`engine/lighttouch/guest/it_packages.c`). There is no Substrate for them, so tweaks do not work. iOS 10 has no Cydia, as it only loads libraries that Apple has signed.
+Made with the help of Claude.
 
-iOS 11 gets Cydia 1.1.30, the last one, which has 64-bit code. The tools under it in Saurik's repository are 32-bit, which iOS 11 can't run, so the app brings its own: `.github/workflows/build-ios64-tools.yml` builds `dpkg`, `bash` and the others from their sources, and `guest/apt-methods.m` takes the place of APT's helpers for downloads and signatures. `guest/make-cydia.py --64-bit` puts them together. Packages install as on a real device, but only those with 64-bit code work, and there are no tweaks.
-
-The iPhone 5, the iPhone 4S, the iPhone 4 and the iPod touch 4G use the cameras of the iPhone that the app runs on, while a camera app is open in them (`Sources/GuestCamera.swift`, `engine/lighttouch/patches/0010-cameras-show-what-the-host-sees.patch`). Without permission for the camera, they see a test picture. Photos were tried with both cameras of the iPhone 5 and the iPhone 4, videos were not. The small preview of the last photo stays black on the iPhone 4.
-
-**Settings → Start with “Hello”** shows Apple's setup assistant on devices with iOS 5 or later that you get from then on. It is off by default, and they start at the Home screen.
-
-The rest of this section is about iPhone OS 2.1.1. There, it puts Cydia 1.1.27 and what it needs on the iPod the next time that it starts. The home screen can restart once after that, while Cydia finishes installing itself. Unsigned programs run, since the images already turn off the signature checks of the kernel.
-
-`guest/make-cydia.py` packs this when the app gets built, from Saurik's own packages with the hashes in `guest/cydia-packages.txt`. It changes two places in Cydia, which otherwise quits at once on iPhone OS 2 and after the emulator was closed at a bad time. It also skips the step that moves folders to another partition, keeps APT's cache in a folder which the iPod empties when it starts, and gives this Cydia a version above all others, as a complete upgrade would otherwise replace it with one that quits at once. Where that already happened, starting the iPod with a new version of the app repairs it, and keeps the other packages.
-
-## Battery
-
-A device shows the battery of the iPhone that the app runs on: how full it is, and whether it is plugged in (`Sources/GuestPower.swift`, `engine/lighttouch/patches/0018-machines-follow-the-hosts-battery.patch`). Plugging the iPhone in brings the emulated one the charging sound and lock screen. As the real ones, an unplugged device sleeps soon after it was locked, and the home button wakes it. It then takes 10 to 40 seconds until it is in the network again. While a device starts, it always counts as plugged in, as it would otherwise fall asleep before its lock screen appears. Below 5 percent it still shows 5, so that it does not turn itself off.
-
-The converter told the first two iPhones to hide the charger, since their cable was always plugged in. A device from before version 0.19 gets that changed when it starts for the first time.
-
-## Internet
-
-The guest sees an open Wi-Fi network named **QEMU**, which shares the connection of the device through QEMU's user networking. Choose it once in the guest's Settings → Wi-Fi. The guest can open connections, but nothing can connect to it from outside.
-
-The devices of Light Touch's emulator know that network from when they are set up, and trust the certificate authority of the app. `engine/lighttouch/patches/0005-net-make-the-secure-connections-of-the-guest.patch` makes their secure connections in the same way.
-
-`engine/patches/0009-ipod-touch-emulate-the-wi-fi-chip.patch` emulates the BCM4325 chip for Apple's own driver.
-
-Secure connections work with current certificates, although iPhone OS 2.1.1 only knows TLS 1.0 and SHA-1. The emulator ends the guest's connections to the HTTPS, SMTPS, IMAPS and POP3S ports itself, and connects to the actual server with up to TLS 1.3 (`engine/modern-tls`, with Mbed TLS 3.6). It checks that server's certificate against Mozilla's root certificates of the day that the app was built, and shows the guest a certificate from an authority that it created for this guest only. Its key stays in the app. If the server's certificate is not valid, the guest warns about it as usual. Connections to a bare address, and those that become secure later (STARTTLS), do not get this. An app that brings a TLS library and certificates of its own talks to its server directly: the emulator recognizes most of them by their first message, and the others when they refuse the certificate, so that their second try works.
-
-Old Safari cannot read the pages of today, and Google does not answer it any more. So the app opens each page that Safari asks for in a hidden browser of this iPhone (`Sources/Pages`), and sends Safari pictures of it, with links, buttons and fields where the page has them. What is typed or tapped there is done in the hidden page. Videos, selecting text, and areas that scroll inside of a page do not work this way. **Use it directly** at the end of a page opens the page itself in front of the emulator, and **Original page** shows the website without all of this. **Settings → Modern web pages in Safari** turns it off.
-
-Common firmware images have the DNS service turned off, so the app turns it back on with the files in `guest/services`. Those also keep the home screen from drawing with the graphics chip, which is not emulated and made it freeze when an app opened. `engine/patches/0012-ipod-touch-names-and-https.patch` contains both the installer for those files and the secure connections.
-
-## Build workflow
-
-The **Build IPA with iOS QEMU Runtime** workflow compiles the two emulators and their iOS dependencies, puts them into the app as frameworks, and packages an unsigned IPA. **Test the app in the simulator** builds the same pages for the simulator, with `test/ui` in place of the emulators, tries them and takes pictures of them. It also starts the JIT helper there, with a debugger that only pretends.
-
-## Current limitations
-
-- Most versions were tested with the headless Linux build, and only some of them on a real iPhone.
-- The first iPhone and the iPhone 3G switch their processor off about a minute after the display, as the real ones do (from iPhone OS 2 on). The Home button wakes them, but an alarm does not yet.
-- Ringtones and music are silent on these two, as the chip that decodes them is not emulated. The sounds of the system play.
-- iPhone OS 2.0.2 is missing on them. Nobody has published the keys of its files.
-- iPhone OS 1.1.4 sometimes stops at the Apple logo if the iPhone is busy at that moment. Starting it again helps.
-- Devices from before version 0.7 of the app have to be set up again for Cydia and the current certificates, and those with iOS 9 from before 0.10.1 for the packages of Cydia.
-- iOS 7 is new and only 7.1.2 has been tested. Its first start takes a few minutes, and it reacts slowly for the first two or three minutes after every start, while it does its own work in the background. Its Bluetooth is off.
-- The status bar still says iPod or iPad instead of QEMU on iPhone OS 2.1.1, and on those devices from iOS 4.2.
-- The iPhone 4S has iOS 6.1.3 only, without Cydia, and is experimental. Setting it up downloads 0.8 GB and starts it twice, as for the iPhone 5.
-- The iPhone 5 has iOS 8.0, 8.2, 8.4.1, 9 and 10.3.4, and is experimental. Setting it up downloads 1.7 GB, or 2 GB for iOS 10, needs about 9 GB of free space, and starts it twice, which can take half an hour. 9.3.5 is the last iOS 9 that Apple made for it.
-- The NAND target is 8 GiB raw capacity; usable guest space is lower after firmware and reserved blocks.
-
-Firmware and device dumps should be supplied by the user and handled in accordance with applicable law.
-
-## Upstream
-
-- QEMU source: https://github.com/devos50/qemu-ios
-- Branch: `ipod_touch_2g`
-- Light Touch: https://github.com/samhenrigold/LightTouchMac and https://github.com/samhenrigold/qemu-ios, under the GPL. The workflows name the versions that the app uses.
-- The upstream source and licenses are included in the engine build source.
-
-<!-- ChatGPT GitHub write-permission check -->
+This project has nothing to do with Apple. iPhone, iPad and iOS are Apple's trademarks.
