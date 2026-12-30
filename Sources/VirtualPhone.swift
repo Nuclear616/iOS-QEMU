@@ -23,6 +23,9 @@ enum VirtualPhone {
         /// engine/ios64/ios11/tree.bin and changes.bin
         var tree: URL
         var changes: URL
+        /// The driver for sound, see engine/ios64/sound
+        var sound: URL
+        var soundInfo: URL
         /// Cydia and what it needs, for a new device that shall have it
         var cydia: URL?
     }
@@ -222,6 +225,8 @@ enum VirtualPhone {
         let image = work.appendingPathComponent(File.image), start = work.appendingPathComponent(File.start)
         try manager.createDirectory(at: work, withIntermediateDirectories: true)
         let line = bootArguments(processors: processors)
+        var files = files
+        try files.addSound(Data(contentsOf: parts.sound), info: Data(contentsOf: parts.soundInfo))
         let kernel = try Data(contentsOf: parts.kernel, options: .alwaysMapped), tree = try Data(contentsOf: parts.tree)
         let appleTree = try Data(contentsOf: base.appendingPathComponent(File.tree))
         var message = [CChar](repeating: 0, count: 256)

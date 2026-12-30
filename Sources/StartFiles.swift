@@ -5,7 +5,7 @@ import Foundation
 struct StartFiles {
     private(set) var data = Data()
 
-    /// Without contents, the file is removed. The folder has to exist.
+    /// Without contents, the file is removed. The folder has to exist or come first.
     mutating func add(_ path: String, _ contents: Data, owner: UInt32, mode: UInt32 = 0o100644) {
         let name = Data(path.utf8)
         for number in [mode, owner, owner, UInt32(name.count), UInt32(contents.count)] {
@@ -17,6 +17,19 @@ struct StartFiles {
 
     mutating func addLink(_ path: String, to target: String) {
         add(path, Data(target.utf8), owner: 0, mode: 0o120755)
+    }
+
+    /// A path that is there already stays as it is.
+    private mutating func addFolder(_ path: String) {
+        add(path, Data(), owner: 0, mode: 0o040755)
+    }
+
+    /// mediaserverd's driver for the sound of the emulated machine
+    mutating func addSound(_ driver: Data, info: Data) {
+        let folder = "/Library/Audio/Plug-Ins/HAL/sound.driver"
+        addFolder(folder)
+        add(folder + "/Info.plist", info, owner: 0)
+        add(folder + "/sound", driver, owner: 0, mode: 0o100755)
     }
 
     init(cellular: Cellular, symbol: Cellular.Symbol, zone: TimeZone = .current) {

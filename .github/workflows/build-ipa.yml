@@ -202,6 +202,8 @@ jobs:
           cp build/ios64-kernel/ios64-kernel build/guest/
           cp engine/ios64/ios11/tree.bin build/guest/ios11-tree.bin
           cp engine/ios64/ios11/changes.bin build/guest/ios11-changes.bin
+          LLD="xcrun ld" bash engine/ios64/sound/build.sh build/guest/ios11-sound
+          cp engine/ios64/sound/Info.plist build/guest/ios11-sound.plist
           cp build/ios64-kernel/APPLE_LICENSE build/guest/LICENSE.XNU
           cp build/ios64-kernel/LICENSE.patches build/guest/LICENSE.XNU-patches
           cp "$(python -c 'import certifi; print(certifi.where())')" build/guest/cacert.pem
@@ -297,7 +299,7 @@ jobs:
             Frameworks/LightTouchEngine.framework/LightTouchEngine Frameworks/LightTouchEngine.framework/Info.plist \
             Frameworks/ANGLE.framework/ANGLE Frameworks/ANGLE.framework/Info.plist LICENSE.ANGLE \
             Frameworks/IPodEngine.framework/IPodEngine Frameworks/IPodEngine.framework/Info.plist \
-            ios64-kernel ios11-tree.bin ios11-changes.bin cydia-64.tar.gz LICENSE.XNU LICENSE.XNU-patches \
+            ios64-kernel ios11-tree.bin ios11-changes.bin ios11-sound ios11-sound.plist cydia-64.tar.gz LICENSE.XNU LICENSE.XNU-patches \
             Frameworks/IOS64Engine.framework/{IOS64Engine,Info.plist} Frameworks/IOS64Engine4.framework/IOS64Engine4 \
             Frameworks/{LightTouchEngine{2..5},IOS64Engine{2..4},IPodEngine{2,3}}.framework/Info.plist \
             Frameworks/LightTouchEngine5.framework/LightTouchEngine5 Frameworks/IPodEngine3.framework/IPodEngine3; do

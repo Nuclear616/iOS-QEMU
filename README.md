@@ -79,12 +79,13 @@ This one works in another way. Nobody has an emulator of the iPhone 5s that show
 | `engine/ios64/disk` | Turns the firmware's APFS image into an HFS+ disk with the changes that this needs, on the iPhone itself |
 | `engine/ios64/ios11` | The device tree, and the few places that change in iOS's libraries |
 | `engine/ios64/gl` | The library that hands OpenGL ES to the emulator, which draws with ANGLE and Metal |
+| `engine/ios64/sound` | The driver for sound in iOS |
 | `engine/ios64/engine-patches` | What the emulator needs for that. It is a second build of the same source, for 64-bit devices |
 | `.github/workflows/build-ios64-tools.yml` | The base tools for Cydia, with [Procursus](https://github.com/ProcursusTeam/Procursus)'s recipes |
 | `Sources/VirtualPhone.swift`, `Sources/PhoneStart.swift` | Set the device up, start it, and press its Home button until the lock screen appears, as iOS leaves the display off after a start |
 | `engine/ios64/test` | Runs `VirtualPhone.swift` on Linux |
 
-It has no sound, camera, Bluetooth, cellular network or Touch ID, and the data on its disk isn't encrypted.
+Its sound goes through an own driver in iOS's `mediaserverd` (`engine/ios64/sound`). The kernel puts it on the disk at each start, together with the time zone and the settings of the cellular network for the status bar (`Sources/StartFiles.swift`, `engine/ios64/kernel-patches/0218-files-from-the-start.patch`), so devices that were set up before have it too. It has no microphone, camera, Bluetooth or Touch ID, and the data on its disk isn't encrypted.
 
 ## Files and apps
 

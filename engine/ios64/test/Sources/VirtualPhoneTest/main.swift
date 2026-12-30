@@ -5,7 +5,7 @@
 // VirtualPhoneTest arguments <kernel> <tree.bin> <changes.bin> <device> <serial log>
 //     Prints the arguments to start it with, one per line, and writes the files that they name. What the device saves
 //     goes to a copy of its disk, or to the disk itself with IN_PLACE=1.
-// Cydia comes from the archive CYDIA, if there is one.
+// Cydia comes from the archive CYDIA, if there is one, and the driver for sound from SOUND. Run it in this folder.
 
 import FirmwareKit
 import Foundation
@@ -13,8 +13,10 @@ import Foundation
 setvbuf(stdout, nil, _IOLBF, 0)
 let command = Array(CommandLine.arguments.dropFirst())
 func url(_ index: Int) -> URL { URL(fileURLWithPath: command[index]) }
-func parts(_ index: Int) -> VirtualPhone.Parts { .init(kernel: url(index), tree: url(index + 1), changes: url(index + 2), cydia: cydia) }
+func parts(_ index: Int) -> VirtualPhone.Parts { .init(kernel: url(index), tree: url(index + 1), changes: url(index + 2),
+                                                         sound: sound, soundInfo: URL(fileURLWithPath: "../sound/Info.plist"), cydia: cydia) }
 let inPlace = ProcessInfo.processInfo.environment["IN_PLACE"] != nil
+let sound = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SOUND"] ?? "sound")
 let cydia = ProcessInfo.processInfo.environment["CYDIA"].map(URL.init(fileURLWithPath:))
 
 /// The picture in a PPM file as the engine has it for the app

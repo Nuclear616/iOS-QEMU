@@ -16,6 +16,10 @@ final class GuestAudio {
     /// More than this would be heard as a delay, so it gets skipped.
     private let longestQueue = 44_100 * 3 / 10
 
+    /// What the guest plays comes a bit sooner or later than it is heard. This much silence before each sound makes up for
+    /// that: with iOS 11, up to 34 ms were missing in 7 s of music while the screen moved, and none with 40 ms ahead.
+    private let head = 44_100 * 6 / 100
+
     init() {
         output.attach(player)
         output.connect(player, to: output.mainMixerNode, format: format)
@@ -59,16 +63,28 @@ final class GuestAudio {
             guard queuedFrames < longestQueue, start(),
                   let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
                   let channels = buffer.floatChannelData else { continue }
+            if queuedFrames == 0, let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(head)) {
+                silence.frameLength = AVAudioFrameCount(head)
+                for channel in 0..<2 {
+                    silence.floatChannelData?[channel].update(repeating: 0, count: head)
+                }
+                play(silence)
+            }
             let samples = packet.assumingMemoryBound(to: Int16.self)
             for frame in 0..<frames {
                 channels[0][frame] = Float(samples[2 * frame]) / 32_768
                 channels[1][frame] = Float(samples[2 * frame + 1]) / 32_768
             }
             buffer.frameLength = AVAudioFrameCount(frames)
-            queuedFrames += frames
-            player.scheduleBuffer(buffer) { [weak self] in
-                self?.queue.async { self?.finished(frames) }
-            }
+            play(buffer)
+        }
+    }
+
+    private func play(_ buffer: AVAudioPCMBuffer) {
+        let frames = Int(buffer.frameLength)
+        queuedFrames += frames
+        player.scheduleBuffer(buffer) { [weak self] in
+            self?.queue.async { self?.finished(frames) }
         }
     }
 

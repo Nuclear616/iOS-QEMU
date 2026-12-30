@@ -297,6 +297,7 @@ final class DeviceLibrary: ObservableObject {
             return url
         }
         return try .init(kernel: part("ios64-kernel"), tree: part("ios11-tree.bin"), changes: part("ios11-changes.bin"),
+                         sound: part("ios11-sound"), soundInfo: part("ios11-sound.plist"),
                          cydia: installsCydia ? part("cydia-64.tar.gz") : nil)
     }
 

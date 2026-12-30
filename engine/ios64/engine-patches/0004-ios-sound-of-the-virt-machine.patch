@@ -1,0 +1,85 @@
+From: iOS QEMU
+Subject: ios: let the 64-bit guest play sound
+
+The virt machine has no sound device that iOS has a driver for. iOS QEMU's own driver in mediaserverd (engine/ios64/sound)
+writes the address of what iOS plays to the system register S3_3_C15_C2_1, and qemu_ios_audio_capture_read() hands it to the
+app, as it does with the sound of the other machines.
+
+--- a/contrib/macos-app/qemu-macos-extras.c
++++ b/contrib/macos-app/qemu-macos-extras.c
+@@ -944,6 +944,19 @@
+     if (current && recording_audio_voice) audio_be_del_capture(recording_audio_be, recording_audio_voice, recording_audio_context);
+ }
+ 
++extern void (*virt_sound_played)(const void *samples, int size);
++
++/* The virt machine has no sound device for QEMU's mixer. Its guest hands over the samples on its own. */
++static void recording_audio_virt(const void *samples, int size)
++{
++    recording_audio_samples((void *)(uintptr_t)recording_audio.generation, samples, size);
++}
++
++static bool recording_audio_is_virt(void)
++{
++    return object_property_find(OBJECT(qdev_get_machine()), "gic-version") != NULL;
++}
++
+ uint64_t qemu_ios_audio_capture_start(void)
+ {
+     if (!qemu_ios_ui_ready()) return 0;
+@@ -955,6 +968,10 @@
+     recording_audio.next_seconds = 0;
+     recording_audio.origin_us = g_get_monotonic_time();
+     pthread_mutex_unlock(&recording_audio_lock);
++    if (recording_audio_is_virt()) {
++        virt_sound_played = recording_audio_virt;
++        return generation;
++    }
+     uint64_t *request = g_new(uint64_t, 1);
+     *request = generation;
+     aio_bh_schedule_oneshot(qemu_get_aio_context(), recording_audio_start_bh, request);
+--- a/hw/arm/virt-gles.c
++++ b/hw/arm/virt-gles.c
+@@ -18,6 +18,9 @@
+ 
+ #define TYPE_VIRT_GLES "virt-gles"
+ 
++/* Set by who wants to hear the guest */
++void (*virt_sound_played)(const void *samples, int size);
++
+ #ifdef TARGET_AARCH64
+ static void virt_gles_call(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
+ {
+@@ -32,11 +35,32 @@
+     return 0x4c54474c;      /* "LTGL" */
+ }
+ 
++/*
++ * What the guest's driver for sound (engine/ios64/sound of iOS QEMU) plays: x0 is the address of samples for two channels
++ * with 16 bits at 44.1 kHz, x1 their size. The driver has just written them, so their pages are there.
++ */
++static void virt_sound_call(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
++{
++    uint8_t samples[4096];
++    uint64_t size = env->xregs[1];
++
++    env->xregs[0] = -1;
++    if (size <= sizeof(samples) && size % 4 == 0 && gles_guest_rw(env_cpu(env), value, samples, size, false) == 0) {
++        env->xregs[0] = 0;
++        if (virt_sound_played) {
++            virt_sound_played(samples, size);
++        }
++    }
++}
++
+ static const ARMCPRegInfo virt_gles_regs[] = {
+     { .name = "LT_GLES", .state = ARM_CP_STATE_AA64,
+       .opc0 = 3, .opc1 = 3, .crn = 15, .crm = 2, .opc2 = 0,
+       .access = PL0_RW, .type = ARM_CP_IO | ARM_CP_NO_RAW | ARM_CP_RAISES_EXC, /* gles_guest_rw */
+       .readfn = virt_gles_present, .writefn = virt_gles_call },
++    { .name = "LT_SOUND", .state = ARM_CP_STATE_AA64,
++      .opc0 = 3, .opc1 = 3, .crn = 15, .crm = 2, .opc2 = 1,
++      .access = PL0_W, .type = ARM_CP_IO | ARM_CP_NO_RAW, .writefn = virt_sound_call },
+ };
+ 
+ static void virt_gles_reset(void *opaque)
