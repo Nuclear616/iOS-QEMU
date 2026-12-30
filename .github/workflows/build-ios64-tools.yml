@@ -18,8 +18,9 @@ jobs:
     timeout-minutes: 180
     env:
       PROCURSUS: b6185221bf1ce3dda8b4baeee61e75e3f7c7d399
+      # The number of a package goes up when its recipe has changed, and it gets built again.
       PACKAGES: >-
-        coreutils bash sed grep findutils diffutils gzip bzip2 tar xz dpkg debianutils
+        coreutils bash:2 sed grep findutils diffutils gzip bzip2 tar:2 xz dpkg:2 debianutils
         shell-cmds system-cmds darwintools uikittools ldid firmware-sbin profile.d lz4 libplist pam-modules
         gettext ncurses readline zstd zlib-ng libmd pcre2 libxcrypt openssl libgmp10 openpam libiosexec file-cmds
         libgpg-error libgcrypt libassuan npth gnupg
@@ -37,7 +38,7 @@ jobs:
         with:
           path: out
           key: ios64-tools-${{ hashFiles('own/.github/workflows/build-ios64-tools.yml', 'own/guest/apt-methods.m') }}
-          # After a change here only the packages that failed before get built. For a change to one that didn't, rename the key.
+          # After a change here only the packages get built that failed before, or have a new number.
           restore-keys: ios64-tools-
 
       - name: Get the recipes
@@ -162,11 +163,16 @@ jobs:
           ldid -Sprocursus/build_misc/entitlements/general.xml out/apt-methods
           cd procursus; make --version | head -1; bash --version | head -1; xcodebuild -version
           make help MEMO_TARGET=iphoneos-arm64 MEMO_CFVER=1200 NO_PGP=1 >/dev/null || true
-          for p in $PACKAGES; do
-            if grep -qs "building package" "../out/$p.log"; then echo "HAVE $p"; continue; fi
+          # Newer versions of iOS have this function, and with that these programs would not start on iOS 11.
+          export ac_cv_func_strchrnul=no gl_cv_onwards_func_strchrnul=no
+          for x in $PACKAGES; do
+            p=${x%:*}; n=${x#"$p"}; n=${n#:}
+            if grep -qs "building package" "../out/$p.log" && { [ -z "$n" ] || grep -qx "recipe $n" "../out/$p.log"; }; then
+              echo "HAVE $p"; continue
+            fi
             echo "::group::$p"
             if make "$p-package" MEMO_TARGET=iphoneos-arm64 MEMO_CFVER=1200 NO_PGP=1 -j"$(sysctl -n hw.ncpu)" > "../out/$p.log" 2>&1; then
-              echo "BUILT $p"; else echo "FAILED $p"; tail -40 "../out/$p.log"; fi
+              echo "BUILT $p"; echo "recipe ${n:-1}" >> "../out/$p.log"; else echo "FAILED $p"; tail -40 "../out/$p.log"; fi
             echo "::endgroup::"
           done
           find . -name '*.deb' -path '*build_dist*' -exec cp {} ../out/ \;
