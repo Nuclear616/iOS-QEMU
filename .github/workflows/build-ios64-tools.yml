@@ -22,12 +22,49 @@ jobs:
       PACKAGES: >-
         coreutils bash sed grep findutils diffutils gzip bzip2 tar xz dpkg debianutils
         shell-cmds system-cmds uikittools ldid firmware-sbin profile.d
+        gettext ncurses readline zstd zlib-ng libmd pcre2 libxcrypt openssl libgmp10 openpam libiosexec file-cmds dash
     steps:
       - name: Get the recipes
         run: |
           git init -q procursus && cd procursus
           git remote add origin https://github.com/ProcursusTeam/Procursus
           git fetch -q --depth 1 origin "$PROCURSUS" && git checkout -q FETCH_HEAD
+
+      - name: Adapt the recipes
+        shell: bash
+        run: |
+          cd procursus; mkdir -p build_source
+          # sources that have moved since the recipes were written
+          get() {
+            local f=$1; shift
+            for u in "$@"; do
+              if curl -fsSL --retry 2 -m 120 -o "build_source/$f" "$u"; then
+                case $f in *.xz) python3 -c 'import lzma,sys; lzma.open(sys.argv[1]).read()' "build_source/$f";; *) gzip -t "build_source/$f";; esac &&
+                  { echo "$f from $u"; shasum -a 256 "build_source/$f"; return 0; }
+              fi
+            done
+            rm -f "build_source/$f"; echo "::warning::no source for $f"
+          }
+          L=https://launchpad.net/debian/+archive/primary/+sourcefiles D=https://snapshot.debian.org/archive/debian
+          get xz-5.4.4.tar.xz https://github.com/tukaani-project/xz/releases/download/v5.4.4/xz-5.4.4.tar.xz \
+            https://downloads.sourceforge.net/project/lzmautils/xz-5.4.4.tar.xz
+          get dpkg_1.22.6.tar.xz $L/dpkg/1.22.6/dpkg_1.22.6.tar.xz $D/20240601T000000Z/pool/main/d/dpkg/dpkg_1.22.6.tar.xz
+          get debianutils_5.19.tar.xz $L/debianutils/5.19/debianutils_5.19.tar.xz $D/20240715T000000Z/pool/main/d/debianutils/debianutils_5.19.tar.xz
+          get dash-0.5.12.tar.gz https://git.kernel.org/pub/scm/utils/dash/dash.git/snapshot/dash-0.5.12.tar.gz
+          # iOS has no pthread_jit_write_protect_np
+          sed -i '' 's/--enable-jit/--disable-jit/' makefiles/pcre2.mk
+          # tar's own Makefile.in is good; without this it asks for the automake version it was made with
+          sed -i '' 's|$(MAKE) -C $(BUILD_WORK)/tar|$(MAKE) AUTOMAKE=: ACLOCAL=: AUTOCONF=: AUTOHEADER=: -C $(BUILD_WORK)/tar|' makefiles/tar.mk
+          # new compilers want [[maybe_unused]] in another place than coreutils has it
+          python3 - <<'P'
+          p = 'makefiles/coreutils.mk'; s = open(p).read()
+          k = "\tcd $(BUILD_WORK)/coreutils && autoreconf -fi\n"; assert k in s
+          s = s.replace(k, k + "\tsed -i 's/_GL_ATTRIBUTE_MAYBE_UNUSED \\[\\[__maybe_unused__\\]\\]/_GL_ATTRIBUTE_MAYBE_UNUSED __attribute__ ((__unused__))/' $(BUILD_WORK)/coreutils/lib/config.hin\n", 1)
+          open(p, 'w').write(s)
+          p = 'makefiles/system-cmds.mk'; s = open(p).read(); k = '-DPRIVATE -D__APPLE_PRIVATE'; assert k in s
+          open(p, 'w').write(s.replace(k, '-Wno-int-conversion -Wno-incompatible-pointer-types ' + k, 1))
+          P
+          git diff --stat
 
       - name: Install the build tools
         run: |
