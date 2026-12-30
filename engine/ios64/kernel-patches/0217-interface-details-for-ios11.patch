@@ -1,0 +1,25 @@
+iOS 11 asks for the details of an interface with the structure of its time, which is shorter. It learns now that the
+adapter is Wi-Fi, for the symbol in the status bar and for programs that want to know.
+
+diff --git a/bsd/net/necp_client.c b/bsd/net/necp_client.c
+index b94e37f..5711614 100644
+--- a/bsd/net/necp_client.c
++++ b/bsd/net/necp_client.c
+@@ -8899,7 +8899,7 @@ necp_client_copy_interface(__unused struct necp_fd_data *fd_data, struct necp_cl
+ 	struct necp_interface_details interface_details = {};
+ 
+ 	if (uap->client_id == 0 || uap->client_id_len != sizeof(u_int32_t) ||
+-	    uap->buffer_size < sizeof(interface_details) ||
++	    uap->buffer_size < __builtin_offsetof(struct necp_interface_details, ipv4_netmask) || /* all that iOS 11 knows of */
+ 	    uap->buffer == 0) {
+ 		NECPLOG0(LOG_ERR, "necp_client_copy_interface bad input");
+ 		error = EINVAL;
+@@ -9039,7 +9039,7 @@ necp_client_copy_interface(__unused struct necp_fd_data *fd_data, struct necp_cl
+ 	lck_mtx_unlock(rnh_lock);
+ 
+ 	// If the client is using an older version of the struct, copy that length
+-	error = copyout(&interface_details, uap->buffer, sizeof(interface_details));
++	error = copyout(&interface_details, uap->buffer, MIN(sizeof(interface_details), uap->buffer_size));
+ 	if (error) {
+ 		NECPLOG(LOG_ERR, "necp_client_copy_interface copyout error (%d)", error);
+ 		goto done;
