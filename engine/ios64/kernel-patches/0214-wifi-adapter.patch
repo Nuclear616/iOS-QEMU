@@ -86,10 +86,10 @@ index 7ee8e86..bec393e 100755
  SweetVirtioNet::reclaimTx()
 diff --git a/iokit/Kernel/arm/SweetWiFi.cpp b/iokit/Kernel/arm/SweetWiFi.cpp
 new file mode 100644
-index 0000000..0609ff5
+index 0000000..2c63718
 --- /dev/null
 +++ b/iokit/Kernel/arm/SweetWiFi.cpp
-@@ -0,0 +1,578 @@
+@@ -0,0 +1,587 @@
 +/*
 + * SWEET Wi-Fi: makes the virtio network card (SweetVirtioNet.cpp) a Wi-Fi
 + * adapter for iOS's wifid. The card's interface has the class name wifid,
@@ -107,6 +107,7 @@ index 0000000..0609ff5
 +#include <IOKit/IOLib.h>
 +#include <IOKit/network/IOEthernetController.h>
 +#include <IOKit/network/IOEthernetInterface.h>
++#include <IOKit/network/IONetworkMedium.h>
 +#include <kern/thread_call.h>
 +#include <pexpert/pexpert.h>
 +
@@ -645,7 +646,15 @@ index 0000000..0609ff5
 +		}
 +		return request((wifi_request *)arg1, !(cmd & 1));
 +	}
-+	return IOEthernetInterface::performCommand(controller, cmd, arg0, arg1);
++	SInt32 error = IOEthernetInterface::performCommand(controller, cmd, arg0, arg1);
++
++	if ((cmd & 0xffff) == 0x6938 && !error) {
++		/* SIOCGIFMEDIA: iOS takes a card for a Wi-Fi card by the kind of its current medium. */
++		uint32_t *medium = (uint32_t *)(void *)((char *)arg1 + IFNAMSIZ);
++		medium[0] = (medium[0] & ~IFM_NMASK) | IFM_IEEE80211;
++		medium[3] = (medium[3] & ~IFM_NMASK) | IFM_IEEE80211;
++	}
++	return error;
 +}
 +
 +/* wifid keeps its settings for the driver here (addresses, roaming, calls, ...). */
