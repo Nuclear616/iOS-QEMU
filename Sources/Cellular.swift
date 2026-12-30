@@ -2,7 +2,7 @@ import Foundation
 
 /// The mobile network of the emulated devices. It has a name and a signal, but nobody to call.
 struct Cellular: Codable, Equatable {
-    /// iOS 11 always gets to the internet the same way. This is what it shows for that.
+    /// 64-bit iOS always gets to the internet the same way. This is what it shows for that.
     enum Symbol: String, Codable, CaseIterable {
         case automatic, lte, wiFi
 

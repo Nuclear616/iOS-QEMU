@@ -84,7 +84,7 @@ private struct CellularPage: View {
                         }
                     }
                 }
-                ClassicGroup(header: "Symbol on iOS 11", footer: "Automatic shows LTE if this \(BuiltInJIT.device) isn’t on Wi-Fi when the device starts.") {
+                ClassicGroup(header: "Symbol on iOS 11 and 16", footer: "Automatic shows LTE if this \(BuiltInJIT.device) isn’t on Wi-Fi when the device starts.") {
                     ForEach(Cellular.Symbol.allCases, id: \.self) { symbol in
                         ClassicChoice(title: symbol.title, isChosen: fileStore.cellular.symbol == symbol) { fileStore.cellular.symbol = symbol }
                     }
@@ -132,6 +132,7 @@ private struct CydiaPage: View {
                 ClassicLabel(title: "iOS 8 and 9", detail: "Cydia downloads the packages, and the app installs them the next time that you start the device. Tweaks do not work there.").classicRow()
                 ClassicLabel(title: "iOS 10", detail: "There is no Cydia. This version does not load the libraries that it needs.").classicRow()
                 ClassicLabel(title: "iOS 11", detail: "Cydia installs packages as on a real device, but only those for 64-bit processors work. Tweaks do not work there.").classicRow()
+                ClassicLabel(title: "iOS 16", detail: "There is no Cydia, which nobody makes for this version.").classicRow()
             }
         }
     }
