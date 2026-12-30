@@ -22,18 +22,21 @@ jobs:
         coreutils bash sed grep findutils diffutils gzip bzip2 tar xz dpkg debianutils
         shell-cmds system-cmds darwintools uikittools ldid firmware-sbin profile.d lz4 libplist pam-modules
         gettext ncurses readline zstd zlib-ng libmd pcre2 libxcrypt openssl libgmp10 openpam libiosexec file-cmds
+        libgpg-error libgcrypt libassuan npth gnupg
     steps:
       - uses: actions/checkout@v4
         with:
           path: own
-          sparse-checkout: .github/workflows
+          sparse-checkout: |
+            .github/workflows
+            guest
 
       - name: Restore the packages
         id: tools
         uses: actions/cache/restore@v4
         with:
           path: out
-          key: ios64-tools-${{ hashFiles('own/.github/workflows/build-ios64-tools.yml') }}
+          key: ios64-tools-${{ hashFiles('own/.github/workflows/build-ios64-tools.yml', 'own/guest/apt-methods.m') }}
           # After a change here only the packages that failed before get built. For a change to one that didn't, rename the key.
           restore-keys: ios64-tools-
 
@@ -102,6 +105,23 @@ jobs:
           s = s.replace("{passwd,login,chpass,newgrp}", "{passwd,login,newgrp}").replace("\t$(LDID) -M", "\t-$(LDID) -M")
           open(p, 'w').write(s)
           P
+          # Only GnuPG's program that checks signatures, without what the others in there need
+          python3 - <<'P'
+          import re
+          p = 'makefiles/gnupg.mk'; s = open(p).read()
+          a = "gnupg: gnupg-setup readline libgpg-error libgcrypt libassuan libksba npth gettext gnutls libusb sqlite3\n"
+          b = "\t\t--with-bzip2 \\\n\t\t--enable-sqlite\n"
+          assert s.count(a) == 1 and s.count(b) == 1
+          s = s.replace(a, "gnupg: gnupg-setup libgpg-error libgcrypt libassuan libksba npth gettext\n")
+          s = s.replace(b, "\t\t--disable-sqlite --disable-keyboxd --disable-gnutls --disable-ntbtls --disable-scdaemon --disable-ccid-driver "
+                        "\\\n\t\t--disable-dirmngr --disable-gpgsm --disable-wks-tools --disable-ldap --disable-doc\n")
+          to = "$(BUILD_DIST)/gpgv/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin"
+          s, n = re.subn(r"(gnupg-package: gnupg-stage\n).*?(\n\.PHONY)", lambda m: m[1] + "\trm -rf $(BUILD_DIST)/gpgv\n\tmkdir -p " + to +
+                         "\n\tcp -a $(BUILD_STAGE)/gnupg/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin/gpgv " + to +
+                         "\n\t$(call SIGN,gpgv,general.xml)\n\t$(call PACK,gpgv,DEB_GNUPG_V)\n" + m[2], s, flags=re.S)
+          assert n == 1
+          open(p, 'w').write(s)
+          P
           git diff --stat
 
       - name: Install the build tools
@@ -133,7 +153,14 @@ jobs:
         run: |
           B=$(brew --prefix)
           export PATH="/opt/procursus/bin:/opt/procursus/libexec/gnubin:$B/bin:$PATH" XML_CATALOG_FILES="$B/etc/xml/catalog"
-          umask 022; cd procursus; mkdir -p ../out; make --version | head -1; bash --version | head -1; xcodebuild -version
+          umask 022; mkdir -p out
+          # APT's helpers. iOS only lets a program use http if a list in it says so.
+          printf '%s\n' '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>apt-methods</string>' \
+            '<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict></dict></plist>' > Info.plist
+          xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=9.0 -O2 -fobjc-arc -Wall -Wno-deprecated-declarations \
+            own/guest/apt-methods.m -framework Foundation -framework CFNetwork -Wl,-sectcreate,__TEXT,__info_plist,Info.plist -o out/apt-methods
+          ldid -Sprocursus/build_misc/entitlements/general.xml out/apt-methods
+          cd procursus; make --version | head -1; bash --version | head -1; xcodebuild -version
           make help MEMO_TARGET=iphoneos-arm64 MEMO_CFVER=1200 NO_PGP=1 >/dev/null || true
           for p in $PACKAGES; do
             if grep -qs "building package" "../out/$p.log"; then echo "HAVE $p"; continue; fi

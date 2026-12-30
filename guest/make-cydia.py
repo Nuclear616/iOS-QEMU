@@ -44,15 +44,15 @@ LIST_64 = os.path.join(FOLDER, "cydia-64-packages.txt")
 # Its packages came without the address of their server.
 SOURCES_1 = b"deb http://apt.saurik.com/ tangelo main\n"
 # The base tools for 64-bit iOS that Cydia, its scripts and those of packages use, and what these need
-TOOLS_64 = """bash bzip2 coreutils darwintools debianutils diffutils dpkg file-cmds findutils firmware-sbin grep gzip ldid
-    libcrypt2 libgmp10 libintl8 libiosexec1 liblz4-1 liblzma5 libmd0 libncursesw6 libpam-modules libpam2 libpcre2-8-0
+TOOLS_64 = """bash bzip2 coreutils darwintools debianutils diffutils dpkg file-cmds findutils firmware-sbin gpgv grep gzip ldid
+    libassuan0 libcrypt2 libgcrypt20 libgmp10 libgpg-error0 libintl8 libiosexec1 liblz4-1 liblzma5 libmd0 libncursesw6 libnpth0 libpam-modules libpam2 libpcre2-8-0
     libplist3 libreadline8 libssl3 libz-ng2 libzstd1 ncurses-bin ncurses-term profile.d sed shell-cmds system-cmds tar
     uikittools xz-utils zstd""".split()
 # Packages which others on Cydia's servers ask for, and whose newest versions there only have 32-bit code. These empty
 # ones take their places, so that Cydia doesn't install those.
 STAND_INS = {
-    "apt7-lib": "Cydia has it built in", "apt7": "Cydia has it built in", "base": "part of the set-up",
-    "coreutils-bin": "part of coreutils", "gnupg": "not needed by Cydia itself", "lzma": "part of xz-utils",
+    "apt7-lib": "Cydia has it built in, but for its helpers", "apt7": "Cydia has it built in", "base": "part of the set-up",
+    "coreutils-bin": "part of coreutils", "gnupg": "gpgv is there instead", "lzma": "part of xz-utils",
     "ncurses": "part of libncursesw6", "pam": "part of libpam2", "pam-modules": "part of libpam-modules",
     "readline": "part of libreadline8", "gettext": "part of libintl8", "libutil": "part of iOS",
     "network-cmds": "not there", "diskdev-cmds": "part of iOS", "adv-cmds": "not there", "text-cmds": "part of coreutils",
@@ -364,6 +364,11 @@ def version_64(directory, tools, output_path):
                          f"Description: stand-in ({reason})\nTag: role::cydia")
     pack([*listed(directory, LIST_64), *tools_64(tools)], output, more_status=stand_ins)
     output.add_link("bin/sh", "bash")
+    # APT's helpers, see apt-methods.m. They are one program, which does what its name says.
+    with open(os.path.join(tools, "apt-methods"), "rb") as file:
+        output.add_file("usr/lib/apt/methods/http", file.read(), 0o755)
+    for name in ("https", "gpgv"):
+        output.add_link("usr/lib/apt/methods/" + name, "http")
     # Keeps Cydia from moving folders to the other partition, where the system doesn't look for some of them
     output.add_file(".cydia_no_stash", b"")
     finish(output, output_path)
