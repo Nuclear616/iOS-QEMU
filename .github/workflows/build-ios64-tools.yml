@@ -42,15 +42,22 @@ jobs:
           printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/triehash >/dev/null; sudo chmod +x /usr/local/bin/triehash
           sudo mkdir -p /usr/local/share/xsl && sudo ln -sfn "$(brew --prefix)/opt/docbook-xsl/docbook-xsl" /usr/local/share/xsl/docbook
           ls -d /usr/local/share/xsl/docbook/
+          # the recipes look into these two folders first, and then into /usr/bin with macOS's older tools
+          B=$(brew --prefix); sudo mkdir -p /opt/procursus/bin /opt/procursus/libexec/gnubin
+          for f in make coreutils gnu-sed gnu-tar grep findutils gpatch gawk libtool m4; do
+            for x in "$B/opt/$f/libexec/gnubin"/*; do [ -e "$x" ] && sudo ln -sf "$x" /opt/procursus/libexec/gnubin/; done
+          done
+          for f in bash bison flex gettext file-formula ncurses groff gpatch dpkg fakeroot po4a; do
+            for x in "$B/opt/$f/bin"/*; do [ -e "$x" ] && sudo ln -sf "$x" /opt/procursus/bin/; done
+          done
 
       - name: Build
         shell: bash
         run: |
-          B=$(brew --prefix); P=
-          for f in make coreutils gnu-sed gnu-tar grep findutils gpatch gawk libtool m4; do P="$P$B/opt/$f/libexec/gnubin:"; done
-          for f in bash bison flex gettext file-formula ncurses groff gpatch perl; do P="$P$B/opt/$f/bin:"; done
-          export PATH="$P$B/bin:$PATH" XML_CATALOG_FILES="$B/etc/xml/catalog"
+          B=$(brew --prefix)
+          export PATH="/opt/procursus/bin:/opt/procursus/libexec/gnubin:$B/bin:$PATH" XML_CATALOG_FILES="$B/etc/xml/catalog"
           umask 022; cd procursus; mkdir -p ../out; make --version | head -1; bash --version | head -1; xcodebuild -version
+          make help MEMO_TARGET=iphoneos-arm64 MEMO_CFVER=1200 NO_PGP=1 >/dev/null || true
           for p in $PACKAGES; do
             echo "::group::$p"
             if make "$p-package" MEMO_TARGET=iphoneos-arm64 MEMO_CFVER=1200 NO_PGP=1 -j"$(sysctl -n hw.ncpu)" > "../out/$p.log" 2>&1; then
