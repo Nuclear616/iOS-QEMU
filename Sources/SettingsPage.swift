@@ -3,8 +3,9 @@ import UniformTypeIdentifiers
 
 struct SettingsPage: View {
     @EnvironmentObject private var fileStore: QEMUFileStore
-    /// Can be shown with the launch argument -settings speed, for test/ui.
+    /// Can be shown with the launch arguments -settings speed and -settings cellular, for test/ui.
     @State private var showsSpeed = UserDefaults.standard.string(forKey: "settings") == "speed"
+    @State private var showsCellular = UserDefaults.standard.string(forKey: "settings") == "cellular"
 
     var body: some View {
         ClassicPage(title: "Settings") {
@@ -14,8 +15,11 @@ struct SettingsPage: View {
                 }
                 .buttonStyle(ClassicRowStyle())
                 ClassicLink(icon: .internet, title: "Internet") { InternetPage() }
-                ClassicLink(icon: ClassicIcon(symbol: "antenna.radiowaves.left.and.right", colors: [0x7BD96B, 0x2E9E2B]), title: "Cellular",
-                            value: fileStore.cellular.isOn ? fileStore.cellular.name : "Off") { CellularPage() }
+                Button { showsCellular = true } label: {
+                    ClassicLabel(icon: ClassicIcon(symbol: "antenna.radiowaves.left.and.right", colors: [0x7BD96B, 0x2E9E2B]),
+                                 title: "Cellular", value: fileStore.cellular.isOn ? fileStore.cellular.name : "Off", leads: true)
+                }
+                .buttonStyle(ClassicRowStyle())
             }
             ClassicGroup(footer: "Every version but iOS 10 gets Cydia while it is set up. For one that you have already, delete it and get it again.") {
                 ClassicToggle(icon: .cydia, title: "Install Cydia", isOn: $fileStore.installsCydia)
@@ -30,6 +34,7 @@ struct SettingsPage: View {
             }
         }
         .navigationDestination(isPresented: $showsSpeed) { SpeedPage() }
+        .navigationDestination(isPresented: $showsCellular) { CellularPage() }
         .onAppear { fileStore.refreshAvailableStorage() }
     }
 }

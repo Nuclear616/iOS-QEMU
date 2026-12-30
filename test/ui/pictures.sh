@@ -44,6 +44,7 @@ print([d["udid"] for system in sorted(devices) if ".iOS-" in system for d in dev
     picture "$kind-6-device" "$device" -page 1 -order device -expanded m68ap
     picture "$kind-7-settings" "$device" -page 2
     picture "$kind-7-settings-speed" "$device" -page 2 -settings speed
+    picture "$kind-7-settings-cellular" "$device" -page 2 -settings cellular
     unset SIMCTL_CHILD_UI_TEST_JIT
     xcrun simctl shutdown "$device"
 done
