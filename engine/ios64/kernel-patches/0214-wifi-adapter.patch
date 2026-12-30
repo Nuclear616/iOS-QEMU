@@ -106,10 +106,10 @@ index 7ee8e86..c9fc8aa 100755
  SweetVirtioNet::reclaimTx()
 diff --git a/iokit/Kernel/arm/SweetWiFi.cpp b/iokit/Kernel/arm/SweetWiFi.cpp
 new file mode 100644
-index 0000000..6694dd0
+index 0000000..dc69a20
 --- /dev/null
 +++ b/iokit/Kernel/arm/SweetWiFi.cpp
-@@ -0,0 +1,599 @@
+@@ -0,0 +1,605 @@
 +/*
 + * SWEET Wi-Fi: makes the virtio network card (SweetVirtioNet.cpp) a Wi-Fi
 + * adapter for iOS's wifid. The card's interface has the class name wifid,
@@ -168,7 +168,8 @@ index 0000000..6694dd0
 +	REQ_DEAUTH = 29, REQ_RATE_SET = 32, REQ_TX_ANTENNA = 37, REQ_ANTENNA_DIVERSITY = 39, REQ_DTIM = 41,
 +	REQ_DRIVER_VERSION = 43, REQ_HARDWARE_VERSION = 44, REQ_ASSOCIATION_STATUS = 50, REQ_COUNTRY = 51,
 +	REQ_MCS = 57, REQ_SCAN_MULTIPLE = 86, REQ_VIRTUAL_IF_CREATE = 94, REQ_VIRTUAL_IF_DELETE = 95,
-+	REQ_CURRENT_NETWORK = 103, REQ_AWDL_FIRST = 116, REQ_AWDL_LAST = 164, REQ_HW_SUPPORTED_CHANNELS = 254,
++	REQ_CURRENT_NETWORK = 103, REQ_RSSI_BOUNDS = 106, REQ_AWDL_FIRST = 116, REQ_AWDL_LAST = 164,
++	REQ_HW_SUPPORTED_CHANNELS = 254,
 +};
 +
 +enum {
@@ -529,6 +530,11 @@ index 0000000..6694dd0
 +		}
 +		return 0;
 +	}
++	case REQ_RSSI_BOUNDS:                   /* from, to, and what it takes to join on its own */
++		w[1] = (uint32_t)-100;
++		w[2] = 0;
++		w[3] = (uint32_t)-80;
++		return 0;
 +	case REQ_LOCALE:
 +		w[1] = 1;                       /* FCC */
 +		return 0;
