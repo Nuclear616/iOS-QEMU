@@ -6,7 +6,7 @@ is one: a radio that sees one open network, whose joining and leaving sets the
 card's link. sweetwifi=0 in the boot arguments leaves it an Ethernet card.
 ---
 diff --git a/iokit/Kernel/arm/SweetVirtioNet.cpp b/iokit/Kernel/arm/SweetVirtioNet.cpp
-index 7ee8e86..bec393e 100755
+index 7ee8e86..c9fc8aa 100755
 --- a/iokit/Kernel/arm/SweetVirtioNet.cpp
 +++ b/iokit/Kernel/arm/SweetVirtioNet.cpp
 @@ -33,6 +33,10 @@
@@ -20,7 +20,23 @@ index 7ee8e86..bec393e 100755
  /* virtio-mmio transport registers (virtio 1.x, section 4.2.2) */
  #define VIRTIO_MAGIC            0x000
  #define VIRTIO_VERSION          0x004
-@@ -141,6 +145,7 @@ class SweetVirtioNet : public IOEthernetController {
+@@ -130,7 +134,14 @@ struct SweetVirtqueue {
+ 	}
+ };
+ 
+-class SweetVirtioNet : public IOEthernetController {
++/* iOS's wifid only takes a Wi-Fi interface from a driver of a class with this name. */
++class IO80211Controller : public IOEthernetController
++{
++	OSDeclareAbstractStructors(IO80211Controller);
++};
++OSDefineMetaClassAndAbstractStructors(IO80211Controller, IOEthernetController);
++
++class SweetVirtioNet : public IO80211Controller {
+ 	OSDeclareDefaultStructors(SweetVirtioNet);
+ 
+ 	vm_offset_t fRegs;
+@@ -141,6 +152,7 @@ class SweetVirtioNet : public IOEthernetController {
  	unsigned fTxFreeCount;
  	bool fTxStalled;
  	bool fEnabled;
@@ -28,7 +44,7 @@ index 7ee8e86..bec393e 100755
  	IOWorkLoop *fWorkLoop;
  	IOTimerEventSource *fTimer;
  	IOEthernetInterface *fNetif;
-@@ -175,6 +180,9 @@ public:
+@@ -175,9 +187,12 @@ public:
  	IOReturn setMulticastList(IOEthernetAddress *addrs, UInt32 count) APPLE_KEXT_OVERRIDE;
  	const OSString *newVendorString() const APPLE_KEXT_OVERRIDE;
  	const OSString *newModelString() const APPLE_KEXT_OVERRIDE;
@@ -37,8 +53,12 @@ index 7ee8e86..bec393e 100755
 +	void setJoined(bool joined) { fJoined = joined; showLink(); }
  };
  
- OSDefineMetaClassAndStructors(SweetVirtioNet, IOEthernetController);
-@@ -375,8 +383,8 @@ SweetVirtioNet::enable(IONetworkInterface *netif)
+-OSDefineMetaClassAndStructors(SweetVirtioNet, IOEthernetController);
++OSDefineMetaClassAndStructors(SweetVirtioNet, IO80211Controller);
+ 
+ bool
+ SweetVirtioNet::findDevice()
+@@ -375,8 +390,8 @@ SweetVirtioNet::enable(IONetworkInterface *netif)
  	queue->start();
  	fEnabled = true;
  	fTimer->setTimeoutMS(POLL_MS);
@@ -49,7 +69,7 @@ index 7ee8e86..bec393e 100755
  	return kIOReturnSuccess;
  }
  
-@@ -396,6 +404,34 @@ SweetVirtioNet::disable(__unused IONetworkInterface *netif)
+@@ -396,6 +411,34 @@ SweetVirtioNet::disable(__unused IONetworkInterface *netif)
  	return kIOReturnSuccess;
  }
  
@@ -86,10 +106,10 @@ index 7ee8e86..bec393e 100755
  SweetVirtioNet::reclaimTx()
 diff --git a/iokit/Kernel/arm/SweetWiFi.cpp b/iokit/Kernel/arm/SweetWiFi.cpp
 new file mode 100644
-index 0000000..2c63718
+index 0000000..31dca1f
 --- /dev/null
 +++ b/iokit/Kernel/arm/SweetWiFi.cpp
-@@ -0,0 +1,587 @@
+@@ -0,0 +1,584 @@
 +/*
 + * SWEET Wi-Fi: makes the virtio network card (SweetVirtioNet.cpp) a Wi-Fi
 + * adapter for iOS's wifid. The card's interface has the class name wifid,
@@ -114,6 +134,8 @@ index 0000000..2c63718
 +extern "C" {
 +#include <libkern/copyio.h>
 +#include <sys/kern_event.h>
++
++#define NAME_SIZE 16   /* of an interface: IFNAMSIZ of net/if.h */
 +extern void proc_selfname(char *buf, int size);
 +}
 +
@@ -293,22 +315,17 @@ index 0000000..2c63718
 +void
 +IO80211Interface::event(uint32_t code, const void *data, uint32_t length)
 +{
-+	struct {
-+		uint32_t family;
-+		uint32_t unit;
-+		char     name[16];
-+	} head = {};
++	char name[NAME_SIZE] = "";
 +	struct kev_msg msg = {};
 +
-+	head.family = 2;                /* IFNET_FAMILY_ETHERNET */
-+	head.unit = getUnitNumber();
-+	strlcpy(head.name, getNamePrefix(), sizeof(head.name));
++	/* Since iOS 11 at least, an event starts with the whole name. */
++	snprintf(name, sizeof(name), "%s%u", getNamePrefix(), getUnitNumber());
 +	msg.vendor_code = KEV_VENDOR_APPLE;
 +	msg.kev_class = KEV_IEEE80211_CLASS;
 +	msg.kev_subclass = EVENT_SUBCLASS;
 +	msg.event_code = code;
-+	msg.dv[0].data_ptr = &head;
-+	msg.dv[0].data_length = sizeof(head);
++	msg.dv[0].data_ptr = name;
++	msg.dv[0].data_length = sizeof(name);
 +	msg.dv[1].data_ptr = (void *)(uintptr_t)data;
 +	msg.dv[1].data_length = length;
 +	kev_post_msg(&msg);
@@ -650,7 +667,7 @@ index 0000000..2c63718
 +
 +	if ((cmd & 0xffff) == 0x6938 && !error) {
 +		/* SIOCGIFMEDIA: iOS takes a card for a Wi-Fi card by the kind of its current medium. */
-+		uint32_t *medium = (uint32_t *)(void *)((char *)arg1 + IFNAMSIZ);
++		uint32_t *medium = (uint32_t *)(void *)((char *)arg1 + NAME_SIZE);
 +		medium[0] = (medium[0] & ~IFM_NMASK) | IFM_IEEE80211;
 +		medium[3] = (medium[3] & ~IFM_NMASK) | IFM_IEEE80211;
 +	}
