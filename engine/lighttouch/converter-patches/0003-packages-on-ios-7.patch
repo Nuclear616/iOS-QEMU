@@ -1,0 +1,163 @@
+From: iOS QEMU
+Subject: [PATCH] packages on iOS 7
+
+Cydia had no sources on iOS 7, as it can't make its links on a system volume that it can't write to. It gets them as on
+iOS 9, and what it is asked for is done in the same way too: the packages wait in a queue, and Apple's restore RAM disk of
+that version installs them before the next start. AFC2 for file managers on a computer comes with it.
+---
+
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6Packages.swift b/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6Packages.swift
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6Packages.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6Packages.swift
+@@ -1,4 +1,4 @@
+-// What finishes the installations of Cydia on the iPhone 5's iOS 9 (Cydia+iOS9): the IPSW's restore RAM disk with
++// What finishes the installations of Cydia on iOS 7 to 9 (Cydia+iOS9): the IPSW's restore RAM disk with
+ // it_packages as its restore program, and a file that starts it on the finished device.
+ 
+ import Foundation
+@@ -18,8 +18,7 @@ public enum A6Packages {
+     public static let done = "PACKAGES DONE"
+ 
+     /// Copies the RAM disk's own libraries to the system volume, but not those for the modem and the factory.
+-    static func installLibraries(decrypted: URL, helpers: URL, into system: URL) throws {
+-        let source = try A6RestoreBundle.restoreRAMDisk(in: decrypted)
++    static func installLibraries(from source: HFSPlusVolume, helpers: URL, into system: URL) throws {
+         let writer = try HFSPlusWriter(system)
+         do {
+             writer.owner = (0, 0)
+@@ -50,14 +49,20 @@ public enum A6Packages {
+     }
+ 
+     static func write(
+-        decrypted: URL, kernel: Data, program: URL, identity: UnitIdentity, work: URL, to out: URL
++        decrypted: URL, source: HFSPlusVolume, kernel: Data?, bootArgs: String, program: URL, identity: UnitIdentity,
++        work: URL, to out: URL
+     ) throws {
++        // An update RAM disk does as well, and names its program in another way.
++        let programs = ["restored_external", "restored_update", "restored"].map { "usr/local/bin/" + $0 }
++        guard let place = programs.first(where: { (try? source.record(at: $0)) != nil }) else {
++            throw FirmwareError(.unsupported, "The restore RAM disk has no restore program")
++        }
+         let disk = work.appendingPathComponent("packages-ramdisk.hfs")
+         defer { try? FileManager.default.removeItem(at: disk) }
+-        let writer = try A6RestoreBundle.copy(A6RestoreBundle.restoreRAMDisk(in: decrypted), to: disk, spare: 8 << 20)
++        let writer = try A6RestoreBundle.copy(source, to: disk, spare: 8 << 20)
+         do {
+             writer.owner = (0, 0)
+-            try writer.put(contentsOf: program, at: A6RestoreBundle.program, mode: 0o755)
++            try writer.put(contentsOf: program, at: place, mode: 0o755)
+             try writer.makeSymlink("private/var/keybags", to: "/mnt1/private/var/keybags")
+             try writer.close()
+         } catch {
+@@ -65,7 +70,7 @@ public enum A6Packages {
+             throw error
+         }
+         try KBoot.write(
+-            decrypted: decrypted, to: out, identity: identity, bootArgs: A6Preparation.defaultBootArgs + " -v",
++            decrypted: decrypted, to: out, identity: identity, bootArgs: bootArgs + " -v",
+             ramdisk: disk, kernelOverride: kernel)
+     }
+ }
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6Preparation.swift b/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6Preparation.swift
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6Preparation.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/A6/A6Preparation.swift
+@@ -67,7 +67,8 @@ public enum A6Preparation {
+         }
+         try SideloadTools.install(system: result.system, helpers: helpers)
+         if cydia != nil {
+-            try A6Packages.installLibraries(decrypted: decrypted, helpers: helpers, into: result.system)
++            try A6Packages.installLibraries(
++                from: A6RestoreBundle.restoreRAMDisk(in: decrypted), helpers: helpers, into: result.system)
+         }
+         try layout.partitionTable().write(to: out.appendingPathComponent("mbr.bin"), options: .withoutOverwriting)
+         try JSONSerialization.data(withJSONObject: fit.fits.map(\.object), options: [.prettyPrinted, .sortedKeys])
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/K48/K48Recipe.swift b/Packages/FirmwareKit/Sources/FirmwareKit/K48/K48Recipe.swift
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/K48/K48Recipe.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/K48/K48Recipe.swift
+@@ -44,7 +44,13 @@ final class K48Board: Board {
+     var helper: URL?, patcher: URL?, mbr: URL?, vols: SystemEdits.Result?
+     var gidComponents: [String] = [], ramdisk: String?
+     var shipped: [String] {
+-        iboot ? ["iBoot.bin", "nor.bin", "gid-blobs.bin"] : ["kboot.bin"] + (kbootNOR ? ["nor.bin"] : [])
++        iboot
++            ? ["iBoot.bin", "nor.bin", "gid-blobs.bin"]
++            : ["kboot.bin"] + (kbootNOR ? ["nor.bin"] : []) + (queuesPackages ? [A6Packages.file] : [])
++    }
++    /// iOS 7's system volume can't be written while it runs, so Cydia's packages wait for the next start (Cydia+iOS9).
++    var queuesPackages: Bool {
++        !iboot && recipe.options["jailbreak"] == true && (Int(version.prefix { $0 != "." }) ?? 0) >= 7
+     }
+     /// A kboot device ships a writable NOR for 4.x data protection, and always on the N88, whose DT keeps its own
+     /// NOR (blank on 3.x: NVRAM only).
+@@ -316,6 +322,14 @@ final class K48Board: Board {
+             log: c.log
+         )
+         self.vols = vols
++        if queuesPackages {
++            let disk = try await HFSPlusVolume(Recipe.keybagRamdisk(c).0)
++            try A6Packages.installLibraries(from: disk, helpers: c.o.guestTools, into: vols.system)
++            try A6Packages.write(
++                decrypted: c.decrypted(), source: disk, kernel: nil, bootArgs: Self.bootArgs(jailbreak: true),
++                program: c.o.guestTools.appendingPathComponent(A6Packages.program),
++                identity: ident.filled("the identity"), work: c.work, to: c.file(A6Packages.file))
++        }
+         for n in vols.notes { c.emit(.warning(n)) }
+         c.activation = vols.activation
+         c.guestPackage = vols.guestPackage
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/N42/N42Recipe.swift b/Packages/FirmwareKit/Sources/FirmwareKit/N42/N42Recipe.swift
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/N42/N42Recipe.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/N42/N42Recipe.swift
+@@ -178,7 +178,8 @@ final class N42Board: Board {
+         )
+         if hasCydia {
+             try A6Packages.write(
+-                decrypted: c.decrypted(), kernel: kernel,
++                decrypted: c.decrypted(), source: A6RestoreBundle.restoreRAMDisk(in: c.decrypted()), kernel: kernel,
++                bootArgs: A6Preparation.defaultBootArgs,
+                 program: c.o.guestTools.appendingPathComponent(A6Packages.program), identity: ident,
+                 work: work, to: c.file(A6Packages.file))
+         }
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Cydia+iOS9.swift b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Cydia+iOS9.swift
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Cydia+iOS9.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Cydia+iOS9.swift
+@@ -1,10 +1,13 @@
+-// Cydia on iOS 9. Its system volume can't be written while it runs, and that stays so. So /usr/bin/dpkg is a script that
++// Cydia on iOS 7 to 9. Their system volume can't be written while it runs, and that stays so. So /usr/bin/dpkg is a script that
+ // keeps what Cydia asks for, and the real one, beside it, does that the next time the device is prepared to start: the
+ // restore RAM disk mounts the system volume for writing, as a restore does (A6Packages).
+ 
+ import Foundation
+ 
+ extension SystemEdits {
++    /// Links that Cydia makes when it starts, and each time again if it can't: the place on the device, and the target
++    public static var cydiaLinks: [(path: String, target: String)] { CydiaIOS9.links.map { ("/" + $0.path, $0.target) } }
++
+     enum CydiaIOS9 {
+         static let dpkg = "usr/bin/dpkg", realDpkg = "usr/bin/dpkg.device"
+         static let startup = "Library/LaunchDaemons/com.saurik.Cydia.Startup.plist"
+@@ -14,7 +17,7 @@ extension SystemEdits {
+         static let installer = "usr/libexec/cydia/install-queue"
+         /// Has other versions of some programs for packages that install while the device doesn't run.
+         static let offline = "usr/libexec/cydia/offline"
+-        /// These would have nothing to do. dpkg even insists on launchctl, which iOS 9 has no more.
++        /// These would have nothing to do. dpkg even insists on launchctl, which iOS 9 doesn't have any more.
+         static let nothingToDo = ["killall", "launchctl", "sbreload", "uicache"]
+         /// iOS's own needs a framework from the shared cache (A6Packages).
+         static let versions = """
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/SystemEdits.swift b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/SystemEdits.swift
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/SystemEdits.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/SystemEdits.swift
+@@ -375,7 +375,12 @@ public enum SystemEdits {
+             }
+             if o.jailbreak {
+                 guard let bootstrap = o.cydia else { throw FirmwareError(.internal, "jailbreak: no Cydia bootstrap") }
+-                if (8...10).contains(majorVersion(v)) {
++                if (7...10).contains(majorVersion(v)) {
++                    if majorVersion(v) == 7 {
++                        let afc2 = try installAFC2(v)
++                        log(afc2.line)
++                        rootOwned += afc2.root
++                    }
+                     let cydia = try installCydiaIOS9(v, bootstrap: bootstrap)
+                     log(cydia.line)
+                     rootOwned += cydia.root

@@ -8,9 +8,11 @@
 // DeviceTest arguments <device> <boot ROMs> <serial log> <machines.json> <root certificates> <authority>
 //     Prints the arguments to start it with, one per line.
 // DeviceTest packages <device> <boot ROMs> <engine> <serial log of the last start> <machines.json>
-//     Finishes what Cydia was asked for on iOS 9, as starting it does.
+//     Finishes what Cydia was asked for on iOS 7 to 9, as starting it does.
 // DeviceTest repair <the nand folder in a device's changes>
 //     Puts the flash of a stopped iPhone or iPod touch 1G in order, as starting it does.
+// DeviceTest update <device> <new folder> [cut]
+//     Changes a device from an earlier version of the app, and one whose power was cut
 // DeviceTest disk <device> <new folder> [ls <path> | get <path> <file> | put <file> <path> | mkdir <path> | rm <path>
 //                  | mv <path> <name> | free <path> | install <ipa file> | uninstall <bundle ID> | apps]...
 //     Looks at the files of a stopped device, and changes them.
@@ -135,16 +137,14 @@ case "packages" where command.count == 6:
         base: base, changes: url(1).appendingPathComponent("changes", isDirectory: true), bootroms: url(2),
         serial: url(1).appendingPathComponent("packages.log"), boot: { try boot($0, engine: engine) })
     print("done")
-case "power" where command.count == 3:
+case "update" where command.count == 3 || command.count == 4 && command[3] == "cut":
     let base = url(1).appendingPathComponent("base", isDirectory: true)
     let changes = url(1).appendingPathComponent("changes", isDirectory: true)
-    let start = Date()
-    if LightTouchDevices.hidesPower(base: base, changes: changes) {
-        try await LightTouchDevices.showPower(base: base, changes: changes, work: url(2))
-        print(String(format: "changed in %.2f s", -start.timeIntervalSinceNow))
-    } else {
-        print("nothing to do")
+    for repair in LightTouchDevices.neededRepairs(base: base, changes: changes, wasCut: command.count == 4) {
+        print(repair.step)
+        try await LightTouchDevices.repair(repair, base: base, changes: changes, work: url(2))
     }
+    print("done")
 case "repair" where command.count == 2:
     let start = Date()
     print(try N45FTL.repair(nand: url(1)) ? "repaired" : "nothing to do", String(format: "in %.2f s", -start.timeIntervalSinceNow))

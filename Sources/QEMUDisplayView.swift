@@ -293,10 +293,15 @@ struct EmulatorScreen: View {
         Button { confirmingStop = true } label: { icon("xmark") }
             .accessibilityLabel("Stop the device")
             // The iPad shows it at the view that has it.
-            .confirmationDialog("Stop the device?", isPresented: $confirmingStop, titleVisibility: .visible) {
-                Button("Stop", role: .destructive) { fileStore.stopBoot() }
+            .confirmationDialog(fileStore.isStopping ? "The device is turning itself off." : "Stop the device?",
+                                isPresented: $confirmingStop, titleVisibility: .visible) {
+                Button(fileStore.isStopping ? "Cut Its Power" : "Stop", role: .destructive) { fileStore.stopBoot() }
             } message: {
-                Text("Changes from the last half minute may be lost.")
+                if engine.turnsItselfOff, !fileStore.isStopping {
+                    Text("It turns itself off first, which can take a minute.")
+                } else {
+                    Text("Changes from the last half minute may be lost.")
+                }
             }
     }
 

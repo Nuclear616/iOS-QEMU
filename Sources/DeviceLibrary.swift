@@ -23,8 +23,8 @@ final class DeviceLibrary: ObservableObject {
     /// How the last thing that was done to a device ended
     @Published private(set) var message: (id: String, text: String)?
     private var task: Task<Void, Never>?
-    /// Devices that showPower() has been tried with, also if it couldn't write that down
-    private var preparedPower: Set<String> = []
+    /// What repair() has been tried with, also if it couldn't write that down
+    private var repaired: Set<String> = []
 
     init() {
         try? LightTouchDevices.remove(Self.workFolder)
@@ -536,9 +536,11 @@ final class DeviceLibrary: ObservableObject {
             }
             let folder = Self.folder(of: id)
             let base = folder.appendingPathComponent("base", isDirectory: true)
-            if !preparedPower.contains(id),
-               LightTouchDevices.hidesPower(base: base, changes: folder.appendingPathComponent("changes")) {
-                return showPower(id) { [weak self] in self?.start(id, board: board, store: store) }
+            let running = folder.appendingPathComponent(LightTouchDevices.Repair.cut.rawValue)
+            if let repair = LightTouchDevices.neededRepairs(base: base, changes: folder.appendingPathComponent("changes"),
+                                                            wasCut: FileManager.default.fileExists(atPath: running.path))
+                .first(where: { !repaired.contains(id + $0.rawValue) }) {
+                return self.repair(repair, of: id) { [weak self] in self?.start(id, board: board, store: store) }
             }
             if LightTouchDevices.hasWaitingPackages(base: base, serial: Self.console(of: id)) {
                 return installPackages(id) { [weak self] in self?.start(id, board: board, store: store) }
@@ -562,11 +564,14 @@ final class DeviceLibrary: ObservableObject {
             var helped: (version: String, board: Board)?
             if !Self.canOpenFiles(board: board), let known = Board(rawValue: board),
                let version = try DeviceLock.read(base: base)?.productVersion { helped = (version, known) }
-            let engine = LightTouchGuestEngine(panelSize: machine.screenPixels, helped: helped)
+            try Data().write(to: running)
+            let engine = LightTouchGuestEngine(panelSize: machine.screenPixels, helped: helped,
+                                               turnsOffWithin: LightTouchDevices.turnsOffWithin(base: base))
             engine.startParts()
             // Cydia offers to restart the device, which ends here with one that gets its packages before it starts.
-            store.show(engine) { [weak self, weak store] in
-                guard let self, let store,
+            store.show(engine) { [weak self, weak store, weak engine] byUser in
+                if engine?.wasCut == false { try? FileManager.default.removeItem(at: running) }
+                guard !byUser, let self, let store,
                       LightTouchDevices.hasWaitingPackages(base: base, serial: Self.console(of: id)) else { return }
                 start(id, board: board, store: store)
             }
@@ -587,13 +592,13 @@ final class DeviceLibrary: ObservableObject {
             files: StartFiles(system: phone.system, cellular: store.cellular, symbol: store.cellularSymbol))
         try Self.start(arguments, log: folder.appendingPathComponent("emulator.log"), is64Bit: true)
         message = nil
-        let engine = LightTouchGuestEngine(panelSize: phone.screen, turnsOff: true)
+        let engine = LightTouchGuestEngine(panelSize: phone.screen, turnsOffWithin: 25)
         engine.startParts()
         PhoneStart.follow(phone)
         store.show(engine)
     }
 
-    /// Finishes what Cydia was asked for on iOS 9, then starts the device.
+    /// Finishes what Cydia was asked for on iOS 7 to 9, then starts the device.
     private func installPackages(_ id: String, then start: @escaping @MainActor () -> Void) {
         message = nil
         job = Job(id: id, step: "Installing packages", fraction: 0)
@@ -616,16 +621,21 @@ final class DeviceLibrary: ObservableObject {
         }
     }
 
-    /// Lets a device from before version 0.19 show that it is plugged in, then starts it.
-    private func showPower(_ id: String, then start: @escaping @MainActor () -> Void) {
-        preparedPower.insert(id)
+    /// Changes a device from an earlier version of the app, then starts it.
+    private func repair(_ repair: LightTouchDevices.Repair, of id: String, then start: @escaping @MainActor () -> Void) {
+        // Each time that a device loses its power can need it again.
+        if repair == .cut {
+            try? FileManager.default.removeItem(at: Self.folder(of: id).appendingPathComponent(repair.rawValue))
+        } else {
+            repaired.insert(id + repair.rawValue)
+        }
         message = nil
-        job = Job(id: id, step: "Preparing the battery display", fraction: 0)
+        job = Job(id: id, step: repair.step, fraction: 0)
         task = Task { [weak self] in
             let result = await Self.run { _ in
                 let folder = Self.folder(of: id)
-                try await LightTouchDevices.showPower(
-                    base: folder.appendingPathComponent("base", isDirectory: true),
+                try await LightTouchDevices.repair(
+                    repair, base: folder.appendingPathComponent("base", isDirectory: true),
                     changes: folder.appendingPathComponent("changes", isDirectory: true),
                     work: Self.workFolder.appendingPathComponent("disk", isDirectory: true))
             } report: { _, _ in }

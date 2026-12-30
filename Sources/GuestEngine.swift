@@ -16,11 +16,14 @@ protocol GuestEngine: AnyObject {
     func send(_ button: qemu_ios_button, down: Bool)
     func setPaused(_ paused: Bool)
     func requestStop()
+    /// Whether requestStop() lets the device turn itself off. A second one does not wait for that.
+    var turnsItselfOff: Bool { get }
     /// The apps and files of the device that runs, if they can be read now.
     @MainActor var files: DeviceFiles? { get }
 }
 
 extension GuestEngine {
+    var turnsItselfOff: Bool { false }
     @MainActor var files: DeviceFiles? { nil }
 }
 
@@ -97,12 +100,15 @@ final class LightTouchGuestEngine: GuestEngine {
     private var power: GuestPower?
     /// The version, if the device has the helper for its files.
     private let helped: (version: String, board: Board)?
-    /// Whether the device turns itself off when it gets stopped, which leaves its disk in order
-    private let turnsOff: Bool
+    /// The seconds that the device gets to turn itself off when it is stopped, which leaves its disk in order
+    private let turnsOffWithin: TimeInterval?
     private var isStopping = false
+    /// Whether the device has lost its power while it ran
+    private(set) var wasCut = false
+    var turnsItselfOff: Bool { turnsOffWithin != nil }
 
-    init(panelSize: CGSize, helped: (version: String, board: Board)? = nil, turnsOff: Bool = false) {
-        (self.panelSize, self.helped, self.turnsOff) = (panelSize, helped, turnsOff)
+    init(panelSize: CGSize, helped: (version: String, board: Board)? = nil, turnsOffWithin: TimeInterval? = nil) {
+        (self.panelSize, self.helped, self.turnsOffWithin) = (panelSize, helped, turnsOffWithin)
     }
 
     var state: qemu_ios_engine_state { qemu_ios_engine_state(UInt32(lighttouch_state())) }
@@ -139,13 +145,18 @@ final class LightTouchGuestEngine: GuestEngine {
         camera?.stop()
         camera = nil
         power = nil
-        guard turnsOff, !isStopping else { return lighttouch_request_stop() }
+        guard let turnsOffWithin, !isStopping else { return cut() }
         isStopping = true
         lighttouch_set_paused(false)
         lighttouch_request_powerdown()
         // One that has not started yet, or hangs, does not listen. Asking a second time does not wait either.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
-            if self?.state == QEMU_IOS_STATE_RUNNING { lighttouch_request_stop() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + turnsOffWithin) { [weak self] in
+            if self?.state == QEMU_IOS_STATE_RUNNING { self?.cut() }
         }
+    }
+
+    private func cut() {
+        wasCut = true
+        lighttouch_request_stop()
     }
 }

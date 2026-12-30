@@ -14,6 +14,8 @@ final class QEMUFileStore: ObservableObject {
     @Published private(set) var engine: GuestEngine?
     var isRunning: Bool { engine != nil }
     @Published private(set) var isPaused = false
+    /// Whether the user has stopped the device, which can take a while
+    @Published private(set) var isStopping = false
     @Published private(set) var jitStatus = QEMU_IOS_JIT_NOT_ENABLED
     /// Counts how often a debugger was there in a row.
     private var debuggerSightings = 0
@@ -57,8 +59,8 @@ final class QEMUFileStore: ObservableObject {
         didSet { UserDefaults.standard.set(showsModernPages, forKey: "showsModernPages") }
     }
     private var stateTimer: Timer?
-    /// What to do when the device stops by itself
-    private var stopped: (() -> Void)?
+    /// What to do when the device has stopped
+    private var stopped: ((_ byUser: Bool) -> Void)?
     private var downloadTask: Task<Void, Never>?
 
     var jitAvailable: Bool { jitStatus == QEMU_IOS_JIT_READY }
@@ -241,8 +243,10 @@ final class QEMUFileStore: ObservableObject {
     }
 
     /// Shows the screen of an engine that has been started.
-    func show(_ engine: GuestEngine, stopped: (() -> Void)? = nil) {
+    /// stopped learns whether it was the user who stopped it.
+    func show(_ engine: GuestEngine, stopped: ((_ byUser: Bool) -> Void)? = nil) {
         isPaused = false
+        isStopping = false
         self.stopped = stopped
         self.engine = engine
         // Keep the host from dimming the screen while the guest is in use.
@@ -262,7 +266,7 @@ final class QEMUFileStore: ObservableObject {
         GuestPages.close()
         let stopped = stopped
         self.stopped = nil
-        stopped?()
+        stopped?(isStopping)
     }
 
     /// Forgets everything that the guest has saved since its NAND was imported.
@@ -322,8 +326,10 @@ final class QEMUFileStore: ObservableObject {
         engine?.setPaused(inBackground || isPaused)
     }
 
+    /// One that turns itself off first only loses its power when it is stopped again.
     func stopBoot() {
-        stopped = nil
+        isStopping = true
+        isPaused = false
         engine?.requestStop()
     }
 

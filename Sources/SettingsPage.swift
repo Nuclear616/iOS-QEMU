@@ -125,11 +125,11 @@ private struct CydiaPage: View {
     var body: some View {
         ClassicPage(title: "Cydia and Sileo", back: "Settings") {
             ClassicGroup {
-                ClassicLabel(title: "iPhone OS 1 to iOS 7", detail: "Cydia installs packages as on a real device.").classicRow()
+                ClassicLabel(title: "iPhone OS 1 to iOS 6", detail: "Cydia installs packages as on a real device.").classicRow()
                 if fileStore.hasGuest {
                     ClassicLabel(title: "iPhone OS 2.1.1", detail: "Cydia is added the next time that it starts, so there is no need to get it again.").classicRow()
                 }
-                ClassicLabel(title: "iOS 8 and 9", detail: "Cydia downloads the packages, and the app installs them the next time that you start the device. Tweaks do not work there.").classicRow()
+                ClassicLabel(title: "iOS 7 to 9", detail: "Cydia downloads the packages, and the app installs them the next time that you start the device. Tweaks do not work there.").classicRow()
                 ClassicLabel(title: "iOS 10", detail: "There is no Cydia. This version does not load the libraries that it needs.").classicRow()
                 ClassicLabel(title: "iOS 11", detail: "Cydia installs packages as on a real device, but only those for 64-bit processors work. Tweaks do not work there.").classicRow()
                 ClassicLabel(title: "iOS 16", detail: "Nobody makes Cydia for this version. Sileo installs packages for iOS 15 and 16, the ones for “rootless” jailbreaks. Tweaks do not work there.").classicRow()

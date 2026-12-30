@@ -31,6 +31,8 @@ A process stands still while a debugger attaches to it, so an app cannot do this
 
 While the guest runs, the app shows its 320×480 screen with touch, a Home button, and power, volume and pause controls. Locking, unlocking and waking up from the guest's own sleep work, and the guest clock follows the host.
 
+Stopping the iPad, the iPhone 4, 4S and 5 and the 64-bit iPhones lets them turn themselves off first, with the power button and the slider or through their helper, which can take a minute. Stopping them once more cuts their power, as closing the app does. iOS 7 then reads old memory out of the parts of files that it had no time to write, and Cydia crashes on that. So the app checks Cydia's files before such a device starts again.
+
 `engine/ios-bridge.c` connects QEMU to `Sources/QEMUDisplayView.swift`, and `engine/patches` holds the changes to QEMU itself. `engine/test/run-headless.sh` boots your firmware on Linux through the same bridge, plays a script from `engine/test/scenarios` and saves screenshots.
 
 ## Storage
@@ -98,7 +100,7 @@ Apps have to fit the device: they name the oldest version that they run on, and 
 
 **Settings → Install Cydia** is on by default. Light Touch's emulator gets it while a version is set up: Cydia 1.1.30 from iPhone OS 2 on, with Substrate from 3 to 6, and Cydia 1.0.2473 on iPhone OS 1. The app downloads the first from the repository of [Legacy iOS Kit](https://github.com/LukeZGD/Legacy-iOS-Kit), and checks the SHA-1 hashes. The one for iPhone OS 1 is in the app: `guest/make-cydia.py --version-1` packs it from Saurik's packages with the hashes in `guest/cydia-1-packages.txt`, as he last made them for that version. His server still has 180 packages for it. On the iPod touch 2G, Substrate does not start again after a restart, because iOS 4.2.1 then hangs at the Apple logo.
 
-iOS 8 and 9 can't write to their system volume while they run. There, a script takes the place of `dpkg` and keeps what Cydia asks for. The next time that you start the device, the app first starts it from Apple's restore disk, which can write to that volume, and lets the real `dpkg` finish (`engine/lighttouch/guest/it_packages.c`). There is no Substrate for them, so tweaks do not work. iOS 10 has no Cydia, as it only loads libraries that Apple has signed.
+iOS 7 to 9 can't write to their system volume while they run. There, a script takes the place of `dpkg` and keeps what Cydia asks for. The next time that you start the device, the app first starts it from Apple's restore disk, which can write to that volume, and lets the real `dpkg` finish (`engine/lighttouch/guest/it_packages.c`). There is no Substrate for them, so tweaks do not work. iOS 10 has no Cydia, as it only loads libraries that Apple has signed.
 
 iOS 11 gets Cydia 1.1.30, the last one, which has 64-bit code. The tools under it in Saurik's repository are 32-bit, which iOS 11 can't run, so the app brings its own: `.github/workflows/build-ios64-tools.yml` builds `dpkg`, `bash` and the others from their sources, and `guest/apt-methods.m` takes the place of APT's helpers for downloads and signatures. `guest/make-cydia.py --64-bit` puts them together. Packages install as on a real device, but only those with 64-bit code work, and there are no tweaks.
 
@@ -141,7 +143,7 @@ The **Build IPA with iOS QEMU Runtime** workflow compiles the two emulators and 
 - Ringtones and music are silent on these two, as the chip that decodes them is not emulated. The sounds of the system play.
 - iPhone OS 2.0.2 is missing on them. Nobody has published the keys of its files.
 - iPhone OS 1.1.4 sometimes stops at the Apple logo if the iPhone is busy at that moment. Starting it again helps.
-- Devices from before version 0.7 of the app have to be set up again for Cydia and the current certificates, and those with iOS 9 from before 0.10.1 for the packages of Cydia.
+- Devices from before version 0.7 of the app have to be set up again for Cydia and the current certificates, and those with iOS 7 from before 0.23 or iOS 9 from before 0.10.1 for the packages of Cydia. The app adds Cydia's sources to those with iOS 7 by itself, but a package can't be installed there.
 - iOS 7 is new and only 7.1.2 has been tested. Its first start takes a few minutes, and it reacts slowly for the first two or three minutes after every start, while it does its own work in the background. Its Bluetooth is off.
 - The status bar still says iPod or iPad instead of QEMU on iPhone OS 2.1.1, and on those devices from iOS 4.2.
 - The iPhone 4S has iOS 6.1.3 only, without Cydia, and is experimental. Setting it up downloads 0.8 GB and starts it twice, as for the iPhone 5.

@@ -1,0 +1,38 @@
+From: iOS QEMU
+Subject: [PATCH] ios app: end once the device is off
+
+The app asks a device to turn itself off before it ends the emulator, as cutting its power leaves blocks of files behind
+that were never written. iOS 7 reads old memory out of these, which made Cydia crash. The devices are started with
+-no-shutdown, and one with a cable starts again to charge once it is off: neither ended the emulator.
+---
+
+--- a/contrib/macos-app/qemu-macos-extras.c
++++ b/contrib/macos-app/qemu-macos-extras.c
+@@ -10,6 +10,7 @@
+ #include "qemu/audio.h"
+ #include "qemu/audio-capture.h"
+ #include "system/runstate.h"
++#include "system/runstate-action.h"
+ #include <pthread.h>
+ #include "qemu-ios-ui.h"
+ #include "qemu/main-loop.h"
+@@ -542,10 +543,18 @@
+     aio_bh_schedule_oneshot(qemu_get_aio_context(), qmp_bh, (void *)fn);
+ }
+ 
++/* The host wants to end: whatever comes after the device is off, the emulator ends then. */
++static void power_down_and_end(Error **errp)
++{
++    shutdown_action = SHUTDOWN_ACTION_POWEROFF;
++    reboot_action = REBOOT_ACTION_SHUTDOWN;
++    qmp_system_powerdown(errp);
++}
++
+ void qemu_ios_ui_pause(void)     { schedule_qmp(qmp_stop); }
+ void qemu_ios_ui_resume(void)    { schedule_qmp(qmp_cont); }
+ void qemu_ios_ui_reset(void)     { schedule_qmp(qmp_system_reset); }
+-void qemu_ios_ui_powerdown(void) { schedule_qmp(qmp_system_powerdown); }
++void qemu_ios_ui_powerdown(void) { schedule_qmp(power_down_and_end); }
+ void qemu_ios_ui_quit(void)      { schedule_qmp(qmp_quit); }
+ 
+ /* --- hardware keyboard ------------------------------------------------------ */

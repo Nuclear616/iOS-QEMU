@@ -187,7 +187,7 @@ enum LightTouchDevices {
         if isPhone5(entry.board), let authority = options.authority {
             try authority.write(to: options.out.appendingPathComponent(authorityFile))
         }
-        try Data().write(to: options.out.appendingPathComponent(showsPowerFile))
+        try Data().write(to: options.out.appendingPathComponent(Repair.power.rawValue))
         try manager.moveItem(at: options.out, to: destination)
     }
 
@@ -297,29 +297,84 @@ enum LightTouchDevices {
         return hasPackages ? argv.map { $0 == "-no-shutdown" ? "-no-reboot" : $0 } : argv
     }
 
-    // MARK: The battery
+    // MARK: Turning off
 
-    /// Tells that the device shows whether it is plugged in. Before version 0.19 of the app, the first iPhones and iPods
-    /// were set up to hide it, as their cable was always there.
-    private static let showsPowerFile = "shows-power"
-
-    /// Whether showPower() has to change the device in the folder at base before it starts
-    static func hidesPower(base: URL, changes: URL) -> Bool {
-        guard let board = (try? DeviceLock.read(base: base))?.board,
-              ["m68ap", "n45ap", "n72ap", "n82ap"].contains(board) else { return false }
-        return ![base, changes].contains {
-            FileManager.default.fileExists(atPath: $0.appendingPathComponent(showsPowerFile).path)
+    /// The seconds that a device gets to turn itself off. iOS 7 waits for some of its parts for half a minute. The others
+    /// don't do it reliably, and lose their power instead.
+    static func turnsOffWithin(base: URL) -> TimeInterval? {
+        guard let lock = try? DeviceLock.read(base: base) else { return nil }
+        return switch lock.board {
+        case "k48ap", "n90ap": lock.productVersion?.hasPrefix("7.") == true ? 100 : 40
+        default: encryptsData(lock.board) ? 25 : nil
         }
     }
 
-    /// Lets a device show whether it is plugged in. It is only tried once.
-    static func showPower(base: URL, changes: URL, work: URL) async throws {
+    // MARK: Changes before a start
+
+    /// What a device needs before it starts. The raw value is a file that says that it is done, or for cut, that it is needed.
+    enum Repair: String, CaseIterable {
+        /// Before version 0.19, the first iPhones and iPods were set up to hide whether they are plugged in, as their cable
+        /// was always there.
+        case power = "shows-power"
+        /// Before version 0.23, Cydia had no sources on iOS 7: it makes a link to its list of them when it starts, but
+        /// the system volume can't be written then.
+        case sources = "cydia-has-sources"
+        /// iOS 7 reads old memory out of the parts of files that it had no time to write when the device lost its power. Cydia
+        /// crashes on that each time, as it uses its files without a check.
+        case cut = "running"
+
+        var step: String {
+            switch self {
+            case .power: "Preparing the battery display"
+            case .sources: "Adding Cydia’s sources"
+            case .cut: "Checking Cydia’s files"
+            }
+        }
+
+        fileprivate func isFor(_ lock: DeviceLock, base: URL) -> Bool {
+            switch self {
+            case .power: ["m68ap", "n45ap", "n72ap", "n82ap"].contains(lock.board)
+            case .sources:
+                lock.board == "n90ap" && lock.productVersion?.hasPrefix("7.") == true && lock.jailbroken
+                    && !FileManager.default.fileExists(atPath: base.appendingPathComponent(A6Packages.file).path)
+            case .cut: lock.board == "n90ap" && lock.productVersion?.hasPrefix("7.") == true && lock.jailbroken
+            }
+        }
+    }
+
+    /// What repair() has to do to the device in the folder at base before it starts
+    static func neededRepairs(base: URL, changes: URL, wasCut: Bool) -> [Repair] {
+        guard let lock = try? DeviceLock.read(base: base) else { return [] }
+        return Repair.allCases.filter { repair in
+            guard repair.isFor(lock, base: base) else { return false }
+            return repair == .cut ? wasCut : ![base, changes].contains {
+                FileManager.default.fileExists(atPath: $0.appendingPathComponent(repair.rawValue).path)
+            }
+        }
+    }
+
+    /// It is only tried once.
+    static func repair(_ repair: Repair, base: URL, changes: URL, work: URL) async throws {
         defer {
             try? remove(work)
-            try? FileManager.default.createDirectory(at: changes, withIntermediateDirectories: true)
-            try? Data().write(to: changes.appendingPathComponent(showsPowerFile))
+            if repair != .cut {
+                try? FileManager.default.createDirectory(at: changes, withIntermediateDirectories: true)
+                try? Data().write(to: changes.appendingPathComponent(repair.rawValue))
+            }
         }
         let disk = try DeviceDisk(base: base, changes: changes, work: work)
+        let changed = switch repair {
+        case .power: try showPower(disk)
+        case .sources:
+            // Those versions never let the device turn itself off.
+            try [addSources(disk), checkCydia(disk)].contains(true)
+        case .cut: try checkCydia(disk)
+        }
+        if changed { try await disk.save() }
+    }
+
+    /// Whether it changed something
+    private static func showPower(_ disk: DeviceDisk) throws -> Bool {
         var changed = false
         for user in ["mobile", "root"] {
             let path = "/private/var/\(user)/Library/Preferences/com.apple.springboard.plist"
@@ -329,12 +384,64 @@ enum LightTouchDevices {
             try disk.write(PropertyListSerialization.data(fromPropertyList: settings, format: .xml, options: 0), to: path)
             changed = true
         }
-        if changed { try await disk.save() }
+        return changed
     }
 
-    // MARK: Packages on iOS 9
+    private static func addSources(_ disk: DeviceDisk) throws -> Bool {
+        var changed = false
+        for (path, target) in SystemEdits.cydiaLinks {
+            // Cydia's package has an empty file at one of the places.
+            if let item = try disk.item(at: path) {
+                guard item.kind == .file, item.size == 0 else { continue }
+                try disk.remove(path)
+            }
+            try disk.makeLink(path, to: target)
+            changed = true
+        }
+        return changed
+    }
 
-    /// Whether Cydia was asked for something that iOS 9 can't do while it runs. serial is the log of the last start.
+    /// Removes what Cydia makes again by itself, and writes its list of when it first saw each package once more, or removes
+    /// that too if it can't be right.
+    private static func checkCydia(_ disk: DeviceDisk) throws -> Bool {
+        var changed = false
+        let library = "/private/var/mobile/Library/"
+        for name in ["pkgcache.bin", "srcpkgcache.bin"].map({ library + "Caches/com.saurik.Cydia/" + $0 })
+        where try disk.item(at: name) != nil {
+            try disk.remove(name)
+            changed = true
+        }
+        let list = library + "Cydia/metadata.cb0"
+        if try disk.item(at: list)?.kind == .file {
+            let data = try disk.read(list)
+            if isWhole(cydiaList: data) { try disk.write(data, to: list) } else { try disk.remove(list) }
+            changed = true
+        }
+        return changed
+    }
+
+    /// The file has a header of 24 bytes with its magic number first and its used size third, then 65,536 places of
+    /// entries by their hash. Each entry has the place of the next one with its hash second.
+    static func isWhole(cydiaList data: Data) -> Bool {
+        let words = data.withUnsafeBytes { raw in
+            (0..<raw.count / 4).map { UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: $0 * 4, as: UInt32.self)) }
+        }
+        let table = 6, entries = table + 0x10000
+        guard words.count > entries, words[0] == 0x6379_6e64, words[2] <= words.count * 4 else { return false }
+        let end = Int(words[2])
+        for first in words[table..<entries] {
+            var (place, steps) = (Int(first), 0)
+            while place != 0 {
+                guard place % 4 == 0, place >= entries * 4, place + 8 <= end, steps < 0x10000 else { return false }
+                (place, steps) = (Int(words[place / 4 + 1]), steps + 1)
+            }
+        }
+        return true
+    }
+
+    // MARK: Packages on iOS 7 to 9
+
+    /// Whether Cydia was asked for something that iOS 7 to 9 can't do while they run. serial is the log of the last start.
     static func hasWaitingPackages(base: URL, serial: URL) -> Bool {
         guard FileManager.default.fileExists(atPath: base.appendingPathComponent(A6Packages.file).path),
               let log = try? Data(contentsOf: serial, options: .alwaysMapped) else { return false }
