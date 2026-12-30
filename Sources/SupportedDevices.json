@@ -1477,6 +1477,21 @@
   ]
  },
  {
+  "board": "n51ap",
+  "name": "iPhone 5s",
+  "versions": [
+   {
+    "version": "11.4.1",
+    "build": "15G77",
+    "status": "runs",
+    "id": "n51ap-15G77",
+    "setup": "download",
+    "size": 2725183110,
+    "tried": true
+   }
+  ]
+ },
+ {
   "board": "n45ap",
   "name": "iPod touch (1st generation)",
   "versions": [

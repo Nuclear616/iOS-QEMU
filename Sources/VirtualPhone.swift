@@ -27,41 +27,47 @@ enum VirtualPhone {
         var cydia: URL?
     }
 
-    /// Follows the first start of iOS by its picture.
-    struct FirstStart {
+    /// Follows a start of iOS by its picture.
+    struct Start {
         enum Step { case wait, pressHome, turnOff }
 
-        /// How long the Lock screen has to be there before the device is turned off
-        let delay: TimeInterval
         private(set) var sawInterface = false
+        private let delay: TimeInterval?
+        private var turnOff: Date?
         private var sawLogo = false
-        private var isBlack = false
-        private var next: Date?
+        private var colors: [UInt32] = []
+        private var lastChange = Date()
 
-        init(delay: TimeInterval) { self.delay = delay }
+        init(turnOffAfter delay: TimeInterval?) { self.delay = delay }
 
         /// What to do now. screen is the picture, or nil if it hasn't changed.
         mutating func step(_ screen: UnsafeRawPointer?) -> Step {
-            if let next, Date() >= next {
-                self.next = sawInterface ? .distantFuture : Date().addingTimeInterval(20)
-                return sawInterface ? .turnOff : .pressHome
+            let now = Date()
+            if sawInterface {
+                guard let time = turnOff, now >= time else { return .wait }
+                turnOff = nil
+                return .turnOff
             }
-            guard !sawInterface, let screen else { return .wait }
-            var colors = Set<UInt32>()
-            for place in stride(from: 0, to: screenBytes, by: 4 * 45) {
-                colors.insert(UInt32(littleEndian: screen.load(fromByteOffset: place, as: UInt32.self)) & 0xf8f8f8)
+            if let screen {
+                let new = stride(from: 0, to: screenBytes, by: 4 * 45).map {
+                    UInt32(littleEndian: screen.load(fromByteOffset: $0, as: UInt32.self)) & 0xf8f8f8
+                }
+                if new != colors {
+                    (colors, lastChange) = (new, now)
+                    let count = Set(new).count
+                    if count > 1 { sawLogo = true }
+                    // Apple's logo and the bar below it have far fewer colors than the Lock screen.
+                    if count > 64 {
+                        sawInterface = true
+                        turnOff = delay.map { now.addingTimeInterval($0) }
+                        return .wait
+                    }
+                }
             }
-            // Apple's logo has far fewer than the Lock screen. The screen is off once iOS has prepared its data.
-            if colors.count > 64 {
-                sawInterface = true
-                next = Date().addingTimeInterval(delay)
-            } else if colors.count > 1 {
-                (sawLogo, isBlack, next) = (true, false, nil)
-            } else if sawLogo, !isBlack {
-                isBlack = true
-                next = Date().addingTimeInterval(8)
-            }
-            return .wait
+            // Before the Lock screen is ready, nothing listens to this.
+            guard sawLogo, now >= lastChange.addingTimeInterval(10) else { return .wait }
+            lastChange = now
+            return .pressHome
         }
     }
 

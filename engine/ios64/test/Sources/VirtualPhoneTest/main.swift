@@ -41,7 +41,7 @@ func boot(_ run: LightTouchDevices.Run, engine: URL) throws -> (exited: Bool, sa
     send(#"{"execute":"qmp_capabilities"}"#)
     let picture = run.serial.deletingLastPathComponent().appendingPathComponent("picture.ppm")
     let start = Date()
-    var first = VirtualPhone.FirstStart(delay: run.powerdown?.delay ?? 0)
+    var first = VirtualPhone.Start(turnOffAfter: run.powerdown?.delay)
     func note(_ text: String) { print("boot: \(text) after \(Int(-start.timeIntervalSinceNow)) s") }
     while process.isRunning, -start.timeIntervalSinceNow < run.timeout {
         Thread.sleep(forTimeInterval: 1)

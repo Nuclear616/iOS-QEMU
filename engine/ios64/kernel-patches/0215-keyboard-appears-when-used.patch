@@ -1,0 +1,46 @@
+The keyboard appears once it gets used
+
+iOS hides the keyboard on its screen while there is a hardware one. The device's
+buttons are keys of QEMU's keyboard, so there always was one. Now iOS only gets to
+know of it when somebody presses another key.
+---
+diff --git a/iokit/Kernel/arm/hid/SweetHID.cpp b/iokit/Kernel/arm/hid/SweetHID.cpp
+index acd9462..c7e5d8a 100644
+--- a/iokit/Kernel/arm/hid/SweetHID.cpp
++++ b/iokit/Kernel/arm/hid/SweetHID.cpp
+@@ -396,6 +396,8 @@ protected:
+ 	virtual UInt32 getPrimaryUsagePage() APPLE_KEXT_OVERRIDE { return kHIDPage_GenericDesktop; }
+ 	virtual UInt32 getPrimaryUsage() APPLE_KEXT_OVERRIDE { return kHIDUsage_GD_Keyboard; }
+ 	virtual UInt32 getProductID() APPLE_KEXT_OVERRIDE { return 3; }
++private:
++	bool fShown;
+ };
+ OSDefineMetaClassAndStructors(SweetHIDKeyboard, IOHIDEventService);
+ 
+@@ -473,15 +475,24 @@ SweetHIDKeyboard::start(IOService *provider)
+ 	if (!IOHIDEventService::start(provider)) {
+ 		return false;
+ 	}
++	/* Not registered yet: see key(). */
+ 	gSweetKeyboard = this;
+-	registerService();
+-	IOLog("SWEET HID: keyboard registered\n");
+ 	return true;
+ }
+ 
+ void
+ SweetHIDKeyboard::key(UInt32 usage, bool down)
+ {
++	/*
++	 * iOS hides its own keyboard while there is this one, so it only
++	 * appears once somebody types on it. Nobody listens to that key yet.
++	 */
++	if (!fShown) {
++		fShown = true;
++		registerService();
++		IOLog("SWEET HID: keyboard registered\n");
++		return;
++	}
+ 	IOHIDEvent *event = IOHIDEvent::keyboardEvent(mach_absolute_time(), kHIDPage_KeyboardOrKeypad, usage, down);
+ 
+ 	if (event) {

@@ -7,11 +7,14 @@ on:
       - "Sources/**"
       - "engine/**"
       - "!engine/lighttouch/test/**"
+      - "!engine/ios64/test/**"
       - "guest/**"
       - "JITHelper/**"
       - "project.yml"
       - ".github/scripts/build-*.sh"
       - ".github/workflows/build-angle.yml"
+      - ".github/workflows/build-ios16-kernel.yml"
+      - ".github/workflows/build-ios64-tools.yml"
       - ".github/workflows/build-ipa.yml"
       - ".github/workflows/build-lighttouch-engine.yml"
   workflow_dispatch:
@@ -28,8 +31,14 @@ jobs:
   lighttouch:
     uses: ./.github/workflows/build-lighttouch-engine.yml
 
+  # What the iPhone 5s has besides Apple's firmware
+  ios64-kernel:
+    uses: ./.github/workflows/build-ios16-kernel.yml
+  ios64-tools:
+    uses: ./.github/workflows/build-ios64-tools.yml
+
   build:
-    needs: lighttouch
+    needs: [lighttouch, ios64-kernel, ios64-tools]
     runs-on: macos-15
     timeout-minutes: 180
     steps:
@@ -45,7 +54,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: build/ipod-engine
-          key: ipod-engine-${{ hashFiles('engine/ios-bridge.c', 'engine/patches/**', 'engine/*.sh', 'engine/modern-tls/**', 'Sources/QEMUBridge.h', '.github/scripts/build-ios-*.sh', '.github/workflows/build-ipa.yml') }}
+          # With the commits below, of qemu-ios and UTM
+          key: ipod-engine-32881563-3d4b8d8c-${{ hashFiles('engine/ios-bridge.c', 'engine/patches/**', 'engine/prepare-source.sh', 'engine/make-framework.sh', 'engine/modern-tls/**', 'Sources/QEMUBridge.h', '.github/scripts/build-ios-*.sh') }}
 
       - name: Checkout upstream QEMU-iOS device implementation
         if: steps.engine.outputs.cache-hit != 'true'
@@ -100,6 +110,18 @@ jobs:
         with:
           name: lighttouch-guest-tools
           path: build/lighttouch-guest-tools
+
+      - name: Download the kernel for 64-bit iOS
+        uses: actions/download-artifact@v4
+        with:
+          name: ios64-kernel
+          path: build/ios64-kernel
+
+      - name: Download the base tools for 64-bit iOS
+        uses: actions/download-artifact@v4
+        with:
+          name: ios64-tools
+          path: build/ios64-tools
 
       - name: Checkout UTM iOS dependency build helpers
         if: steps.engine.outputs.cache-hit != 'true'
@@ -171,11 +193,17 @@ jobs:
       # What the app adds to the guest, and the current root certificates of Mozilla.
       - name: Prepare the files for the guest
         run: |
-          python -m pip install --upgrade certifi
+          python -m pip install --upgrade certifi zstandard
           mkdir -p build/guest
           python guest/make-archive.py guest/services build/guest/services-2.tar
           python guest/make-cydia.py build/cydia-packages build/guest/cydia-3.tar build/guest/cydia-repair-1.tar
           python guest/make-cydia.py --version-1 build/cydia-packages build/guest/cydia-1.tar.gz
+          python guest/make-cydia.py --64-bit build/cydia-packages build/ios64-tools build/guest/cydia-64.tar.gz
+          cp build/ios64-kernel/ios64-kernel build/guest/
+          cp engine/ios64/ios11/tree.bin build/guest/ios11-tree.bin
+          cp engine/ios64/ios11/changes.bin build/guest/ios11-changes.bin
+          cp build/ios64-kernel/APPLE_LICENSE build/guest/LICENSE.XNU
+          cp build/ios64-kernel/LICENSE.patches build/guest/LICENSE.XNU-patches
           cp "$(python -c 'import certifi; print(certifi.where())')" build/guest/cacert.pem
           python guest/make-catalog.py upstream-lighttouchmac/LightTouchMac/Resources/firmware-catalog.json build/guest/firmware-catalog.json
           python guest/make-tools.py build/guest/guest-tools.json build/lighttouch-guest-tools/*
@@ -183,8 +211,9 @@ jobs:
           tail -n +1 build/angle/licenses/* > build/guest/LICENSE.ANGLE
           cp upstream-stikjit/LICENSE build/guest/LICENSE.StikJIT
           cp JITHelper/LICENSE.idevice build/guest/
-          chmod 755 build/lighttouch/LightTouchEngine.framework/LightTouchEngine build/angle/ANGLE.framework/ANGLE
+          chmod 755 build/lighttouch/{LightTouchEngine.framework/LightTouchEngine,IOS64Engine.framework/IOS64Engine} build/angle/ANGLE.framework/ANGLE
           bash engine/make-spares.sh build/lighttouch/LightTouchEngine.framework 5 build/spares
+          bash engine/make-spares.sh build/lighttouch/IOS64Engine.framework 4 build/spares
           bash engine/make-spares.sh build/ipod-engine/IPodEngine.framework 3 build/spares
           bash engine/lighttouch/prepare-converter.sh upstream-lighttouchmac
 
@@ -242,9 +271,9 @@ jobs:
           APP="build/DerivedData/Build/Products/Release-iphoneos/iPod2GQEMU.app/iPod2GQEMU"
           xcrun lipo "$APP" -verify_arch arm64
           # What the app looks up in the engines
-          for engine in IPodEngine:QEMURuntime LightTouchEngine:LightTouchEngine; do
+          for engine in IPodEngine:QEMURuntime LightTouchEngine:LightTouchEngine IOS64Engine:LightTouchEngine; do
             xcrun nm -gU "$(dirname "$APP")/Frameworks/${engine%%:*}.framework/${engine%%:*}" > build/symbols.txt
-            names="$(sed -n 's/^    {"\([a-z0-9_]*\)", (void \*\*)&engine\..*/\1/p' "Sources/${engine#*:}.c")"
+            names="$(sed -n 's/^    {"\([a-z0-9_]*\)", (void \*\*)&[a-z]*\..*/\1/p' "Sources/${engine#*:}.c")"
             test "$(wc -w <<< "$names")" -gt 10
             for name in $names; do
               grep -qw -- "_$name" build/symbols.txt || { echo "${engine%%:*} lacks $name" >&2; exit 1; }
@@ -253,6 +282,7 @@ jobs:
           # What the engine looks up in ANGLE
           xcrun nm -gU "$(dirname "$APP")/Frameworks/ANGLE.framework/ANGLE" > build/angle-symbols.txt
           grep -q "@rpath/ANGLE.framework" "$(dirname "$APP")/Frameworks/LightTouchEngine.framework/LightTouchEngine"
+          grep -q "@rpath/ANGLE.framework" "$(dirname "$APP")/Frameworks/IOS64Engine.framework/IOS64Engine"
           for name in EGL_GetPlatformDisplayEXT EGL_Initialize EGL_CreateContext EGL_MakeCurrent glDrawArrays glOrthof; do
             grep -qw -- "_$name" build/angle-symbols.txt || { echo "ANGLE lacks $name" >&2; exit 1; }
           done
@@ -267,7 +297,9 @@ jobs:
             Frameworks/LightTouchEngine.framework/LightTouchEngine Frameworks/LightTouchEngine.framework/Info.plist \
             Frameworks/ANGLE.framework/ANGLE Frameworks/ANGLE.framework/Info.plist LICENSE.ANGLE \
             Frameworks/IPodEngine.framework/IPodEngine Frameworks/IPodEngine.framework/Info.plist \
-            Frameworks/{LightTouchEngine{2..5},IPodEngine{2,3}}.framework/Info.plist \
+            ios64-kernel ios11-tree.bin ios11-changes.bin cydia-64.tar.gz LICENSE.XNU LICENSE.XNU-patches \
+            Frameworks/IOS64Engine.framework/{IOS64Engine,Info.plist} Frameworks/IOS64Engine4.framework/IOS64Engine4 \
+            Frameworks/{LightTouchEngine{2..5},IOS64Engine{2..4},IPodEngine{2,3}}.framework/Info.plist \
             Frameworks/LightTouchEngine5.framework/LightTouchEngine5 Frameworks/IPodEngine3.framework/IPodEngine3; do
             test -s "$(dirname "$APP")/$file" || { echo "missing $file" >&2; exit 1; }
           done

@@ -2620,5 +2620,38 @@
    "prepared_bytes": 1503238554,
    "seconds": 600
   }
+ },
+ {
+  "id": "n51ap-15G77",
+  "board": "n51ap",
+  "product_type": "iPhone6,1",
+  "version": "11.4.1",
+  "build": "15G77",
+  "released": "2018-07-09",
+  "status": "untested",
+  "media": [],
+  "source": {
+   "bytes": 2725183110,
+   "kind": "ipsw",
+   "sha1": "4151a40c76216662222e9855dcd2452292b6eea9",
+   "url": "https://updates.cdn-apple.com/2018/ios/091-74856-20180709-813FF9AE-7C1C-11E8-8A6E-A95B544C24EB/iPhone_4.0_64bit_11.4.1_15G77_Restore.ipsw"
+  },
+  "keys": {},
+  "recipe": {
+   "name": "n51",
+   "version": 1,
+   "storage": "8g",
+   "system_mib": 8192,
+   "data_size": "none",
+   "options": {}
+  },
+  "emulator": {
+   "min_protocol": 1
+  },
+  "estimates": {
+   "peak_bytes": 6500000000,
+   "prepared_bytes": 5700000000,
+   "seconds": 900
+  }
  }
 ]

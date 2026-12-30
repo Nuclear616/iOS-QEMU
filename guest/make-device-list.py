@@ -19,6 +19,7 @@ NAMES = {
     "n90ap": "iPhone 4",
     "n94ap": "iPhone 4S",
     "n42ap": "iPhone 5",
+    "n51ap": "iPhone 5s",
     "n45ap": "iPod touch (1st generation)",
     "n72ap": "iPod touch (2nd generation)",
     "n18ap": "iPod touch (3rd generation)",
@@ -38,7 +39,8 @@ TRIED = {"n72ap-5H11a", "n18ap-7E18", "n88ap-7E18", "n45ap-4B1", "m68ap-1A543a",
          "k48ap-8K2", "k48ap-8L1", "k48ap-9A334", "k48ap-9A405", "k48ap-9B176", "k48ap-9B206",
          "n81ap-9B206", "n81ap-10B500", "n72ap-8C148", "n90ap-10B329", "n90ap-11D257",
          "n94ap-10B329",
-         "n42ap-12A365", "n42ap-12D508", "n42ap-12H321", "n42ap-13A344", "n42ap-13B143", "n42ap-13D15", "n42ap-13G36", "n42ap-14G61"}
+         "n42ap-12A365", "n42ap-12D508", "n42ap-12H321", "n42ap-13A344", "n42ap-13B143", "n42ap-13D15", "n42ap-13G36", "n42ap-14G61",
+         "n51ap-15G77"}
 
 
 def setup(entry):

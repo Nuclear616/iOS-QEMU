@@ -10,6 +10,7 @@
 #include "NANDArchive.h"
 #include "PairingHost.h"
 #include "QEMUBridge.h"
+#include "ios64disk.h"
 #ifdef __OBJC__
 #include "HelperLauncher.h"
 #endif

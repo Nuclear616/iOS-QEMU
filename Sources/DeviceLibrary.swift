@@ -297,24 +297,14 @@ final class DeviceLibrary: ObservableObject {
         try start(run.arguments, log: folder.appendingPathComponent("setup.log"), is64Bit: true)
         let isFinished = { lighttouch_state() == Int32(QEMU_IOS_STATE_FINISHED.rawValue) }
         let end = Date().addingTimeInterval(run.timeout)
-        let screen = UnsafeMutableRawPointer.allocate(byteCount: VirtualPhone.screenBytes, alignment: 16)
-        defer { screen.deallocate() }
-        var info = qemu_ios_frame_info()
-        var start = VirtualPhone.FirstStart(delay: run.powerdown?.delay ?? 0)
+        let phone = PhoneStart(turnOffAfter: run.powerdown?.delay)
         while !isFinished(), Date() < end {
             Thread.sleep(forTimeInterval: 0.5)
-            switch start.step(lighttouch_copy_frame(screen, VirtualPhone.screenBytes, &info) ? UnsafeRawPointer(screen) : nil) {
-            case .wait: break
-            case .pressHome:
-                lighttouch_send_button(QEMU_IOS_BUTTON_HOME, true)
-                Thread.sleep(forTimeInterval: 0.15)
-                lighttouch_send_button(QEMU_IOS_BUTTON_HOME, false)
-            case .turnOff: lighttouch_request_powerdown()
-            }
+            phone.step()
         }
         let exited = isFinished()
         try stopEngine()
-        return (exited, start.sawInterface)
+        return (exited, phone.sawInterface)
     }
 
     /// Deletes what was downloaded for anything else.
@@ -575,6 +565,7 @@ final class DeviceLibrary: ObservableObject {
         message = nil
         let engine = LightTouchGuestEngine(panelSize: VirtualPhone.screen, turnsOff: true)
         engine.startParts()
+        PhoneStart.follow()
         store.show(engine)
     }
 
@@ -624,7 +615,7 @@ final class DeviceLibrary: ObservableObject {
     // MARK: Files of a device
 
     /// Whether they can be read while the device is off
-    static func canOpenFiles(board: String) -> Bool { !LightTouchDevices.encryptsData(board) }
+    static func canOpenFiles(board: String) -> Bool { !LightTouchDevices.encryptsData(board) && board != VirtualPhone.board }
 
     /// The disk of a device that is off
     func files(of id: String, version: String, board: String) -> DeviceFiles? {
