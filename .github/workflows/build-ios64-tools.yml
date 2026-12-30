@@ -34,6 +34,8 @@ jobs:
         with:
           path: out
           key: ios64-tools-${{ hashFiles('own/.github/workflows/build-ios64-tools.yml') }}
+          # After a change here only the packages that failed before get built. For a change to one that didn't, rename the key.
+          restore-keys: ios64-tools-
 
       - name: Get the recipes
         if: steps.tools.outputs.cache-hit != 'true'
@@ -88,6 +90,16 @@ jobs:
           s = s.replace("\tset -e; \\\n\tcd $(BUILD_WORK)/system-cmds; \\\n", "\t-cd $(BUILD_WORK)/system-cmds; \\\n")
           assert s.count("\tcp -a $(BUILD_WORK)/system-cmds/bin/") >= 4
           s = s.replace("\tcp -a $(BUILD_WORK)/system-cmds/", "\t-cp -a $(BUILD_WORK)/system-cmds/")
+          # sysctl mixes numbers and pointers, which new compilers refuse
+          k = "\t\t$(CC) $(CFLAGS) -D__kernel_ptr_semantics="; assert s.count(k) == 1
+          s = s.replace(k, "\t\t$(CC) $(CFLAGS) -Wno-int-conversion -D__kernel_ptr_semantics=")
+          # the programs for users' passwords come from a server that isn't there any more
+          import re
+          s, n = re.subn(r"\t\$\(call DOWNLOAD_FILES[^\n]*\n[^\n]*pw-darwin[^\n]*\n|\t\$\(call EXTRACT_TAR,pw-darwin[^\n]*\n|"
+                         r"\t\+\$\(MAKE\) -C \$\(BUILD_WORK\)/system-cmds/pw-darwin(?:[^\n]*\\\n)+[^\n]*\n|\tchmod 4755 [^\n]*/chpass[^\n]*\n", "", s)
+          assert n == 4 and "/pw-darwin" not in s, n
+          assert s.count("{passwd,login,chpass,newgrp}") == 1
+          s = s.replace("{passwd,login,chpass,newgrp}", "{passwd,login,newgrp}").replace("\t$(LDID) -M", "\t-$(LDID) -M")
           open(p, 'w').write(s)
           P
           git diff --stat
@@ -124,6 +136,7 @@ jobs:
           umask 022; cd procursus; mkdir -p ../out; make --version | head -1; bash --version | head -1; xcodebuild -version
           make help MEMO_TARGET=iphoneos-arm64 MEMO_CFVER=1200 NO_PGP=1 >/dev/null || true
           for p in $PACKAGES; do
+            if grep -qs "building package" "../out/$p.log"; then echo "HAVE $p"; continue; fi
             echo "::group::$p"
             if make "$p-package" MEMO_TARGET=iphoneos-arm64 MEMO_CFVER=1200 NO_PGP=1 -j"$(sysctl -n hw.ncpu)" > "../out/$p.log" 2>&1; then
               echo "BUILT $p"; else echo "FAILED $p"; tail -40 "../out/$p.log"; fi
