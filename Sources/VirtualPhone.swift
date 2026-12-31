@@ -199,11 +199,16 @@ struct VirtualPhone {
             // wait forever, as neither is installed the usual way.
             try disk.remove("private/var/staged_system_apps/Videos.app")
             try disk.remove("System/Library/DataClassMigrators/VideosMigrator.migrator")
+        } else {
+            // With this file, none of Apple's apps can be deleted. The step of the first start that installs them would ask the
+            // App Store for each, and wait.
+            try disk.put("System/Library/disableSystemAppDeletion", Data(), mode: 0o644)
+            try disk.remove("System/Library/DataClassMigrators/SystemAppMigrator.migrator")
         }
         try installApps(on: disk)
         try disk.replace("private/etc/fstab", with: Data("/dev/vblkroot0 / hfs rw 0 1\n".utf8))
         try disk.changeCache("System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64", changes)
-        try disk.change("System/Library/Caches/com.apple.xpcd/xpcd_cache.dylib", Services.withoutUnusable)
+        try disk.change("System/Library/Caches/com.apple.xpcd/xpcd_cache.dylib") { try Services.withoutUnusable($0, system: system) }
         // It looks for Bluetooth that isn't there, and has the sound wait for it.
         try disk.remove("Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver")
         for (name, owner) in [("/Data", 0), ("/Shared", 0)] as [(String, UInt32)] {
@@ -595,7 +600,11 @@ private enum Services {
         tvremoted
         """.split(separator: " ").map { "com.apple." + $0 })
 
-    static func withoutUnusable(_ library: Data) throws -> Data {
+    /// The location service of iOS 12 waits for the registry of watches.
+    private static let neededBy12 = Set(["com.apple.nanoregistryd", "com.apple.nanoregistrylaunchd"])
+
+    static func withoutUnusable(_ library: Data, system: Int) throws -> Data {
+        let unusable = system < 12 ? unusable : unusable.subtracting(neededBy12)
         var library = library
         var offset = 0, size = 0
         guard library.withUnsafeBytes({ i64_section($0.baseAddress, $0.count, "__xpcd_cache", &offset, &size) }),
