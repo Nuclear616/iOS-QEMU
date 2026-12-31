@@ -90,6 +90,8 @@ Its sound goes through an own driver in iOS's `mediaserverd` (`engine/ios64/soun
 
 **iOS 12.5.8** runs in the same way and on the same kernel, which is told by the boot argument `old_userland` for which of the two it runs (`0221-programs-of-ios12.patch`). It has its own `engine/ios64/ios12/changes.bin`, and a step of its first start is left out that would ask the App Store for Apple's own apps, as the set-up has put them into their place already.
 
+The App Store shows "Cannot Connect to App Store". With Apple's own answers played back to it in a closed network, iOS 12 loads the store's settings and asks for the store's pages, which Apple still has for iOS 12. Then it asks for a guest's token without a signature, and Apple's server answers such a request with 401, `verificationFailure`. The signature would have to come from FairPlay. Its service, `fairplayd.H2`, is among those that the set-up turns off: it ends right after its start, again and again, and with it the store waits for good instead of showing the message. FairPlay is Apple's copy protection, so this project does not take it apart or imitate it.
+
 ## The iPhone 8 with iOS 16.7.16
 
 It works like iOS 11, on the same kernel and machine (`prepare16` in `Sources/VirtualPhone.swift`). What is different:
