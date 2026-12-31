@@ -651,7 +651,7 @@ enum Services {
 
     /// The file with which launchd leaves out services, for iOS 16. It counts for devices that were set up before, too.
     static func disabled(widgets: Bool) -> Data {
-        let labels = unusable16.union(busy16).union(widgets ? [] : [widgets16])
+        let labels = unusable16.subtracting(neededFrom12).union(busy16).union(widgets ? [] : [widgets16])
         return (try? VirtualPhone.plist(Dictionary(uniqueKeysWithValues: labels.map { ($0, true) }), .xml)) ?? Data()
     }
 
@@ -665,11 +665,11 @@ enum Services {
     /// In the place of the former: what the device's own settings say counts.
     static let asChosen = (try? VirtualPhone.plist([String: Any]())) ?? Data()
 
-    /// The location service of iOS 12 waits for the registry of watches.
-    private static let neededBy12 = Set(["com.apple.nanoregistryd", "com.apple.nanoregistrylaunchd"])
+    /// The location service of iOS 12 and the Clock of iOS 16 wait for the registry of watches.
+    private static let neededFrom12 = Set(["com.apple.nanoregistryd", "com.apple.nanoregistrylaunchd"])
 
     static func withoutUnusable(_ library: Data, system: Int) throws -> Data {
-        let unusable = system < 12 ? unusable : unusable.subtracting(neededBy12)
+        let unusable = system < 12 ? unusable : unusable.subtracting(neededFrom12)
         var library = library
         var offset = 0, size = 0
         guard library.withUnsafeBytes({ i64_section($0.baseAddress, $0.count, "__xpcd_cache", &offset, &size) }),
