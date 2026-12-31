@@ -40,14 +40,18 @@ CHANGES = {11: [
     (0x1814AE178 + 0x18, "01"),
     (0x186EA8D48, "06000014"),
     (0x186EBD4E8, "09710c1229010d320809153208090f321f0800710881891a"),
-    (0x1937A7000, "00008052c0035fd6"),
+    # BSUIMappedImageCache stores the wallpaper as an ASTC texture, which CoreAnimation hands to Metal. Plain pixels work.
+    (0x18BD1BA14, "1f2003d51f2003d5"),
+    # SBFStaticWallpaperView draws a wallpaper once more with Metal, for its brightness and size. Now it takes it as it is.
+    (0x1937A6730, "3b000014"),
     (0x1888F39A4, "00008052c0035fd6"),
 ], 14: [
     # And in iOS 14
     (0x18EB57498 + 0x18, "01"),
     (0x18358C450, "06000014"),
     (0x18359B8FC, "09710c1229010d320809153208090f321f0800710881891a"),
-    (0x198E72BF8, "00008052c0035fd6"),
+    (0x194843834, "1f2003d51f2003d5"),
+    (0x198E722B0, "44000014"),
     (0x18D092E70, "00008052c0035fd6"),
 ]}[int(os.environ.get("IOS", "11"))]
 
