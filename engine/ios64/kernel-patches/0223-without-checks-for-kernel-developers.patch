@@ -83,3 +83,40 @@ What is left out here is left out of the kernel of a real device too.
  #else
  #define ZALLOC_ENABLE_LOGGING           0
  #endif
+--- a/iokit/conf/Makefile.template
++++ b/iokit/conf/Makefile.template
+@@ -22,7 +22,7 @@
+ #-DIOKITDEBUG=-1
+ 
+ CFLAGS_RELEASE += -DIOASSERT=0
+-CFLAGS_DEVELOPMENT += -DIOASSERT=1
++CFLAGS_DEVELOPMENT += -DIOASSERT=0
+ CFLAGS_DEBUG += -DIOASSERT=1
+ 
+ #
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -271,8 +271,8 @@
+ #endif /* !__ARM_16K_PG__ */
+ 
+ 
++int vm_footprint_suspend_allowed = 1;
+ #if MACH_ASSERT
+-int vm_footprint_suspend_allowed = 1;
+ 
+ extern int pmap_ledgers_panic;
+ extern int pmap_ledgers_panic_leeway;
+--- a/osfmk/kern/zalloc.c
++++ b/osfmk/kern/zalloc.c
+@@ -10401,7 +10401,11 @@
+ 
+ 	zone_unlock(zone);
+ 
++#if IOTRACKING
+ 	zone_leaks_scan(array, count, (uint32_t)zone_elem_outer_size(zone), &found);
++#else
++	found = 0;
++#endif
+ 	assert(found <= count);
+ 
+ 	for (idx = 0; idx < count; idx++) {
