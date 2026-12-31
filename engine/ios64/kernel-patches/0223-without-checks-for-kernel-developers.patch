@@ -62,3 +62,13 @@ What is left out here is left out of the kernel of a real device too.
  #  VM_DEBUG =       [ VM_BASE dynamic_codesigning pgzalloc ]
  #  VM_KASAN =       [ VM_BASE dynamic_codesigning config_kasan config_ubsan config_kcov config_ksancov kernel_tbi ]
  #  SECURITY =       [ config_macf config_audit kernel_integrity config_csr config_csr_from_dt config_setuid config_kas_info config_secure_bsd_root config_arcade config_supplemental_signatures second_static_trust_cache reslide_shared_cache ]
+--- a/osfmk/kern/exception.c
++++ b/osfmk/kern/exception.c
+@@ -120,6 +120,7 @@
+ 	lck_mtx_t                       *mutex);
+ 
+ #ifdef MACH_BSD
++extern int proc_pid(struct proc *);
+ kern_return_t bsd_exception(
+ 	exception_type_t        exception,
+ 	mach_exception_data_t   code,
