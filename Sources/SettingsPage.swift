@@ -54,7 +54,7 @@ private struct SpeedPage: View {
             ClassicGroup(footer: "A line on the picture of the device: how many pictures it shows per second while something moves, the longest wait between two of them, how much of the processor the app uses, and whether this \(BuiltInJIT.device) is too warm to be fast.") {
                 ClassicToggle(icon: .speed, title: "Show Speed", isOn: $fileStore.showsSpeed)
             }
-            ClassicNote(text: "iOS 8 to 11 are slow for some minutes after the first start, while they put their files in order.")
+            ClassicNote(text: "iOS 8 to 12 are slow for some minutes after the first start, while they put their files in order.")
         }
     }
 }
@@ -84,7 +84,7 @@ private struct CellularPage: View {
                         }
                     }
                 }
-                ClassicGroup(header: "Symbol on iOS 11 and 16", footer: "Automatic shows LTE if this \(BuiltInJIT.device) isn’t on Wi-Fi when the device starts.") {
+                ClassicGroup(header: "Symbol on iOS 11 and later", footer: "Automatic shows LTE if this \(BuiltInJIT.device) isn’t on Wi-Fi when the device starts.") {
                     ForEach(Cellular.Symbol.allCases, id: \.self) { symbol in
                         ClassicChoice(title: symbol.title, isChosen: fileStore.cellular.symbol == symbol) { fileStore.cellular.symbol = symbol }
                     }
@@ -131,7 +131,7 @@ private struct CydiaPage: View {
                 }
                 ClassicLabel(title: "iOS 7 to 9", detail: "Cydia downloads the packages, and the app installs them the next time that you start the device. Tweaks do not work there.").classicRow()
                 ClassicLabel(title: "iOS 10", detail: "There is no Cydia. This version does not load the libraries that it needs.").classicRow()
-                ClassicLabel(title: "iOS 11", detail: "Cydia installs packages as on a real device, but only those for 64-bit processors work. Tweaks do not work there.").classicRow()
+                ClassicLabel(title: "iOS 11 and 12", detail: "Cydia installs packages as on a real device, but only those for 64-bit processors work. Tweaks do not work there.").classicRow()
                 ClassicLabel(title: "iOS 16", detail: "Nobody makes Cydia for this version. Sileo installs packages for iOS 15 and 16, the ones for “rootless” jailbreaks. Tweaks do not work there.").classicRow()
             }
         }

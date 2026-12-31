@@ -140,7 +140,10 @@ struct VirtualPhone {
             } else {
                 try prepareOld(disk, build: entry.build, changes: changes)
             }
-            if let cydia = parts.cydia { try disk.unpack(Data(contentsOf: cydia, options: .alwaysMapped)) }
+            if let cydia = parts.cydia {
+                try disk.unpack(Data(contentsOf: cydia, options: .alwaysMapped))
+                if system == 12 { try nameSystem(disk, version: entry.version) }
+            }
             if !keepsFirmware { disk.deletesImages() }
             try disk.write(to: base.appendingPathComponent(File.disk), size: diskSize) {
                 progress("Making the disk", begin + (0.7 - begin) * $0)
@@ -192,6 +195,26 @@ struct VirtualPhone {
     }
 
     /// Everything that is different from the system in the firmware
+    /// Cydia's archive names iOS 11.4.1 in the packages that stand for the system. Others can depend on these.
+    private func nameSystem(_ disk: SystemDisk, version: String) throws {
+        let places = [
+            ("Library/dpkg/status", ["Package: firmware": ("11.4.1", version), "Package: cy+os.ios": ("11.4.1", version),
+                                     "Package: cy+lib.corefoundation": ("1452.23", "1575.23")]),
+            ("usr/libexec/cydia/cfversion", ["echo": ("1452.23", "1575.23")])
+        ]
+        for (file, names) in places {
+            try disk.change(file) {
+                var parts = String(decoding: $0, as: UTF8.self).components(separatedBy: "\n\n")
+                for index in parts.indices {
+                    for (name, (old, new)) in names where parts[index].components(separatedBy: "\n").contains(where: { $0 == name || $0.hasPrefix(name + " ") }) {
+                        parts[index] = parts[index].replacingOccurrences(of: old, with: new)
+                    }
+                }
+                return Data(parts.joined(separator: "\n\n").utf8)
+            }
+        }
+    }
+
     private func prepareOld(_ disk: SystemDisk, build: String, changes: Data) throws {
         try prepare(disk, build: build)
         if system < 12 {

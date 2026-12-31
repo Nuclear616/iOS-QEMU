@@ -67,7 +67,7 @@ Each version that you get is a device of its own, with its own apps, settings an
 
 ## Good to know
 
-- Newer versions need more from your iPhone. iPhone OS 1 to iOS 6 run best; iOS 7 to 10 are noticeably slower. iOS 11 and 16 draw with your iPhone's graphics chip.
+- Newer versions need more from your iPhone. iPhone OS 1 to iOS 6 run best; iOS 7 to 10 are noticeably slower. iOS 11, 12 and 16 draw with your iPhone's graphics chip.
 - Some things can't work: calls and messages, Siri, Touch ID, and signing in to the App Store on old versions.
 - The app contains no Apple software. It gets each version from Apple's servers, or from a file that you give it.
 - Most versions were tested on a computer, and only some on a real iPhone. If something is off, the list of [known limitations](docs/HOW-IT-WORKS.md#current-limitations) may explain it.
