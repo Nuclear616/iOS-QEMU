@@ -313,10 +313,10 @@ final class DeviceLibrary: ObservableObject {
             return url
         }
         let isOld = phone.system < 16
-        return try .init(kernel: part("ios64-kernel"), tree: part(isOld ? "ios11-tree.bin" : "ios16-tree.bin"),
+        return try .init(kernel: part("ios64-kernel"), tree: part("ios\(phone.system == 12 ? 11 : phone.system)-tree.bin"),
                          changes: part("ios\(phone.system)-changes.bin"),
                          sound: isOld ? part("ios11-sound") : nil, soundInfo: isOld ? part("ios11-sound.plist") : nil,
-                         cydia: installsCydia ? part(phone.system < 12 ? "cydia-64.tar.gz" : isOld ? "sileo-12.tar.gz" : "sileo-16.tar.gz") : nil)
+                         cydia: installsCydia ? part(phone.system < 12 ? "cydia-64.tar.gz" : "sileo-\(phone.system).tar.gz") : nil)
     }
 
     /// Runs a 64-bit iPhone for the first time, until its Lock screen has been there for a while.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes the list of changes to the shared cache of iOS 11.4.1 or 12.5.8 (iPhone6,1) or 13.7 (iPhone8,4, n69ap) that the app
+"""Makes the list of changes to the shared cache of iOS 11.4.1 or 12.5.8 (iPhone6,1) 13.7 or 14.8 (iPhone8,4, n69ap) that the app
 applies on the phone.
 
 Usage: IOS11_CACHE=dyld_shared_cache_arm64 make-changes.py <patch.json from ../gl/glblob.py> <output>
@@ -42,6 +42,13 @@ CHANGES = {11: [
     (0x186EBD4E8, "09710c1229010d320809153208090f321f0800710881891a"),
     (0x1937A7000, "00008052c0035fd6"),
     (0x1888F39A4, "00008052c0035fd6"),
+], 14: [
+    # And in iOS 14
+    (0x18EB57498 + 0x18, "01"),
+    (0x18358C450, "06000014"),
+    (0x18359B8FC, "09710c1229010d320809153208090f321f0800710881891a"),
+    (0x198E72BF8, "00008052c0035fd6"),
+    (0x18D092E70, "00008052c0035fd6"),
 ]}[int(os.environ.get("IOS", "11"))]
 
 

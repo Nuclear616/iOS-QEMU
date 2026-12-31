@@ -1,0 +1,85 @@
+Programs of iOS 14
+
+- The attributes that programs are started with end after the options, and have six pointers.
+- The description of an IOSurface has its parent, and longer planes. The record of a frame is 8 bytes longer at its end.
+
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 4c2b7e9..cf68d4f 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -3458,7 +3458,7 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ 		if (is_64) {
+ 			/* The descriptor of iOS 11 and 12 ends after the persona, that of iOS 13 after the credentials. */
+ 			error = copyin(uap->adesc, &px_args, sweet_userland_before(13) ?
+-			    offsetof(struct user__posix_spawn_args_desc, posix_cred_info_size) : sweet_old_userland() ?
++			    offsetof(struct user__posix_spawn_args_desc, posix_cred_info_size) : sweet_userland_before(14) ?
+ 			    offsetof(struct user__posix_spawn_args_desc, subsystem_root_path_size) : sizeof(px_args));
+ 		} else {
+ 			struct user32__posix_spawn_args_desc px_args32;
+@@ -3507,6 +3507,12 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ 				memset(px_sa.psa_subcpuprefs, 0xff /* CPU_SUBTYPE_ANY */,
+ 				    sizeof(px_sa.psa_subcpuprefs));
+ 			}
++			/* Those of iOS 14 end after the options, with six pointers. */
++			const size_t options = offsetof(struct _posix_spawnattr, psa_port_soft_limit);
++			if (sweet_old_userland() &&
++			    px_args.attr_size == ((options + 7) & ~7ul) + 6 * sizeof(user_addr_t)) {
++				px_sa_offset = options;
++			}
+ 			/*
+ 			 * Those of iOS 12 have 64 bits for the role, a limit of
+ 			 * threads and one of addresses, and then the pointers.
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+index 5303bb5..adaa2ed 100644
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -77,6 +77,7 @@ enum {
+ /* The record of iOS 11 has three layers and none of the later fields */
+ #define SWEET_FB_SWAP_REC_SIZE_11       0x268
+ #define SWEET_FB_SWAP_REC_SIZE_12       0x278
++#define SWEET_FB_SWAP_REC_SIZE_14       0x280           /* the same at its start */
+ #define SWEET_FB_LAYERS_11              3
+ #define SWEET_FB_NOTIFY_TYPES           8
+ #define SWEET_FB_NOTIFY_VSYNC           5
+@@ -533,9 +534,10 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
+ 		uint8_t rec[SWEET_FB_SWAP_REC_SIZE];
+ 		if (args->structureInputDescriptor == NULL &&
+ 		    (args->structureInputSize == SWEET_FB_SWAP_REC_SIZE_11 ||
+-		    args->structureInputSize == SWEET_FB_SWAP_REC_SIZE_12)) {
++		    args->structureInputSize == SWEET_FB_SWAP_REC_SIZE_12 ||
++		    args->structureInputSize == SWEET_FB_SWAP_REC_SIZE_14)) {
+ 			sweet_fb_swap_from_11(rec, (const uint8_t *)args->structureInput +
+-			    (args->structureInputSize == SWEET_FB_SWAP_REC_SIZE_12 ? 8 : 0));
++			    (args->structureInputSize == SWEET_FB_SWAP_REC_SIZE_11 ? 0 : 8));
+ 			fFB->swap(rec);
+ 			break;
+ 		}
+diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
+index 7b45cb7..cd8f42d 100644
+--- a/iokit/Kernel/arm/SweetSurface.cpp
++++ b/iokit/Kernel/arm/SweetSurface.cpp
+@@ -89,9 +89,11 @@ enum {
+  * address in front, and longer planes. Both have room for 32 of them.
+  */
+ #define SWEET_SURFACE_OLD_MORE          (sweet_userland_before(12) ? 0 : 8)
+-#define SWEET_SURFACE_OLD_PLANES        0x48
+-#define SWEET_SURFACE_OLD_PLANE_SIZE    (sweet_userland_before(12) ? 0x5c : 0x6c)
+-#define SWEET_SURFACE_OLD_RESULT_SIZE   (sweet_userland_before(12) ? 0xbc8 : 0xdd0)
++/* iOS 14 has two more fields before the planes, the first of them for the parent, and again longer planes. */
++#define SWEET_SURFACE_OLD_PARENT        0x48
++#define SWEET_SURFACE_OLD_PLANES        (sweet_userland_before(14) ? 0x48 : 0x58)
++#define SWEET_SURFACE_OLD_PLANE_SIZE    (sweet_userland_before(12) ? 0x5c : sweet_userland_before(14) ? 0x6c : 0x78)
++#define SWEET_SURFACE_OLD_RESULT_SIZE   (sweet_userland_before(12) ? 0xbc8 : sweet_userland_before(14) ? 0xdd0 : 0xf60)
+ #define SWEET_SURFACE_MAX_ID            4096
+ #define SWEET_SURFACE_MAX_DIM           16384
+ #define SWEET_SURFACE_MAX_ALLOC         (256u << 20)
+@@ -671,6 +673,9 @@ sweet_surface_fill_old_result(SweetSurface *s, SweetSurfaceRef *ref, uint8_t *ou
+ 	out[0x3b] = s->elementHeight;
+ 	put32(out, 0x3c, s->cacheMode);
+ 	put32(out, 0x40, *sweet_surface_seed(s));
++	if (!sweet_userland_before(14)) {
++		put32(out, SWEET_SURFACE_OLD_PARENT, s->parentID);
++	}
+ 	for (uint32_t i = 0; i < s->planeCount; i++) {
+ 		uint8_t *p = out + SWEET_SURFACE_OLD_PLANES + i * SWEET_SURFACE_OLD_PLANE_SIZE;
+ 		const struct sweet_surface_plane *pl = &s->planes[i];

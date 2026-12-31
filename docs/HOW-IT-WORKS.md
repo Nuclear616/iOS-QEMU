@@ -90,6 +90,13 @@ Its sound goes through an own driver in iOS's `mediaserverd` (`engine/ios64/soun
 
 **iOS 12.5.8** runs in the same way and on the same kernel, which is told by the boot argument `old_userland` for which of the two it runs (`0221-programs-of-ios12.patch`). It has its own `engine/ios64/ios12/changes.bin`, and a step of its first start is left out that would ask the App Store for Apple's own apps, as the set-up has put them into their place already.
 
+**iOS 13.7** is for the first iPhone SE, which has the same screen and could run iOS 13 to 15. What it needs beyond iOS 12 is in `0225-programs-of-ios13.patch`, `engine/ios64/ios13` and `prepareOld`:
+
+- Its `mount` takes the list of volumes from the device tree, so the tree has one, without volumes: there is only the disk that it started from.
+- Apple signed the list of its services, `mrm.plist`, so the set-up leaves it as it is and turns services off with launchd's own `disabled.plist`. The program that hands the list to launchd checks that signature, and then asks a part of Apple's kernel whether it trusts it, which isn't there. This one question is left out; for the other versions, Apple's boot argument `launchd_unsecure_cache` does the same.
+- Without a new service in that list, the script for Sileo takes the place of `DumpPanic`, which writes down what the kernel said before a crash.
+- The wallpapers are HEIC pictures, as in iOS 16, and become PNGs.
+
 The App Store has no content. This was tried on iOS 12, in a closed network that plays back Apple's own answers: the app opens and shows its tabs, as Apple still has the store's program for iOS 12, but each tab says "Cannot Connect to App Store". What they show needs a guest's token. The device asks for it without a signature, and Apple's server answers such a request with 401, `verificationFailure`. The signature would have to come from FairPlay. Its service, `fairplayd.H2`, is among those that the set-up turns off: it ends right after its start, again and again, and while it does, the store only shows that it is loading. FairPlay is Apple's copy protection, so this project does not take it apart, imitate it, or get a token in another way.
 
 ## The iPhone 8 with iOS 16.7.16

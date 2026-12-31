@@ -4,7 +4,8 @@ Programs of iOS 13
   comes with them.
 - launchd says after a group of programs exists that it is an efficient one, and ends when the kernel doesn't take that.
 - IOSurface has one more method in the middle, for whom the memory counts, so the numbers after it are one higher.
-- wifid also looks for a service IO80211Controller, and mediaserverd for a list with the alignments of surfaces.
+- wifid takes no interface unless the controller of the network card is a registered service, and mediaserverd wants a list
+  with the alignments of surfaces.
 - The question for the folder of a program has the version of its pid in the middle. Without an answer, extensions end.
 
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
@@ -179,38 +180,27 @@ index 922e3a1..7b45cb7 100644
  		switch (selector) {
  		case kSweetSurfaceOldRelease:
  			return trapRelease((void *)(uintptr_t)arg0, NULL, NULL, NULL, NULL, NULL);
-diff --git a/iokit/Kernel/arm/SweetWiFi.cpp b/iokit/Kernel/arm/SweetWiFi.cpp
-index f298e1b..8f9933a 100644
---- a/iokit/Kernel/arm/SweetWiFi.cpp
-+++ b/iokit/Kernel/arm/SweetWiFi.cpp
-@@ -149,6 +149,16 @@ public:
+diff --git a/iokit/Kernel/arm/SweetVirtioNet.cpp b/iokit/Kernel/arm/SweetVirtioNet.cpp
+index c9fc8aa..60fc40f 100755
+--- a/iokit/Kernel/arm/SweetVirtioNet.cpp
++++ b/iokit/Kernel/arm/SweetVirtioNet.cpp
+@@ -32,6 +32,8 @@
+ #include <pexpert/device_tree.h>
  
- OSDefineMetaClassAndStructors(IO80211Interface, IOEthernetInterface);
- 
-+/* The wifid of iOS 13 takes no interface without this service, which it only looks for by its class. */
-+class IO80211Controller : public IOService {
-+	OSDeclareDefaultStructors(IO80211Controller);
-+};
-+
-+OSDefineMetaClassAndStructors(IO80211Controller, IOService);
-+
+ extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 +extern "C" bool sweet_old_userland(void);       /* osfmk/ipc/mach_msg.c */
 +extern "C" bool sweet_userland_before(uint32_t version);
-+
- static void
- after(thread_call_t call, uint32_t ms)
- {
-@@ -171,6 +181,13 @@ sweet_wifi_interface(IONetworkController *controller)
- 	if (netif && !netif->init(controller)) {
- 		OSSafeReleaseNULL(netif);
- 	}
-+	if (netif && sweet_old_userland() && !sweet_userland_before(13)) {
-+		IO80211Controller *service = new IO80211Controller;
-+		if (service && service->init() && service->attach(controller)) {
-+			service->registerService();
-+		}
-+		OSSafeReleaseNULL(service);
-+	}
- 	return netif;
- }
  
+ /* SweetWiFi.cpp: the card's interface as a Wi-Fi adapter, NULL if it shall stay an Ethernet card */
+ extern IONetworkInterface *sweet_wifi_interface(IONetworkController *controller);
+@@ -333,6 +335,10 @@ SweetVirtioNet::start(IOService *provider)
+ 	if (!attachInterface((IONetworkInterface **)&fNetif, true)) {
+ 		return false;
+ 	}
++	if (sweet_old_userland() && !sweet_userland_before(13)) {
++		/* The wifid of iOS 13 takes no interface when it doesn't find its controller. */
++		registerService();
++	}
+ 	IOLog("SWEET VNET: virtio-net at 0x%llx, MAC %02x:%02x:%02x:%02x:%02x:%02x\n", fRegsPA,
+ 	    fMAC.bytes[0], fMAC.bytes[1], fMAC.bytes[2], fMAC.bytes[3], fMAC.bytes[4], fMAC.bytes[5]);
+ 	return true;

@@ -1501,6 +1501,21 @@
   ]
  },
  {
+  "board": "n69ap",
+  "name": "iPhone SE",
+  "versions": [
+   {
+    "version": "13.7",
+    "build": "17H35",
+    "status": "runs",
+    "id": "n69ap-17H35",
+    "setup": "download",
+    "size": 3757098149,
+    "tried": true
+   }
+  ]
+ },
+ {
   "board": "d201ap",
   "name": "iPhone 8",
   "versions": [

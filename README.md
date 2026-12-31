@@ -28,9 +28,10 @@ It is not a theme or a remake. The original system runs on an emulated iPhone, f
 | iOS 10.3.4 | iPhone 5 | ✅ experimental, without Cydia |
 | iOS 11.4.1 | iPhone 5s | ✅ experimental, drawn by your graphics chip |
 | **iOS 12.5.8** | iPhone 5s | ✅ experimental, drawn by your graphics chip, on the same kernel as iOS 11 |
+| **iOS 13.7** | iPhone SE (the first one) | ✅ experimental, drawn by your graphics chip, with Sileo |
 | **iOS 16.7.16** | iPhone 8 | ✅ experimental, drawn by your graphics chip, with Sileo; no sound yet |
 | iOS 5 and 7 to 9 | iPhone 4S | 💡 the device is there, each version needs its own work |
-| iOS 13, 14 and 15 | iPhone 6s to 8 | 💡 some chance, once iOS 16 works well: they lie between two versions that this kernel runs |
+| iOS 14.8 and 15.8.8 | iPhone SE (the first one) | 🛠️ next, on the same kernel |
 | iOS 17 and later | iPhone XR and later | ❌ for now: needs a newer kernel and a much faster iPhone |
 
 | iPadOS version (needs an iPad) | Device | Status |
@@ -46,7 +47,7 @@ Each version that you get is a device of its own, with its own apps, settings an
 
 - **Touch, Home button, volume, power and sound**, with haptics for the Home button
 - **Internet over Wi-Fi.** Secure connections work with the certificates of today, and Safari shows modern pages that it couldn't open any more
-- **Cydia** on almost every version up to iOS 11, and **Sileo** on iOS 12 and 16
+- **Cydia** on almost every version up to iOS 11, and **Sileo** on iOS 12, 13 and 16
 - **Your own apps**, from `.ipa` files that aren't encrypted, up to iOS 10, and a **file editor** for the device's file system
 - **Your iPhone's camera, battery level and charger**, seen by the emulated device
 - **A simulated cellular network** in the status bar, with the name and the bars that you choose. It can't make calls
@@ -56,7 +57,7 @@ Each version that you get is a device of its own, with its own apps, settings an
 
 - An iPhone or iPad with iOS 17 or later, and a way to install an unsigned `.ipa`, for example SideStore
 - **JIT**, without which emulating is far too slow. iOS gives it only to apps with a debugger attached, so the app has an enabler built in (iOS 17.4 or later); StikDebug and SideStore work too. [How to turn it on](docs/HOW-IT-WORKS.md#enabling-jit)
-- Free storage: from about 1 GB for the first versions to 9 GB for iOS 11 and 12, and 18 GB while iOS 16 is set up (it keeps about 11 GB)
+- Free storage: from about 1 GB for the first versions to 9 GB for iOS 11 and 12, 11 GB for iOS 13, and 18 GB while iOS 16 is set up (it keeps about 11 GB)
 
 ## Getting started
 
@@ -67,7 +68,7 @@ Each version that you get is a device of its own, with its own apps, settings an
 
 ## Good to know
 
-- Newer versions need more from your iPhone. iPhone OS 1 to iOS 6 run best; iOS 7 to 10 are noticeably slower. iOS 11, 12 and 16 draw with your iPhone's graphics chip. iOS 16 is by far the heaviest and still slow; it has widgets and see-through backgrounds only with **Quality**.
+- Newer versions need more from your iPhone. iPhone OS 1 to iOS 6 run best; iOS 7 to 10 are noticeably slower. iOS 11, 12, 13 and 16 draw with your iPhone's graphics chip. iOS 16 is by far the heaviest and still slow; it has widgets and see-through backgrounds only with **Quality**.
 - Some things can't work: calls and messages, Siri, Touch ID, and getting apps from the App Store. Apple only gives its content to devices that sign for it with Apple's copy protection (FairPlay), which does not run here.
 - The app contains no Apple software. It gets each version from Apple's servers, or from a file that you give it.
 - Most versions were tested on a computer, and only some on a real iPhone. If something is off, the list of [known limitations](docs/HOW-IT-WORKS.md#current-limitations) may explain it.
