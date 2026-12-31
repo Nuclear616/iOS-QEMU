@@ -24,9 +24,12 @@ final class DeviceFiles: ObservableObject, Identifiable {
     var takesApps: Bool { board != nil }
     private let board: Board?
     private let disk: any DiskAccess
+    /// What the device wrote during its last start, if there is such a file
+    let log: URL?
 
-    init(_ disk: any DiskAccess, version: String, board: Board?) {
+    init(_ disk: any DiskAccess, version: String, board: Board?, log: URL? = nil) {
         (self.disk, self.version, self.board, savesAtOnce) = (disk, version, board, disk.savesAtOnce)
+        self.log = log.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
     }
 
     func open() async {

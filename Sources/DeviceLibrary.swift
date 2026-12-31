@@ -661,14 +661,14 @@ final class DeviceLibrary: ObservableObject {
                 base: folder.appendingPathComponent("base/\(VirtualPhone.File.disk)"),
                 changes: folder.appendingPathComponent("changes/\(VirtualPhone.File.disk)"),
                 work: Self.workFolder.appendingPathComponent("disk", isDirectory: true), version: version, isImage: true)
-            return DeviceFiles(disk, version: version, board: nil)
+            return DeviceFiles(disk, version: version, board: nil, log: Self.console(of: id))
         }
         guard let board = Board(rawValue: board) else { return nil }
         let disk = StoredDisk(
             base: folder.appendingPathComponent("base", isDirectory: true),
             changes: folder.appendingPathComponent("changes", isDirectory: true),
             work: Self.workFolder.appendingPathComponent("disk", isDirectory: true), version: version)
-        return DeviceFiles(disk, version: version, board: board)
+        return DeviceFiles(disk, version: version, board: board, log: Self.console(of: id))
     }
 
     // MARK: Removing

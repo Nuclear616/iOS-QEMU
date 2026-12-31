@@ -106,6 +106,8 @@ The devices up to the iPhone 4 and the iPad have to be shut down for that, as th
 
 The iPhone 5s and 8 have to be shut down as well, and only their files can be changed, as their apps need more than a copy (`Sources/DiskAccess.swift`).
 
+**Share the Log** on the same page hands on what a device wrote since its last start (`console.log` in its folder). On 64-bit devices that includes which app closed, and where.
+
 Apps have to fit the device: they name the oldest version that they run on, and the app says so if the device is older. iPhone OS 1 only takes apps that were made for it. iPhone OS 2 opens an app that the store did not sign only from the folder of the system's own apps, so it goes there. Apps that are still encrypted, as the App Store delivers them, are refused. Opening an imported app was tried on 2.2.1, 3.1.3, 4.2.1, 5.1.1, 6.1.3, 8.4.1 and 10.3.4. `test/app` builds the app for these tests, and `.github/workflows/test-app.yml` also [one by somebody else](https://github.com/ios6-apps/ios6-redditreader), which reads Reddit on iOS 6.
 
 ## Cydia

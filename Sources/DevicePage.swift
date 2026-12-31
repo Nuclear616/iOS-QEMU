@@ -10,6 +10,7 @@ struct DevicePage: View {
     @State private var isInstalling = false
     @State private var isLeaving = false
     @State private var removed: AppPackage.Installed?
+    @State private var shared: SharedFile?
 
     var body: some View {
         NavigationStack {
@@ -82,6 +83,13 @@ struct DevicePage: View {
             ClassicLink(icon: .folder, title: "User", detail: "/var/mobile") {
                 FolderPage(path: "/var/mobile", back: title, files: files)
             }
+        }
+        if let log = files.log {
+            ClassicGroup(header: "Log", footer: "What the device wrote since its last start, like which app closed and why. It helps to find out what went wrong.") {
+                Button { shared = SharedFile(url: log) } label: { ClassicLabel(icon: .file, title: "Share the Log", leads: true) }
+                    .buttonStyle(ClassicRowStyle())
+            }
+            .sheet(item: $shared) { ShareSheet(file: $0.url) }
         }
     }
 
