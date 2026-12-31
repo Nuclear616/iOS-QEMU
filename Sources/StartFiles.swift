@@ -41,7 +41,7 @@ struct StartFiles {
         ]
         addLink("/private/var/db/timezone/localtime", to: "/usr/share/zoneinfo/" + (newer[zone.identifier] ?? zone.identifier))
         add("/private/var/mobile/Library/SpringBoard/statusBarOverrides",
-            Self.statusBar(cellular, symbol, system < 12 ? .ios11 : system < 13 ? .ios12 : system < 16 ? .ios13 : .ios16), owner: 501)
+            Self.statusBar(cellular, symbol, system < 12 ? .ios11 : system < 13 ? .ios12 : system < 14 ? .ios13 : system < 16 ? .ios14 : .ios16), owner: 501)
         if system >= 13 {
             let folder = "/private/var/db/com.apple.xpc.launchd"
             addFolder(folder)
@@ -79,10 +79,11 @@ struct StartFiles {
             size: 0xd58, values: 56, barsItem: 4, nameItem: 6, networkItem: 9,
             bits: 41, barsBit: 4, nameBits: [6], networkBit: 15, bars: 0x1b4, names: [0x1bc], network: 0x824,
             wiFiBars: (0x820, bit: 14))
-        static let ios13 = StatusBarLayout(
+        static let ios13 = like13(bits: 42), ios14 = like13(bits: 43)
+        private static func like13(bits: Int) -> Self { StatusBarLayout(
             size: 0xd60, values: 56, barsItem: 4, nameItem: 6, networkItem: 9,
-            bits: 42, barsBit: 4, nameBits: [6], networkBit: 15, bars: 0x1b4, names: [0x1bc], network: 0x82c,
-            wiFiBars: (0x824, bit: 14))
+            bits: bits, barsBit: 4, nameBits: [6, 11], networkBit: 15, bars: 0x1b4, names: [0x1bc], network: 0x82c,
+            wiFiBars: (0x824, bit: 14)) }
         static let ios16 = StatusBarLayout(
             size: 0xf68, values: 64, barsItem: 4, nameItem: 6, networkItem: 9,
             bits: 46, barsBit: 4, nameBits: [6, 11], networkBit: 15, bars: 0x1b8, names: [0x1c0, 0x288], network: 0x830,

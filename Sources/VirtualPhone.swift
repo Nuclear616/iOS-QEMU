@@ -22,6 +22,7 @@ struct VirtualPhone {
         VirtualPhone(board: "n51ap", name: "iPhone 5s", system: 11, width: 640, height: 1136, memory: 2 << 30, diskSize: 8 << 30),
         VirtualPhone(board: "n51ap", name: "iPhone 5s", system: 12, width: 640, height: 1136, memory: 2 << 30, diskSize: 8 << 30),
         VirtualPhone(board: "n69ap", name: "iPhone SE", system: 13, width: 640, height: 1136, memory: 2 << 30, diskSize: 16 << 30),
+        VirtualPhone(board: "n69ap", name: "iPhone SE", system: 14, width: 640, height: 1136, memory: 2 << 30, diskSize: 16 << 30),
         VirtualPhone(board: "d201ap", name: "iPhone 8", system: 16, width: 750, height: 1334, memory: 3 << 30, diskSize: 32 << 30)
     ]
     /// The one for a version like 11.4.1
@@ -216,13 +217,17 @@ struct VirtualPhone {
                 try Services.withoutUnusable($0, system: system, hasSileo: hasSileo)
             }
         } else {
-            // Apple signed the list of services, so it stays as it is. StartFiles turns some of them off. The program that
-            // hands the list to launchd checks the signature, and then asks a service of Apple's kernel whether it trusts it.
-            // The other versions have a boot argument against that question, launchd_unsecure_cache.
-            try changeProgram("usr/libexec/launchd_cache_loader", on: disk, from: Self.asksForTrust, to: Self.goesOn)
-            if hasSileo {
-                // A service that writes down what the kernel said before a crash, once after each start.
-                try disk.put(Services.StartOfSileo.program, Data("#!/usr/bin/sh\nexec /usr/bin/sh /usr/libexec/ios-qemu-start\n".utf8), mode: 0o755)
+            if system == 13 {
+                // Apple signed the list of services, so it stays as it is. StartFiles turns some of them off. The program that
+                // hands the list to launchd checks the signature, and then asks a service of Apple's kernel whether it trusts it.
+                // The other versions have a boot argument against that question, launchd_unsecure_cache.
+                try changeProgram("usr/libexec/launchd_cache_loader", on: disk, from: Self.asksForTrust, to: Self.goesOn)
+                if hasSileo {
+                    // A service that writes down what the kernel said before a crash, once after each start.
+                    try disk.put(Services.StartOfSileo.program, Data("#!/usr/bin/sh\nexec /usr/bin/sh /usr/libexec/ios-qemu-start\n".utf8), mode: 0o755)
+                }
+            } else {
+                try changeServices(on: disk, jailbreak: hasSileo ? "" : nil)
             }
             // These are for a chip that keeps keys, and end whenever they start.
             for token in ["setoken", "secelemtoken"] {
@@ -270,21 +275,7 @@ struct VirtualPhone {
             try disk.put("private/var/db/\(folder)/.migrated", Data(), owner: 272, mode: 0o644)
         }
 
-        // A service that ends must not end the whole system, and some need parts of a real phone.
-        try disk.change("System/Library/xpc/launchd.plist") {
-            guard var list = try PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any],
-                  var services = list["LaunchDaemons"] as? [String: [String: Any]] else {
-                throw Failure("The list of iOS's services can't be read.")
-            }
-            let unusable = Set(["CommCenter", "driverkitd", "bluetoothd"].map { "com.apple." + $0 })
-            services = services.filter { !unusable.contains($0.value["Label"] as? String ?? "") }
-            for name in services.keys { services[name]?["_PanicOnCrash"] = nil }
-            if hasSileo {
-                services[Services.StartOfSileo.path] = Services.StartOfSileo.service(jailbreak: "/var/jb")
-            }
-            list["LaunchDaemons"] = services
-            return try Self.plist(list)
-        }
+        try changeServices(on: disk, jailbreak: hasSileo ? "/var/jb" : nil)
         // They end whenever they start: voices, a wallpaper that only Metal can draw, and the sound's real driver.
         for part in [
             "System/Library/PrivateFrameworks/MacinTalk.framework/PlugIns/MacinTalkAUSP.appex",
@@ -334,6 +325,26 @@ struct VirtualPhone {
             "LockdownActivationIndicatesCloudConfigurationAvailable": false
         ])
         try addNetwork(to: disk)
+    }
+
+    /// A service that ends must not end the whole system, and some need parts of a real phone. From iOS 14 on, the list of them
+    /// is a file of its own.
+    /// - Parameter jailbreak: The folder with Sileo's tools, if they are there.
+    private func changeServices(on disk: SystemDisk, jailbreak: String?) throws {
+        try disk.change("System/Library/xpc/launchd.plist") {
+            guard var list = try PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any],
+                  var services = list["LaunchDaemons"] as? [String: [String: Any]] else {
+                throw Failure("The list of iOS's services can't be read.")
+            }
+            let unusable = Set(["CommCenter", "driverkitd", "bluetoothd"].map { "com.apple." + $0 })
+            services = services.filter { !unusable.contains($0.value["Label"] as? String ?? "") }
+            for name in services.keys { services[name]?["_PanicOnCrash"] = nil }
+            if let jailbreak {
+                services[Services.StartOfSileo.path] = Services.StartOfSileo.service(jailbreak: jailbreak)
+            }
+            list["LaunchDaemons"] = services
+            return try Self.plist(list)
+        }
     }
 
     /// The pictures of wallpapers are in folders of their own, which have further ones for layers in later versions.
