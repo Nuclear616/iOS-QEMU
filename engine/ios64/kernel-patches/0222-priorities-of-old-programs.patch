@@ -1,0 +1,101 @@
+Priorities of programs, as iOS 11 and 12 count them
+
+This kernel has the priorities that decide on memory ten times as large as those of iOS 11 and 12 (an app in the foreground is 100,
+not 10). Without translating them, every app and service of these counted as one in the background, with the memory limit that
+goes with that: SpringBoard was ended at 60 MB.
+
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 2d61027..34d6401 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -114,6 +114,9 @@
+ #include <sys/spawn_internal.h>
+ 
+ extern bool sweet_old_userland(void);  /* osfmk/ipc/mach_msg.c */
++#if CONFIG_MEMORYSTATUS
++extern int32_t sweet_priority_from_user(int32_t priority);  /* kern_memorystatus.c */
++#endif
+ #include <sys/process_policy.h>
+ #include <sys/codesign.h>
+ #include <sys/random.h>
+@@ -4284,13 +4287,13 @@ bad:
+ 			 */
+ 
+ 			if (px_sa.psa_jetsam_flags & POSIX_SPAWN_JETSAM_HIWATER_BACKGROUND) {
+-				memorystatus_update(p, px_sa.psa_priority, 0, FALSE, /* assertion priority */
++				memorystatus_update(p, sweet_priority_from_user(px_sa.psa_priority), 0, FALSE, /* assertion priority */
+ 				    (px_sa.psa_jetsam_flags & POSIX_SPAWN_JETSAM_USE_EFFECTIVE_PRIORITY),
+ 				    TRUE,
+ 				    -1, TRUE,
+ 				    px_sa.psa_memlimit_inactive, FALSE);
+ 			} else {
+-				memorystatus_update(p, px_sa.psa_priority, 0, FALSE, /* assertion priority */
++				memorystatus_update(p, sweet_priority_from_user(px_sa.psa_priority), 0, FALSE, /* assertion priority */
+ 				    (px_sa.psa_jetsam_flags & POSIX_SPAWN_JETSAM_USE_EFFECTIVE_PRIORITY),
+ 				    TRUE,
+ 				    px_sa.psa_memlimit_active,
+diff --git a/bsd/kern/kern_memorystatus.c b/bsd/kern/kern_memorystatus.c
+index 1750d3a..817c054 100644
+--- a/bsd/kern/kern_memorystatus.c
++++ b/bsd/kern/kern_memorystatus.c
+@@ -82,6 +82,25 @@
+ #include <sys/kern_memorystatus_freeze.h>
+ #include <sys/kern_memorystatus_notify.h>
+ 
++/*
++ * In iOS 11 and 12 the priorities go from 0 to 21, and this kernel has them ten times as large. Without this,
++ * an app in the foreground (10) would count as inactive, and have the memory limit of one in the background.
++ */
++extern bool sweet_old_userland(void);                  /* osfmk/ipc/mach_msg.c */
++extern int32_t sweet_priority_from_user(int32_t priority);      /* also for kern_exec.c */
++
++int32_t
++sweet_priority_from_user(int32_t priority)
++{
++	return priority > 0 && priority <= JETSAM_PRIORITY_MAX / 10 && sweet_old_userland() ? priority * 10 : priority;
++}
++
++static int32_t
++sweet_priority_to_user(int32_t priority)
++{
++	return priority > 0 && sweet_old_userland() ? priority / 10 : priority;
++}
++
+ 
+ extern uint32_t vm_compressor_pool_size(void);
+ extern uint32_t vm_compressor_fragmentation_level(void);
+@@ -6452,7 +6471,7 @@ memorystatus_get_priority_list(memorystatus_priority_entry_t **list_ptr, size_t
+ 	p = memorystatus_get_first_proc_locked(&i, TRUE);
+ 	while (p && (*list_size < *buffer_size)) {
+ 		list_entry->pid = proc_getpid(p);
+-		list_entry->priority = p->p_memstat_effectivepriority;
++		list_entry->priority = sweet_priority_to_user(p->p_memstat_effectivepriority);
+ 		list_entry->user_data = p->p_memstat_userdata;
+ 
+ 		if (p->p_memstat_memlimit <= 0) {
+@@ -6496,7 +6515,7 @@ memorystatus_get_priority_pid(pid_t pid, user_addr_t buffer, size_t buffer_size)
+ 	memset(&mp_entry, 0, sizeof(memorystatus_priority_entry_t));
+ 
+ 	mp_entry.pid = proc_getpid(p);
+-	mp_entry.priority = p->p_memstat_effectivepriority;
++	mp_entry.priority = sweet_priority_to_user(p->p_memstat_effectivepriority);
+ 	mp_entry.user_data = p->p_memstat_userdata;
+ 	if (p->p_memstat_memlimit <= 0) {
+ 		ret = task_get_phys_footprint_limit(proc_task(p), &mp_entry.limit);
+@@ -7077,6 +7096,7 @@ memorystatus_cmd_grp_set_priorities(user_addr_t buffer, size_t buffer_size)
+ 	}
+ 
+ 	for (i = 0; i < entry_count; i++) {
++		entries[i].priority = sweet_priority_from_user(entries[i].priority);
+ 		if (entries[i].priority == -1) {
+ 			/* Use as shorthand for default priority */
+ 			entries[i].priority = JETSAM_PRIORITY_DEFAULT;
+@@ -7357,6 +7377,8 @@ memorystatus_cmd_set_priority_properties(pid_t pid, uint32_t flags, user_addr_t
+ 	if (error == 0) {
+ 		proc_t p;
+ 
++		mpp_entry.priority = sweet_priority_from_user(mpp_entry.priority);
++
+ 		p = proc_find(pid);
+ 		if (!p) {
+ 			return ESRCH;
