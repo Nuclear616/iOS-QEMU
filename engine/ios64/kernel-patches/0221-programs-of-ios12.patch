@@ -6,6 +6,7 @@ Programs of iOS 12
 - Their loader asks the kernel which paths and variables of the environment a program may use, and ends the program without
   an answer. That of iOS 11 decided it on its own.
 - The description of an IOSurface has one more address and longer planes, and the record of a frame starts 8 bytes later.
+- The attributes that programs are started with have more bits for the role, so a limit of addresses is not a platform.
 
 diff --git a/bsd/kern/kern_event.c b/bsd/kern/kern_event.c
 index e263316..97b6af9 100644
@@ -29,6 +30,41 @@ index e263316..97b6af9 100644
  			kn->kn_flags |= EV_CLEAR;
  		}
  		return result | FILTER_ACTIVE;
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 7cade44..2d61027 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -3502,9 +3502,30 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ 				memset(px_sa.psa_subcpuprefs, 0xff /* CPU_SUBTYPE_ANY */,
+ 				    sizeof(px_sa.psa_subcpuprefs));
+ 			}
++			/*
++			 * Those of iOS 12 have 64 bits for the role, a limit of
++			 * threads and one of addresses, and then the pointers.
++			 */
++			const size_t role = offsetof(struct _posix_spawnattr, psa_darwin_role);
++			const bool is_ios12 = sweet_old_userland() && px_args.attr_size == role + 24 + 4 * sizeof(user_addr_t);
++			if (is_ios12) {
++				px_sa_offset = role;
++				memset(px_sa.psa_subcpuprefs, 0xff /* CPU_SUBTYPE_ANY */,
++				    sizeof(px_sa.psa_subcpuprefs));
++			}
+ 			if ((error = copyin(px_args.attrp, &px_sa, px_sa_offset)) != 0) {
+ 				goto bad;
+ 			}
++			if (is_ios12) {
++				uint64_t rest[3];
++
++				if ((error = copyin(px_args.attrp + role, rest, sizeof(rest))) != 0) {
++					goto bad;
++				}
++				px_sa.psa_darwin_role = (task_role_t)rest[0];
++				px_sa.psa_thread_limit = (int)rest[1];
++				px_sa.psa_max_addr = rest[2];
++			}
+ 
+ 			imgp->ip_px_sa = &px_sa;
+ 		}
 diff --git a/bsd/kern/sweet_amfi.c b/bsd/kern/sweet_amfi.c
 index 4290260..d15dd92 100644
 --- a/bsd/kern/sweet_amfi.c
