@@ -63,7 +63,7 @@ enum LightTouchDevices {
     }
 
     /// Whether there is a Cydia for this version. The converter has the iPhone 5's for iOS 8 and 9. iOS 10 only loads
-    /// libraries that Apple has signed. VirtualPhone has its own, and Sileo for iOS 16.
+    /// libraries that Apple has signed. VirtualPhone has its own, and Sileo from iOS 12 on.
     static func canInstallCydia(_ entry: FirmwareEntry) -> Bool {
         !encryptsData(entry.board) || isPhone5(entry.board) && (8...9).contains(major(entry))
     }

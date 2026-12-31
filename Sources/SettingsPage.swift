@@ -21,7 +21,7 @@ struct SettingsPage: View {
                 }
                 .buttonStyle(ClassicRowStyle())
             }
-            ClassicGroup(footer: "Every version but iOS 10 gets Cydia while it is set up, and iOS 16 gets Sileo, which does the same. For one that you have already, delete it and get it again.") {
+            ClassicGroup(footer: "Every version but iOS 10 gets Cydia while it is set up, or Sileo from iOS 12 on, which does the same. For one that you have already, delete it and get it again.") {
                 ClassicToggle(icon: .cydia, title: "Install Cydia or Sileo", isOn: $fileStore.installsCydia)
                 ClassicLink(title: "About Cydia and Sileo") { CydiaPage() }
             }
@@ -131,7 +131,8 @@ private struct CydiaPage: View {
                 }
                 ClassicLabel(title: "iOS 7 to 9", detail: "Cydia downloads the packages, and the app installs them the next time that you start the device. Tweaks do not work there.").classicRow()
                 ClassicLabel(title: "iOS 10", detail: "There is no Cydia. This version does not load the libraries that it needs.").classicRow()
-                ClassicLabel(title: "iOS 11 and 12", detail: "Cydia installs packages as on a real device, but only those for 64-bit processors work. Tweaks do not work there.").classicRow()
+                ClassicLabel(title: "iOS 11", detail: "Cydia installs packages as on a real device, but only those for 64-bit processors work. Tweaks do not work there.").classicRow()
+                ClassicLabel(title: "iOS 12", detail: "Sileo installs packages for iOS 12 to 14. One that you got with an older version of this app has Cydia, until you delete it and get it again. Tweaks do not work there.").classicRow()
                 ClassicLabel(title: "iOS 16", detail: "Nobody makes Cydia for this version. Sileo installs packages for iOS 15 and 16, the ones for “rootless” jailbreaks. Tweaks do not work there.").classicRow()
             }
         }

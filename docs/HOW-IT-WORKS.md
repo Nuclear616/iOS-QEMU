@@ -98,7 +98,7 @@ It works like iOS 11, on the same kernel and machine (`prepare16` in `Sources/Vi
 - The libraries are in a shared cache of many files. `engine/ios64/ios16/changes.bin` has the places that change in them, with the page hashes made again on the phone: iOS 16 draws with Metal alone, so CoreAnimation gets its OpenGL ES part back, with the library of `engine/ios64/gl`.
 - That part has no code for the color matrices of text on blurred backgrounds, and leaves such text out. `Sources/PlainStyles.swift` turns them into plain colors.
 - What needs Metal itself doesn't work, and there is no sound yet.
-- **Sileo** takes the place of Cydia. `guest/make-sileo.py` packs it with the packages of [Procursus](https://github.com/ProcursusTeam/Procursus) that it needs, both as their makers build them, into `/var/jb`, as on “rootless” jailbreaks. Packages for these install. There are no tweaks, as nothing loads them into other apps.
+- Packages for “rootless” jailbreaks install, see [Cydia](#cydia).
 
 ## Files and apps
 
@@ -118,7 +118,9 @@ Apps have to fit the device: they name the oldest version that they run on, and 
 
 iOS 7 to 9 can't write to their system volume while they run. There, a script takes the place of `dpkg` and keeps what Cydia asks for. The next time that you start the device, the app first starts it from Apple's restore disk, which can write to that volume, and lets the real `dpkg` finish (`engine/lighttouch/guest/it_packages.c`). There is no Substrate for them, so tweaks do not work. iOS 10 has no Cydia, as it only loads libraries that Apple has signed.
 
-iOS 11 and 12 get Cydia 1.1.30, the last one, which has 64-bit code. The tools under it in Saurik's repository are 32-bit, which these can't run, so the app brings its own: `.github/workflows/build-ios64-tools.yml` builds `dpkg`, `bash` and the others from their sources, and `guest/apt-methods.m` takes the place of APT's helpers for downloads and signatures. `guest/make-cydia.py --64-bit` puts them together. Packages install as on a real device, but only those with 64-bit code work, and there are no tweaks.
+iOS 11 gets Cydia 1.1.30, the last one, which has 64-bit code. The tools under it in Saurik's repository are 32-bit, which these can't run, so the app brings its own: `.github/workflows/build-ios64-tools.yml` builds `dpkg`, `bash` and the others from their sources, and `guest/apt-methods.m` takes the place of APT's helpers for downloads and signatures. `guest/make-cydia.py --64-bit` puts them together. Packages install as on a real device, but only those with 64-bit code work, and there are no tweaks.
+
+From iOS 12 on, Sileo takes its place. `guest/make-sileo.py` packs it with the packages of [Procursus](https://github.com/ProcursusTeam/Procursus) that it needs, both as their makers build them. On iOS 12, their files are in the usual places. On iOS 16, they are in `/var/jb`, as on “rootless” jailbreaks. A script lets Procursus set itself up on the first start, and starts the services of packages on each. There are no tweaks here either, as nothing loads them into other apps.
 
 The iPhone 5, the iPhone 4S, the iPhone 4 and the iPod touch 4G use the cameras of the iPhone that the app runs on, while a camera app is open in them (`Sources/GuestCamera.swift`, `engine/lighttouch/patches/0010-cameras-show-what-the-host-sees.patch`). Without permission for the camera, they see a test picture. Photos were tried with both cameras of the iPhone 5 and the iPhone 4, videos were not. The small preview of the last photo stays black on the iPhone 4.
 

@@ -46,7 +46,7 @@ Each version that you get is a device of its own, with its own apps, settings an
 
 - **Touch, Home button, volume, power and sound**, with haptics for the Home button
 - **Internet over Wi-Fi.** Secure connections work with the certificates of today, and Safari shows modern pages that it couldn't open any more
-- **Cydia** on almost every version, also on iOS 11 and 12, and **Sileo** on iOS 16
+- **Cydia** on almost every version up to iOS 11, and **Sileo** on iOS 12 and 16
 - **Your own apps**, from `.ipa` files that aren't encrypted, up to iOS 10, and a **file editor** for the device's file system
 - **Your iPhone's camera, battery level and charger**, seen by the emulated device
 - **A simulated cellular network** in the status bar, with the name and the bars that you choose. It can't make calls

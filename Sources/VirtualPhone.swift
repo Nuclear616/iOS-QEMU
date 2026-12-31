@@ -44,7 +44,7 @@ struct VirtualPhone {
         /// The driver for sound, see engine/ios64/sound
         var sound: URL?
         var soundInfo: URL?
-        /// Cydia, or Sileo from iOS 16 on, and what it needs, for a new device that shall have it
+        /// Cydia, or Sileo from iOS 12 on, and what it needs, for a new device that shall have it
         var cydia: URL?
     }
 
@@ -138,11 +138,10 @@ struct VirtualPhone {
             if system >= 16 {
                 try prepare16(disk, more: more, build: entry.build, changes: changes, hasSileo: parts.cydia != nil)
             } else {
-                try prepareOld(disk, build: entry.build, changes: changes)
+                try prepareOld(disk, build: entry.build, changes: changes, hasSileo: system >= 12 && parts.cydia != nil)
             }
             if let cydia = parts.cydia {
                 try disk.unpack(Data(contentsOf: cydia, options: .alwaysMapped))
-                if system == 12 { try nameSystem(disk, version: entry.version) }
             }
             if !keepsFirmware { disk.deletesImages() }
             try disk.write(to: base.appendingPathComponent(File.disk), size: diskSize) {
@@ -195,27 +194,7 @@ struct VirtualPhone {
     }
 
     /// Everything that is different from the system in the firmware
-    /// Cydia's archive names iOS 11.4.1 in the packages that stand for the system. Others can depend on these.
-    private func nameSystem(_ disk: SystemDisk, version: String) throws {
-        let places = [
-            ("Library/dpkg/status", ["Package: firmware": ("11.4.1", version), "Package: cy+os.ios": ("11.4.1", version),
-                                     "Package: cy+lib.corefoundation": ("1452.23", "1575.23")]),
-            ("usr/libexec/cydia/cfversion", ["echo": ("1452.23", "1575.23")])
-        ]
-        for (file, names) in places {
-            try disk.change(file) {
-                var parts = String(decoding: $0, as: UTF8.self).components(separatedBy: "\n\n")
-                for index in parts.indices {
-                    for (name, (old, new)) in names where parts[index].components(separatedBy: "\n").contains(where: { $0 == name || $0.hasPrefix(name + " ") }) {
-                        parts[index] = parts[index].replacingOccurrences(of: old, with: new)
-                    }
-                }
-                return Data(parts.joined(separator: "\n\n").utf8)
-            }
-        }
-    }
-
-    private func prepareOld(_ disk: SystemDisk, build: String, changes: Data) throws {
+    private func prepareOld(_ disk: SystemDisk, build: String, changes: Data, hasSileo: Bool) throws {
         try prepare(disk, build: build)
         if system < 12 {
             // Depending on the country, there is either Videos or TV. A step of the first start removes the other one, and would
@@ -231,7 +210,7 @@ struct VirtualPhone {
         try installApps(on: disk)
         try disk.replace("private/etc/fstab", with: Data("/dev/vblkroot0 / hfs rw 0 1\n".utf8))
         try disk.changeCache("System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64", changes)
-        try disk.change("System/Library/Caches/com.apple.xpcd/xpcd_cache.dylib") { try Services.withoutUnusable($0, system: system) }
+        try disk.change("System/Library/Caches/com.apple.xpcd/xpcd_cache.dylib") { try Services.withoutUnusable($0, system: system, hasSileo: hasSileo) }
         // It looks for Bluetooth that isn't there, and has the sound wait for it.
         try disk.remove("Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver")
         for (name, owner) in [("/Data", 0), ("/Shared", 0)] as [(String, UInt32)] {
@@ -267,11 +246,7 @@ struct VirtualPhone {
             services = services.filter { !unusable.contains($0.value["Label"] as? String ?? "") }
             for name in services.keys { services[name]?["_PanicOnCrash"] = nil }
             if hasSileo {
-                // What make-sileo.py adds: the script sets up the tools, and starts the services of packages.
-                services["/System/Library/LaunchDaemons/ios-qemu.start.plist"] = [
-                    "Label": "ios-qemu.start", "RunAtLoad": true, "UserName": "root", "AbandonProcessGroup": true,
-                    "ProgramArguments": ["/var/jb/usr/bin/sh", "/var/jb/usr/libexec/ios-qemu-start"]
-                ]
+                services[Services.StartOfSileo.path] = Services.StartOfSileo.service(jailbreak: "/var/jb")
             }
             list["LaunchDaemons"] = services
             return try Self.plist(list)
@@ -668,7 +643,16 @@ enum Services {
     /// The location service of iOS 12 and the Clock of iOS 16 wait for the registry of watches.
     private static let neededFrom12 = Set(["com.apple.nanoregistryd", "com.apple.nanoregistrylaunchd"])
 
-    static func withoutUnusable(_ library: Data, system: Int) throws -> Data {
+    /// Runs the script that make-sileo.py adds. It sets up the tools, and starts the services of packages.
+    enum StartOfSileo {
+        static let path = "/System/Library/LaunchDaemons/ios-qemu.start.plist"
+        static func service(jailbreak: String) -> [String: Any] {
+            ["Label": "ios-qemu.start", "RunAtLoad": true, "UserName": "root", "AbandonProcessGroup": true,
+             "ProgramArguments": ["/usr/bin/sh", "/usr/libexec/ios-qemu-start"].map { jailbreak + $0 }]
+        }
+    }
+
+    static func withoutUnusable(_ library: Data, system: Int, hasSileo: Bool) throws -> Data {
         let unusable = system < 12 ? unusable : unusable.subtracting(neededFrom12)
         var library = library
         var offset = 0, size = 0
@@ -687,6 +671,18 @@ enum Services {
                 for name in ["CI_USE_SW", "CI_ENABLE_CL_CPU"] { list.set(name, of: environment, to: list.add("1")) }
                 list.set("EnvironmentVariables", of: service, to: environment)
             }
+        }
+        if hasSileo {
+            let service = list.addDictionary()
+            for (name, value) in StartOfSileo.service(jailbreak: "") {
+                let object = switch value {
+                case let text as String: list.add(text)
+                case let texts as [String]: list.add(texts)
+                default: list.add(true)
+                }
+                list.set(name, of: service, to: object)
+            }
+            list.set(StartOfSileo.path, of: services, to: service)
         }
         guard let changed = list.data(filling: size) else { throw Failure("The list of iOS's services has become too long.") }
         library.replaceSubrange(offset..<offset + size, with: changed)
@@ -793,8 +789,17 @@ struct PropertyListEditor {
     }
 
     /// Adds a short ASCII text, or finds it.
-    mutating func add(_ text: String) -> Int {
-        let bytes = Self.head(5, text.utf8.count) + Array(text.utf8)
+    mutating func add(_ text: String) -> Int { add(Self.head(5, text.utf8.count) + Array(text.utf8)) }
+
+    mutating func add(_ flag: Bool) -> Int { add([flag ? 9 : 8]) }
+
+    mutating func add(_ texts: [String]) -> Int {
+        let members = texts.map { add($0) }
+        objects.append(.list(0xa, members))
+        return objects.count - 1
+    }
+
+    private mutating func add(_ bytes: [UInt8]) -> Int {
         for (index, object) in objects.enumerated() {
             if case .value(bytes) = object { return index }
         }

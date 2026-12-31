@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Packs Sileo and the tools it needs, for iOS 16. The app puts them on the disk of a new device.
+"""Packs Sileo and the tools it needs, for iOS 12 or 16. The app puts them on the disk of a new device.
 
-Usage: make-sileo.py <directory for downloads> <output.tar.gz>
+Usage: make-sileo.py <version of iOS> <directory for downloads> <output.tar.gz>
 
-Both come from their projects and stay as they are: the base system of Procursus for iOS 16, which has all its files
-in /var/jb, and Sileo from its own repository. /etc/apt in there tells Sileo where to look for more packages.
+Both come from their projects and stay as they are: the base system of Procursus for that version, and Sileo. For iOS 16,
+all their files are in /var/jb. For iOS 12, they are in the same places as those of the system. /etc/apt in there tells
+Sileo where to look for more packages.
 
 What this adds is what an installer for a real device does: Sileo is in the package database, and a script runs on each
 start. The first time, it lets Procursus set itself up. Then it starts the services of the packages.
@@ -17,29 +18,33 @@ import subprocess
 import sys
 import tarfile
 
-BASE = ("https://apt.procurs.us/bootstraps/1900/bootstrap-iphoneos-arm64.tar.zst",
-        "8354c3aa1ecdad8ebc47d9a76dfca6f830a2b757278068bd33b98bf1d638a9cb")
-SILEO = ("https://repo.getsileo.app/pool/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb",
-         "8e3c90e5a7d32f4ca207a0ac30d3cfa8a13dca86a2b4e11cb3f9e5c68d7bc97a")
-ROOT = "private/var/jb/"
-DATABASE = ROOT + "Library/dpkg/"
-APP = ROOT + "Applications/Sileo.app"
-MARK = ROOT + ".installed_dopamine"
-START = ROOT + "usr/libexec/ios-qemu-start"
+PROCURSUS = "https://apt.procurs.us/"
+BASE = {
+    12: (PROCURSUS + "bootstraps/iphoneos-arm64/1500/bootstrap-iphoneos-arm.tar.zst",
+         "89a5083994a7c3d36fb75c650acdc660f280970f4edff63350124e0628d42d84"),
+    16: (PROCURSUS + "bootstraps/1900/bootstrap-iphoneos-arm64.tar.zst",
+         "8354c3aa1ecdad8ebc47d9a76dfca6f830a2b757278068bd33b98bf1d638a9cb"),
+}
+SILEO = {
+    12: (PROCURSUS + "pool/main/iphoneos-arm64/1500/sileo/org.coolstar.sileo_2.5.1_iphoneos-arm.deb",
+         "85f4d93ce78d2a84b776abf91adcbdac41746e751aa3506daaceddabfbf38599"),
+    16: ("https://repo.getsileo.app/pool/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb",
+         "8e3c90e5a7d32f4ca207a0ac30d3cfa8a13dca86a2b4e11cb3f9e5c68d7bc97a"),
+}
 # Translations and manuals take a lot of space, and nothing here needs the service for timed commands.
-LEFT_OUT = tuple(ROOT + name for name in (
-    "usr/share/locale/", "usr/share/man/", "usr/share/dict/",
-    "Library/LaunchDaemons/com.apple.atrun.plist"))
+LEFT_OUT = "usr/share/locale/", "usr/share/man/", "usr/share/dict/", "Library/LaunchDaemons/com.apple.atrun.plist"
+# iOS has its own.
+OF_THE_SYSTEM = "private/etc/resolv.conf", "private/etc/localtime", "private/var/db/"
 # Packages that work on the kernel, for which each jailbreak brings its own plug-in, and those that need them. As there is
 # no plug-in here, APT would refuse to install anything.
 WITHOUT = "libkrw0", "libdimentio0", "snaputil", "shshd"
-SCRIPT = b"""#!/var/jb/usr/bin/sh
+SCRIPT = """#!{jb}/usr/bin/sh
 # Runs on each start of the device, as root.
-export PATH=/var/jb/usr/local/sbin:/var/jb/usr/local/bin:/var/jb/usr/sbin:/var/jb/usr/bin:/var/jb/sbin:/var/jb/bin:/usr/sbin:/usr/bin:/sbin:/bin
-if [ -e /var/jb/prep_bootstrap.sh ]; then
-    NO_PASSWORD_PROMPT=1 /var/jb/usr/bin/sh /var/jb/prep_bootstrap.sh
+export PATH={path}
+if [ -e {jb}/prep_bootstrap.sh ]; then
+    NO_PASSWORD_PROMPT=1 {jb}/usr/bin/sh {jb}/prep_bootstrap.sh
 fi
-for service in /var/jb/Library/LaunchDaemons/*.plist; do
+for service in {jb}/Library/LaunchDaemons/*.plist; do
     [ -e "$service" ] && launchctl bootstrap system "$service"
 done
 exit 0
@@ -58,9 +63,11 @@ def fetch(directory, url, digest):
 
 
 def clean(name):
-    """The place on the disk, where /var is a link"""
+    """The place on the disk, where /etc and /var are links"""
     name = os.path.normpath(name)
-    return "" if name in (".", "var") else "private/" + name
+    if name in (".", "etc", "var"):
+        return ""
+    return "private/" + name if name.startswith(("etc/", "var/")) else name
 
 
 def members(data):
@@ -72,8 +79,12 @@ def members(data):
         offset += 60 + size + size % 2
 
 
-def main(directory, output_path):
+def main(system, directory, output_path):
     os.makedirs(directory, exist_ok=True)
+    jailbreak = "/var/jb" if system >= 15 else ""
+    root = "private/var/jb/" if jailbreak else ""
+    database = root + "Library/dpkg/"
+    left_out = tuple(root + name for name in LEFT_OUT) + OF_THE_SYSTEM
     files = {}  # name: (entry, contents), later ones replace earlier ones
 
     def add(name, contents=b"", mode=0o644, like=None, kind=tarfile.REGTYPE, target=""):
@@ -87,36 +98,39 @@ def main(directory, output_path):
         names = []
         for member in archive:
             name = clean(member.name)
-            if not name.startswith(ROOT[:-1]):
+            if not name or not name.startswith(root[:-1]):
                 continue
-            names.append(name.removeprefix("private"))
-            if name.startswith(LEFT_OUT):
+            names.append("/" + name.removeprefix("private/"))
+            if name.startswith(left_out):
                 continue
             contents = archive.extractfile(member).read() if member.isreg() else b""
             target = clean(member.linkname) if member.islnk() else member.linkname
             add(move(name), contents, member.mode, member, member.type, target)
         return names
 
-    base = subprocess.run(["zstd", "-dc"], input=fetch(directory, *BASE), stdout=subprocess.PIPE, check=True).stdout
+    base = subprocess.run(["zstd", "-dc"], input=fetch(directory, *BASE[system]), stdout=subprocess.PIPE, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(base)) as archive:
         add_all(archive)
 
     for package in WITHOUT:
-        for name in files[f"{DATABASE}info/{package}.list"][1].decode().split():
+        if f"{database}info/{package}.list" not in files:
+            continue
+        for name in files[f"{database}info/{package}.list"][1].decode().split():
             entry = files.get(clean(name.lstrip("/")))
             if entry and not entry[0].isdir():
                 del files[entry[0].name]
-        for name in [name for name in files if name.startswith(f"{DATABASE}info/{package}.")]:
+        for name in [name for name in files if name.startswith(f"{database}info/{package}.")]:
             del files[name]
-    add(DATABASE + "status", "\n\n".join(
-        entry for entry in files[DATABASE + "status"][1].decode().strip().split("\n\n")
+    add(database + "status", "\n\n".join(
+        entry for entry in files[database + "status"][1].decode().strip().split("\n\n")
         if entry.split("\n", 1)[0].removeprefix("Package: ") not in WITHOUT).encode() + b"\n")
 
-    package = dict(members(fetch(directory, *SILEO)))
+    package = dict(members(fetch(directory, *SILEO[system])))
     # The apps that show up at the first start are those in /Applications.
     with tarfile.open(fileobj=io.BytesIO(package["data.tar.xz"])) as archive:
-        names = add_all(archive, lambda name: name.replace(APP, "Applications/Sileo.app"))
-    add(APP, kind=tarfile.SYMTYPE, mode=0o755, target="/Applications/Sileo.app")
+        names = add_all(archive, lambda name: name.replace(root + "Applications/Sileo.app", "Applications/Sileo.app"))
+    if root:
+        add(root + "Applications/Sileo.app", kind=tarfile.SYMTYPE, mode=0o755, target="/Applications/Sileo.app")
     triggers = b""
     with tarfile.open(fileobj=io.BytesIO(package["control.tar.xz"])) as archive:
         for member in archive:
@@ -127,21 +141,24 @@ def main(directory, output_path):
             if name == "control":
                 control = contents.decode().strip()
             else:
-                add(f"{DATABASE}info/org.coolstar.sileo.{name}", contents, member.mode)
+                add(f"{database}info/org.coolstar.sileo.{name}", contents, member.mode)
             if name == "triggers":
                 triggers = b"".join(line.split()[1] + b" org.coolstar.sileo\n" for line in contents.splitlines() if line)
-    add(f"{DATABASE}info/org.coolstar.sileo.list", "".join(name + "\n" for name in ["/.", "/var", *names]).encode())
-    if DATABASE + "triggers/File" in files:
-        triggers = files[DATABASE + "triggers/File"][1] + triggers
-    add(DATABASE + "triggers", kind=tarfile.DIRTYPE, mode=0o755)
-    add(DATABASE + "triggers/File", triggers)
-    status = files[DATABASE + "status"][1].decode().strip()
+    add(f"{database}info/org.coolstar.sileo.list", "".join(name + "\n" for name in ["/.", *(["/var"] if root else []), *names]).encode())
+    if database + "triggers/File" in files:
+        triggers = files[database + "triggers/File"][1] + triggers
+    add(database + "triggers", kind=tarfile.DIRTYPE, mode=0o755)
+    add(database + "triggers/File", triggers)
+    status = files[database + "status"][1].decode().strip()
     name, rest = control.split("\n", 1)
-    add(DATABASE + "status", f"{status}\n\n{name}\nStatus: install ok installed\n{rest}\n\n".encode())
-    add(START, SCRIPT, 0o755)
-    # Sileo uses the tools of a bootstrap only when it finds the mark of a jailbreak that it knows. This mark stands for
+    add(database + "status", f"{status}\n\n{name}\nStatus: install ok installed\n{rest}\n\n".encode())
+    folders = [f"{part}/{name}" for part in ("/usr/local", "/usr", "") for name in ("sbin", "bin")]
+    path = ":".join([jailbreak + name for name in folders] + (folders[2:] if jailbreak else []))
+    add(root + "usr/libexec/ios-qemu-start", SCRIPT.format(jb=jailbreak, path=path).encode(), 0o755)
+    # From iOS 15 on, Sileo uses the tools of a bootstrap only when it finds the mark of a jailbreak that it knows. This mark stands for
     # one like here: Procursus in /var/jb, with nothing changed in the system.
-    add(MARK, mode=0o644)
+    if root:
+        add(root + ".installed_dopamine", mode=0o644)
 
     output = io.BytesIO()
     with tarfile.open(fileobj=output, mode="w", format=tarfile.USTAR_FORMAT) as archive:
@@ -153,6 +170,6 @@ def main(directory, output_path):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 4 or sys.argv[1] not in map(str, BASE):
         raise SystemExit(__doc__)
-    main(*sys.argv[1:])
+    main(int(sys.argv[1]), *sys.argv[2:])

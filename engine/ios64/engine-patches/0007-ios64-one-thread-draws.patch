@@ -1,0 +1,245 @@
+From: iOS QEMU
+iOS on the virt machine: one thread draws, without the global lock, and timers move on without the main loop
+
+Each graphics call gave its context back, as the next one can come from the thread of another processor. ANGLE then sends what is
+drawn so far to the GPU, waits until that is scheduled, and sets up its whole state for the next call. Now one thread keeps the
+contexts and runs the calls of all processors. They wait for it without the lock that the others need for each interrupt and timer.
+
+The kernel moves its deadline on at each switch of threads. The timer that is set for earlier stays, and is set again when it
+fires, instead of waking the main loop each time.
+
+--- a/hw/arm/guest-gles.c
++++ b/hw/arm/guest-gles.c
+@@ -24,8 +24,13 @@
+ #include "exec/tlb-flags.h"
+ #include "hw/arm/guest-services/general.h"
+ 
+-/* The BQL protects guest access and renderer bookkeeping. Native drawing
+- * needs neither, but another GL caller must not change the active context or
++#include "qemu/rcu.h"
++#ifdef CONFIG_DARWIN
++#include <pthread/qos.h>
++#endif
++
++/* The BQL protects guest access and renderer bookkeeping of guests with one
++ * CPU. Native drawing needs neither, but another GL caller must not change the active context or
+  * reuse its scratch arrays while it runs. Waiters release the BQL, allowing
+  * timers, network I/O and other vCPUs to progress during that native work.
+  * Reset and migration stop all vCPUs before touching renderer state. */
+@@ -47,21 +52,25 @@
+     gles_execution_busy = gles_execution_owner = true;
+ }
+ 
+-static void gles_execution_leave(void)
++static void gles_execution_release(void)
+ {
+     assert(bql_locked() && gles_execution_owner);
+-    gles_host_leave();
+     gles_execution_busy = gles_execution_owner = false;
+     qemu_cond_broadcast(&gles_execution_cond);
+ }
+ 
++static void gles_execution_leave(void)
++{
++    gles_host_leave();
++    gles_execution_release();
++}
++
+ bool gles_native_begin(void)
+ {
+     /* Direct host-side tests do not enter through the guest executor. */
+-    if (!gles_execution_owner) {
++    if (!gles_execution_owner || !bql_locked()) {
+         return false;
+     }
+-    assert(bql_locked());
+     bql_unlock();
+     return true;
+ }
+@@ -366,32 +375,104 @@
+     return result;
+ }
+ 
++/*
++ * A guest with several CPUs calls from any of their threads. To hand a context from one to another costs a lot: ANGLE
++ * sends the unfinished drawing to the GPU, waits until that is scheduled, and sets up all state for the next draw. So one
++ * thread has the contexts and runs the calls of all CPUs, which wait for it. It reads guest memory for the CPU of the
++ * call, whose own thread leaves the TLB alone meanwhile.
++ */
+ #ifdef TARGET_AARCH64
+-int64_t qc_handle_gles64(CPUState *cpu, uint32_t slot, uint32_t ctx, uint32_t argc, const uint64_t *args)
+-{
+-    int64_t start = get_clock(), result = -1;
++static struct {
++    bool started;
++    QemuThread thread;
++    QemuSemaphore go, done;
++    CPUState *cpu;          /* NULL: give the context back */
++    uint32_t slot, ctx, argc;
++    const uint64_t *args;
++    int64_t result;
++} gt;
+ 
+-    gles_execution_enter();
+-    gf.armed = gf.pending = false;
++static int64_t gles_call64(CPUState *cpu, uint32_t slot, uint32_t ctx, uint32_t argc, const uint64_t *args)
++{
+     if (slot == GLES_OP_BATCH) {
+-        result = gles_run_batch(cpu, ctx, argc, args[0], args[1]);
+-    } else if (slot >= GLES_MAX_SLOTS || argc > GLES_MAX_ARGS) {
++        return gles_run_batch(cpu, ctx, argc, args[0], args[1]);
++    }
++    if (slot >= GLES_MAX_SLOTS || argc > GLES_MAX_ARGS) {
+         gles_bad_slots++;
+         gles_host_refuse(argc > GLES_MAX_ARGS ? "bad-call:argc:%u" : "bad-call:slot", slot);
+-    } else {
+-        gles_slot_calls[slot]++;
+-        gles_total_calls++;
+-        gf.armed = true;
+-        gf.slot = slot;
+-        result = gles_null_render() ? 0 : gles_host_call(cpu, slot, ctx, argc, args);
++        return -1;
+     }
+-    gles_execution_leave();
++    gles_slot_calls[slot]++;
++    gles_total_calls++;
++    gf.armed = true;
++    gf.slot = slot;
++    return gles_null_render() ? 0 : gles_host_call(cpu, slot, ctx, argc, args);
++}
++
++static void *gles_thread(void *opaque)
++{
++    rcu_register_thread();
++#ifdef CONFIG_DARWIN
++    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
++#endif
++    for (;;) {
++        qemu_sem_wait(&gt.go);
++        current_cpu = gt.cpu;
++        if (gt.cpu) {
++            gt.result = gles_call64(gt.cpu, gt.slot, gt.ctx, gt.argc, gt.args);
++        } else {
++            gles_host_leave();
++        }
++        qemu_sem_post(&gt.done);
++    }
++    return NULL;
++}
++
++int64_t qc_handle_gles64(CPUState *cpu, uint32_t slot, uint32_t ctx, uint32_t argc, const uint64_t *args)
++{
++    int64_t start = get_clock(), result;
++
++    gles_execution_enter();
++    if (!gt.started) {
++        gt.started = true;
++        qemu_sem_init(&gt.go, 0);
++        qemu_sem_init(&gt.done, 0);
++        qemu_thread_create(&gt.thread, "gles", gles_thread, NULL, QEMU_THREAD_DETACHED);
++    }
++    /* Only the gate protects the renderer. Other CPUs take interrupts and set timers meanwhile. */
++    bql_unlock();
++    gf.armed = gf.pending = false;
++    gt.cpu = cpu;
++    gt.slot = slot;
++    gt.ctx = ctx;
++    gt.argc = argc;
++    gt.args = args;
++    qemu_sem_post(&gt.go);
++    qemu_sem_wait(&gt.done);
++    result = gt.result;
++    bql_lock();
++    gles_execution_release();
+     gles_call_ns += get_clock() - start;
+     gles_guest_fault_in(cpu);
+     return result;
+ }
+ #endif
+ 
++void gles_thread_leave(void)
++{
++#ifdef TARGET_AARCH64
++    if (gt.started && !qemu_thread_is_self(&gt.thread)) {
++        gles_execution_enter();
++        bql_unlock();
++        gt.cpu = NULL;
++        qemu_sem_post(&gt.go);
++        qemu_sem_wait(&gt.done);
++        bql_lock();
++        gles_execution_release();
++    }
++#endif
++}
++
+ void qc_gles_dump_stats(void)
+ {
+     unsigned i;
+--- a/target/arm/helper.c
++++ b/target/arm/helper.c
+@@ -1567,10 +1567,15 @@
+          * set the timer for as far in the future as possible. When the
+          * timer expires we will reset the timer for any remaining period.
+          */
+-        if (nexttick > INT64_MAX / gt_cntfrq_period_ns(cpu)) {
+-            timer_mod_ns(cpu->gt_timer[timeridx], INT64_MAX);
+-        } else {
+-            timer_mod(cpu->gt_timer[timeridx], nexttick);
++        uint64_t period = gt_cntfrq_period_ns(cpu);
++        int64_t expires = nexttick > INT64_MAX / period ? INT64_MAX : nexttick * period;
++
++        /*
++         * One that is set for earlier stays: it comes back here then. Guests move the deadline on at each switch of
++         * threads, and to set a timer wakes the main loop, which then wants the BQL as well.
++         */
++        if (!timer_pending(cpu->gt_timer[timeridx]) || timer_expire_time_ns(cpu->gt_timer[timeridx]) > expires) {
++            timer_mod_ns(cpu->gt_timer[timeridx], expires);
+         }
+         trace_arm_gt_recalc(timeridx, nexttick);
+     } else {
+--- a/hw/arm/gles-host.c
++++ b/hw/arm/gles-host.c
+@@ -5378,6 +5378,7 @@
+ 
+     for (unsigned j = 0; j < ARRAY_SIZE(logged) && logged[j] != mr; j++) {
+         if (!logged[j]) {
++            BQL_LOCK_GUARD();
+             memory_region_set_log(mr, true, DIRTY_MEMORY_VGA);
+             logged[j] = mr;
+             break;
+@@ -10665,6 +10666,7 @@
+ 
+ void gles_host_reset(void)
+ {
++    gles_thread_leave();
+ #if !defined(GLES_HOST_EAGL) || defined(GLES_HOST_ANGLE)
+     gles_snapshot_register();
+ #endif
+--- a/hw/arm/gles-host-snapshot.c.inc
++++ b/hw/arm/gles-host-snapshot.c.inc
+@@ -1484,6 +1484,7 @@
+ 
+ static GByteArray *gles_snapshot_save(void)
+ {
++    gles_thread_leave();
+     SnapW w = { g_byte_array_new() };
+     GLESHost *was = gh_current;
+     GHashTable *done = g_hash_table_new(g_direct_hash, g_direct_equal);
+@@ -1522,6 +1523,7 @@
+ 
+ static bool gles_snapshot_load(const uint8_t *p, size_t n)
+ {
++    gles_thread_leave();
+     SnapR r = { p, n, 0, false };
+     uint32_t ngroups, ncontexts, version;
+ 
+--- a/include/hw/arm/guest-services/gles.h
++++ b/include/hw/arm/guest-services/gles.h
+@@ -460,6 +460,7 @@
+ int64_t gles_host_call(CPUState *cpu, uint32_t slot, uint32_t ctx,
+                        uint32_t argc, const gles_arg_t *args);
+ void gles_host_leave(void);
++void gles_thread_leave(void);     /* before another thread than those of guest calls uses a context */
+ void gles_host_stats(uint64_t *draws, uint64_t *presents);
+ void gles_host_reset(void);
+ int gles_host_context_count(void);
