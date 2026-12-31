@@ -1,9 +1,11 @@
 Programs of iOS 12
 
-The boot-arg old_userland now has the version of iOS that the programs come from. Those of iOS 12 have today's worker threads
-already, which are told the kernel's QoS and how they end, and thread requests of a workloop that are taken once.
-Their loader asks the kernel which paths and variables of the environment a program may use, and ends the program without
-an answer. That of iOS 11 decided it on its own.
+- The boot-arg old_userland now has the version of iOS that the programs come from.
+- Those of iOS 12 have today's worker threads already, which are told the kernel's QoS and how they end, and thread requests
+  of a workloop that are taken once.
+- Their loader asks the kernel which paths and variables of the environment a program may use, and ends the program without
+  an answer. That of iOS 11 decided it on its own.
+- The description of an IOSurface has one more address and longer planes, and the record of a frame starts 8 bytes later.
 
 diff --git a/bsd/kern/kern_event.c b/bsd/kern/kern_event.c
 index e263316..97b6af9 100644
@@ -93,6 +95,138 @@ index 128da6d..630e048 100644
  		/*
  		 * Up to iOS 11 a thread ends itself when __workq_kernreturn()
  		 * returns. It would take the upcall below for a worker that it
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+index bdfaf08..6f25ace 100644
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -72,6 +72,7 @@ enum {
+ #define SWEET_FB_LAYERS                 4
+ /* The record of iOS 11 has three layers and none of the later fields */
+ #define SWEET_FB_SWAP_REC_SIZE_11       0x268
++#define SWEET_FB_SWAP_REC_SIZE_12       0x278
+ #define SWEET_FB_LAYERS_11              3
+ #define SWEET_FB_NOTIFY_TYPES           8
+ #define SWEET_FB_NOTIFY_VSYNC           5
+@@ -473,7 +474,7 @@ IOMobileFramebufferUserClient::notify(uint32_t type, const uint64_t *values, uin
+ 	    kIOUserNotifyOptionCanDrop);
+ }
+ 
+-/* A swap record of iOS 11 in the form that iOS 16 uses */
++/* A swap record of iOS 11 in the form that iOS 16 uses. That of iOS 12 is the same from its 8th byte on. */
+ static void
+ sweet_fb_swap_from_11(uint8_t *rec, const uint8_t *old)
+ {
+@@ -511,8 +512,10 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
+ 	case kSweetFBSwapEnd: {
+ 		uint8_t rec[SWEET_FB_SWAP_REC_SIZE];
+ 		if (args->structureInputDescriptor == NULL &&
+-		    args->structureInputSize == SWEET_FB_SWAP_REC_SIZE_11) {
+-			sweet_fb_swap_from_11(rec, (const uint8_t *)args->structureInput);
++		    (args->structureInputSize == SWEET_FB_SWAP_REC_SIZE_11 ||
++		    args->structureInputSize == SWEET_FB_SWAP_REC_SIZE_12)) {
++			sweet_fb_swap_from_11(rec, (const uint8_t *)args->structureInput +
++			    (args->structureInputSize == SWEET_FB_SWAP_REC_SIZE_12 ? 8 : 0));
+ 			fFB->swap(rec);
+ 			break;
+ 		}
+diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
+index a176455..922e3a1 100644
+--- a/iokit/Kernel/arm/SweetSurface.cpp
++++ b/iokit/Kernel/arm/SweetSurface.cpp
+@@ -54,6 +54,7 @@ enum {
+ 
+ /* iOS 11 calls methods where iOS 16 uses traps, and has other port selectors. */
+ extern "C" bool sweet_old_userland(void);       /* osfmk/ipc/mach_msg.c */
++extern "C" bool sweet_userland_before(uint32_t version);
+ 
+ enum {
+ 	kSweetSurfaceOldRelease         = 1,
+@@ -81,9 +82,14 @@ enum {
+ };
+ 
+ #define SWEET_SURFACE_RESULT_SIZE       0xa68
+-#define SWEET_SURFACE_OLD_RESULT_SIZE   0xbc8
++/*
++ * The description of a surface of iOS 11, and that of iOS 12: one more
++ * address in front, and longer planes. Both have room for 32 of them.
++ */
++#define SWEET_SURFACE_OLD_MORE          (sweet_userland_before(12) ? 0 : 8)
+ #define SWEET_SURFACE_OLD_PLANES        0x48
+-#define SWEET_SURFACE_OLD_PLANE_SIZE    0x5c
++#define SWEET_SURFACE_OLD_PLANE_SIZE    (sweet_userland_before(12) ? 0x5c : 0x6c)
++#define SWEET_SURFACE_OLD_RESULT_SIZE   (sweet_userland_before(12) ? 0xbc8 : 0xdd0)
+ #define SWEET_SURFACE_MAX_ID            4096
+ #define SWEET_SURFACE_MAX_DIM           16384
+ #define SWEET_SURFACE_MAX_ALLOC         (256u << 20)
+@@ -96,7 +102,6 @@ enum {
+ #define SWEET_SURFACE_OLD_VALUES_SEED   0x18
+ #define SWEET_SURFACE_OLD_VALUES_SIZE   0x20
+ #define SWEET_SURFACE_OLD_BULK          0x30
+-#define SWEET_SURFACE_OLD_BULK_SIZE     0x5c
+ #define kIOSurfaceLockReadOnly          0x1
+ 
+ static IOLock       *sweet_surface_lock;
+@@ -639,13 +644,17 @@ sweet_surface_fill_result(SweetSurface *s, SweetSurfaceRef *ref, uint8_t *out)
+ 	}
+ }
+ 
+-/* The same for iOS 11 (IOSurfaceClient + 0x58). */
++/* The same for iOS 11 and 12 (IOSurfaceClient + 0x58). */
+ static void
+ sweet_surface_fill_old_result(SweetSurface *s, SweetSurfaceRef *ref, uint8_t *out)
+ {
+ 	bzero(out, SWEET_SURFACE_OLD_RESULT_SIZE);
+ 	put64(out, 0x00, ref->data->getAddress());
+ 	put64(out, 0x08, ref->state->getAddress());
++	if (SWEET_SURFACE_OLD_MORE != 0) {
++		put64(out, 0x10, ref->state->getAddress() + SWEET_SURFACE_TIMESTAMPS);
++		out += SWEET_SURFACE_OLD_MORE;
++	}
+ 	put32(out, 0x10, s->id);
+ 	put32(out, 0x14, s->allocSize);
+ 	put32(out, 0x18, s->width);
+@@ -884,7 +893,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
+ 			put32(limits, 0x10, SWEET_SURFACE_MAX_DIM);
+ 		}
+ 		sweet_surf_log_once("sel", selector);
+-		return sweet_struct_out(args, limits, sweet_old_userland() ? 0x14 : sizeof(limits));
++		return sweet_struct_out(args, limits, sweet_userland_before(12) ? 0x14 : sizeof(limits));
+ 	}
+ 	case kSweetSurfaceCreate:
+ 		return create(args);
+@@ -1173,23 +1182,28 @@ IOSurfaceRootUserClient::oldValues(IOExternalMethodArguments *args, uint32_t sel
+ 	return ret;
+ }
+ 
+-/* iOS 11: { description[0x60], size, which fields, id }, in the state page for all */
++/* { description, size, which fields, id }, in the state page for all. The description has 0x60 or, on iOS 12, 0x68 bytes. */
+ IOReturn
+ IOSurfaceRootUserClient::oldSetBulkAttachments(IOExternalMethodArguments *args)
+ {
+ 	static const uint8_t field[][2] = {
+ 		{ 0x00, 0x20 }, { 0x20, 0x10 }, { 0x30, 8 }, { 0x38, 1 }, { 0x39, 1 }, { 0x3a, 1 }, { 0x3b, 1 },
+ 		{ 0x3c, 1 }, { 0x3d, 1 }, { 0x3e, 1 }, { 0x3f, 1 }, { 0x40, 0x18 }, { 0x58, 4 },
++		{ 0x5c, 8 }, /* iOS 12 */
+ 	};
+ 	const uint8_t *in = (const uint8_t *)args->structureInput;
++	const uint32_t size = 0x60 + SWEET_SURFACE_OLD_MORE;
+ 	uint64_t mask;
+ 	uint32_t id;
+ 
+-	if (in == NULL || args->structureInputSize < 0x78) {
++	if (in == NULL || args->structureInputSize < size + 0x18) {
+ 		return kIOReturnBadArgument;
+ 	}
+-	memcpy(&mask, in + 0x68, sizeof(mask));
+-	memcpy(&id, in + 0x70, sizeof(id));
++	memcpy(&mask, in + size + 0x08, sizeof(mask));
++	memcpy(&id, in + size + 0x10, sizeof(id));
++	if (sweet_userland_before(12)) {
++		mask &= 0x1fff;
++	}
+ 	SweetSurface *s = sweet_surface_held(fLock, fRefs, id);
+ 	if (s == NULL) {
+ 		return kIOReturnNotFound;
 diff --git a/osfmk/ipc/mach_msg.c b/osfmk/ipc/mach_msg.c
 index e624c6b..c970b84 100644
 --- a/osfmk/ipc/mach_msg.c
