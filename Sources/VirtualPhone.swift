@@ -268,6 +268,22 @@ struct VirtualPhone {
                 try disk.replace("\(materials)/\(name)", with: plain)
             }
         }
+        // The Home screen and the page to its left start without widgets. It takes minutes to draw them all, after each
+        // start, and the others wait for the weather. Apps from the second page take their places.
+        let springBoard = "System/Library/CoreServices/SpringBoard.app"
+        for name in try disk.list(springBoard) where name.hasPrefix("DefaultIconState") && name.hasSuffix(".plist") {
+            try disk.change("\(springBoard)/\(name)") {
+                guard var layout = try PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any],
+                      var pages = layout["iconLists"] as? [[Any]], pages.count > 1 else { return $0 }
+                pages[0].removeAll { ($0 as? [String: Any])?["iconLists"] == nil && $0 is [String: Any] }
+                let moving = min(max(24 - pages[0].count, 0), pages[1].count)
+                pages[0] += pages[1].prefix(moving)
+                pages[1].removeFirst(moving)
+                layout["iconLists"] = pages.filter { !$0.isEmpty }
+                layout["today"] = [Any]()
+                return try Self.plist(layout)
+            }
+        }
         // The lock screen's clock has such a matrix from code. This is Apple's own switch for its color alone.
         try disk.setPreferences(".GlobalPreferences", ["BSUIVibrancyEffectViewDisabled": true])
         try disk.setPreferences("com.apple.managedconfiguration.notbackedup", [
