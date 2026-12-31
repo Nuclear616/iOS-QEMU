@@ -97,7 +97,9 @@ It works like iOS 11, on the same kernel and machine (`prepare16` in `Sources/Vi
 - Parts of the system come in images of their own, the cryptexes, which the set-up puts into the same disk.
 - The libraries are in a shared cache of many files. `engine/ios64/ios16/changes.bin` has the places that change in them, with the page hashes made again on the phone: iOS 16 draws with Metal alone, so CoreAnimation gets its OpenGL ES part back, with the library of `engine/ios64/gl`.
 - That part has no code for the color matrices of text on blurred backgrounds, and leaves such text out. `Sources/PlainStyles.swift` turns them into plain colors.
+- Its wallpapers consist of HEIC pictures, which a phone decodes with a part of its chip that the emulated one doesn't have. The set-up turns them into PNGs (`PlainPictures`).
 - What needs Metal itself doesn't work, and there is no sound yet.
+- It asks more of the processor than any other version, so services without a use here are left out, and unless Settings → Performance is set to Quality, there are no widgets and fewer see-through backgrounds and animations. One thread of the emulator does all drawing, so that the other processors go on meanwhile (`0007-ios64-one-thread-draws.patch`).
 - Packages for “rootless” jailbreaks install, see [Cydia](#cydia).
 
 ## Files and apps
@@ -161,7 +163,7 @@ The **Build IPA with iOS QEMU Runtime** workflow compiles the two emulators and 
 - Ringtones and music are silent on these two, as the chip that decodes them is not emulated. The sounds of the system play.
 - iPhone OS 2.0.2 is missing on them. Nobody has published the keys of its files.
 - iPhones 5s that were set up before version 0.23 miss some of Apple's apps, like Weather and Maps, until they are set up again.
-- iOS 16 is slower than iOS 11, above all in the first minutes after a start. The wallpaper stays black for a minute or two if the Home button is pressed as soon as the lock screen appears. Wallet stays empty, as it waits for the chip of Apple Pay, and the apps of Apple's services need an Apple ID, with which signing in was not tried.
+- iOS 16 is slower than iOS 11, above all in the first minutes after a start. The wallpaper stays black for a minute or two if the Home button is pressed as soon as the lock screen appears. Wallet stays empty, as it waits for the chip of Apple Pay, Fitness shows a black page, and the apps of Apple's services need an Apple ID, with which signing in was not tried.
 - Maps closes on iOS 11 and 12, as it draws with Metal alone. With the network switched off in the Settings of iOS 12 or 16, the status bar still shows the symbol for Wi-Fi.
 - The first start of iOS 12 takes several minutes, with a bar below the Apple logo.
 - iPhone OS 1.1.4 sometimes stops at the Apple logo if the iPhone is busy at that moment. Starting it again helps.

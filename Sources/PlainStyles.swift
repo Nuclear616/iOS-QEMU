@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(ImageIO)
+import ImageIO
+#endif
 
 /// Styles of iOS 16's text and icons on blurred backgrounds that change the colors behind them, as plain colors.
 ///
@@ -61,5 +64,23 @@ enum PlainStyles {
         style["tinting"] = tinting
         style["filtering"] = nil
         return style
+    }
+}
+
+/// iOS's wallpapers are made of HEIC pictures. A phone decodes these with a part of its chip that the emulated one doesn't have,
+/// and shows the colors behind them only. So the set-up makes PNGs of them. They keep their names, iOS looks at what is inside.
+enum PlainPictures {
+    /// The test on a computer has its own.
+    nonisolated(unsafe) static var png: (Data) -> Data? = { picture in
+        #if canImport(ImageIO)
+        let result = NSMutableData()
+        guard let source = CGImageSourceCreateWithData(picture as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let destination = CGImageDestinationCreateWithData(result, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? result as Data : nil
+        #else
+        return nil
+        #endif
     }
 }

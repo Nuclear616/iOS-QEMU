@@ -62,12 +62,12 @@ Each version that you get is a device of its own, with its own apps, settings an
 
 1. Install the `.ipa` and keep its app extensions if your tool asks.
 2. Open **JIT** on the Home page and turn it on. It stays on until you close the app.
-3. Go to **iOS Versions**, choose one, and tap **Get**. The app downloads it from Apple and sets the device up.
+3. Go to **iOS Versions**, choose one, and tap **Get**. The app downloads it from Apple and sets the device up. If you close the app meanwhile, the download pauses, and continues when you ask for it; **Cancel** deletes it.
 4. Tap **Start**.
 
 ## Good to know
 
-- Newer versions need more from your iPhone. iPhone OS 1 to iOS 6 run best; iOS 7 to 10 are noticeably slower. iOS 11, 12 and 16 draw with your iPhone's graphics chip.
+- Newer versions need more from your iPhone. iPhone OS 1 to iOS 6 run best; iOS 7 to 10 are noticeably slower. iOS 11, 12 and 16 draw with your iPhone's graphics chip. iOS 16 is by far the heaviest and still slow; it has widgets and see-through backgrounds only with **Quality**.
 - Some things can't work: calls and messages, Siri, Touch ID, and signing in to the App Store on old versions.
 - The app contains no Apple software. It gets each version from Apple's servers, or from a file that you give it.
 - Most versions were tested on a computer, and only some on a real iPhone. If something is off, the list of [known limitations](docs/HOW-IT-WORKS.md#current-limitations) may explain it.

@@ -20,6 +20,21 @@ let phone = VirtualPhone.board(ProcessInfo.processInfo.environment["BOARD"] ?? "
 let inPlace = ProcessInfo.processInfo.environment["IN_PLACE"] != nil
 let sound = ProcessInfo.processInfo.environment["SOUND"].map(URL.init(fileURLWithPath:))
 let symbol = Cellular.Symbol(rawValue: ProcessInfo.processInfo.environment["SYMBOL"] ?? "") ?? .wiFi
+// A program that makes the PNG <to> of the HEIC <from>, as the app's ImageIO does
+if let program = ProcessInfo.processInfo.environment["HEIC"] {
+    PlainPictures.png = { picture in
+        let from = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".heic")
+        let to = from.appendingPathExtension("png")
+        defer { [from, to].forEach { try? FileManager.default.removeItem(at: $0) } }
+        guard (try? picture.write(to: from)) != nil else { return nil }
+        var arguments: [UnsafeMutablePointer<CChar>?] = [strdup(program), strdup(from.path), strdup(to.path), nil]
+        defer { arguments.forEach { free($0) } }
+        var child = pid_t(), status: Int32 = 0
+        guard posix_spawn(&child, program, nil, nil, &arguments, nil) == 0 else { return nil }
+        waitpid(child, &status, 0)
+        return try? Data(contentsOf: to)
+    }
+}
 let cydia = ProcessInfo.processInfo.environment["CYDIA"].map(URL.init(fileURLWithPath:))
 
 /// The picture in a PPM file as the engine has it for the app

@@ -277,6 +277,7 @@ struct VirtualPhone {
                 try disk.replace("\(materials)/\(name)", with: plain)
             }
         }
+        try usePlainPictures(on: disk)
         // The Home screen and the page to its left start without widgets. It takes minutes to draw them all, after each
         // start, and the others wait for the weather. Apps from the second page take their places.
         let springBoard = "System/Library/CoreServices/SpringBoard.app"
@@ -299,6 +300,20 @@ struct VirtualPhone {
             "LockdownActivationIndicatesCloudConfigurationAvailable": false
         ])
         try addNetwork(to: disk)
+    }
+
+    /// Each wallpaper has layers, and each of these a folder with its pictures.
+    private func usePlainPictures(on disk: SystemDisk) throws {
+        let collections = "Library/Wallpaper/Collections"
+        func folders(in folder: String) -> [String] { ((try? disk.list(folder)) ?? []).map { "\(folder)/\($0)" } }
+        for wallpaper in folders(in: collections).flatMap({ folders(in: $0 + "/Wallpapers") }) {
+            for layer in folders(in: wallpaper) where layer.hasSuffix(".ca") {
+                for picture in folders(in: layer + "/assets") where picture.lowercased().hasSuffix(".heic") {
+                    guard let png = try PlainPictures.png(disk.read(picture)) else { continue }
+                    try disk.replace(picture, with: png)
+                }
+            }
+        }
     }
 
     /// It joins the network of the engine on its own, like one that somebody chose in Settings.
