@@ -53,21 +53,22 @@ struct StartFiles {
         var bits: Int, barsBit: Int, nameBits: [Int], networkBit: Int
         /// Among the values. The name may have a second place, for when there is less room.
         var bars: Int, names: [Int], network: Int
-        /// The bars of Wi-Fi and their bit. iOS 12 shows the symbol for Wi-Fi only if the telephony names a SIM that carries
-        /// the data, and there is none.
+        /// The bars of Wi-Fi and their bit. From iOS 12 on, the symbol for Wi-Fi is only there if the telephony names a SIM
+        /// that carries the data, and there is none.
         var wiFiBars: (Int, bit: Int)?
 
         static let ios11 = StatusBarLayout(
             size: 0xaa8, values: 48, barsItem: 3, nameItem: 4, networkItem: 5,
             bits: 35, barsBit: 2, nameBits: [3, 7], networkBit: 10, bars: 168, names: [172, 272], network: 1608)
-        /// As +[UIStatusBar getData:forRequestedData:withOverrides:] of 12.5.8 and 16.7.16 reads it
+        /// As +[UIStatusBar getData:forRequestedData:withOverrides:] of 12.5.8 and 16.7.16 reads it. 16 has a field for Low Data Mode after the bars of Wi-Fi.
         static let ios12 = StatusBarLayout(
             size: 0xd58, values: 56, barsItem: 4, nameItem: 6, networkItem: 9,
             bits: 41, barsBit: 4, nameBits: [6], networkBit: 15, bars: 0x1b4, names: [0x1bc], network: 0x824,
             wiFiBars: (0x820, bit: 14))
         static let ios16 = StatusBarLayout(
             size: 0xf68, values: 64, barsItem: 4, nameItem: 6, networkItem: 9,
-            bits: 46, barsBit: 4, nameBits: [6, 11], networkBit: 15, bars: 0x1b8, names: [0x1c0, 0x288], network: 0x830)
+            bits: 46, barsBit: 4, nameBits: [6, 11], networkBit: 15, bars: 0x1b8, names: [0x1c0, 0x288], network: 0x830,
+            wiFiBars: (0x828, bit: 14))
     }
 
     /// What the status bar shows in place of what iOS finds out itself

@@ -160,7 +160,7 @@ The **Build IPA with iOS QEMU Runtime** workflow compiles the two emulators and 
 - iPhone OS 2.0.2 is missing on them. Nobody has published the keys of its files.
 - iPhones 5s that were set up before version 0.23 miss some of Apple's apps, like Weather and Maps, until they are set up again.
 - iOS 16 is slower than iOS 11, above all in the first minutes after a start. The wallpaper stays black for a minute or two if the Home button is pressed as soon as the lock screen appears. Wallet stays empty, as it waits for the chip of Apple Pay, and the apps of Apple's services need an Apple ID, with which signing in was not tried.
-- Maps closes on iOS 11 and 12, as it draws with Metal alone. With the network switched off in the Settings of iOS 12, its status bar still shows the symbol for Wi-Fi.
+- Maps closes on iOS 11 and 12, as it draws with Metal alone. With the network switched off in the Settings of iOS 12 or 16, the status bar still shows the symbol for Wi-Fi.
 - The first start of iOS 12 takes several minutes, with a bar below the Apple logo.
 - iPhone OS 1.1.4 sometimes stops at the Apple logo if the iPhone is busy at that moment. Starting it again helps.
 - Devices from before version 0.7 of the app have to be set up again for Cydia and the current certificates, and those with iOS 7 from before 0.23 or iOS 9 from before 0.10.1 for the packages of Cydia. The app adds Cydia's sources to those with iOS 7 by itself, but a package can't be installed there.
