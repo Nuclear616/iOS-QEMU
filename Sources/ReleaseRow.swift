@@ -46,8 +46,12 @@ struct ReleaseRow: View {
                     Image(decorative: picture, scale: 2).resizable().scaledToFit().frame(height: 220)
                         .clipShape(RoundedRectangle(cornerRadius: 6)).frame(maxWidth: .infinity)
                 }
-            } else if let message = library.message(for: release, store: fileStore) {
-                warning(message)
+            } else {
+                if let paused {
+                    ClassicProgress(value: paused.fraction)
+                    note(paused.text)
+                }
+                if let message = library.message(for: release, store: fileStore) { warning(message) }
             }
         }
         .classicRow()
@@ -56,6 +60,15 @@ struct ReleaseRow: View {
                 library.setUp(release, from: file, store: fileStore)
             }
         }
+    }
+
+    /// A download that the app was closed in, or that failed
+    private var paused: (fraction: Double, text: String)? {
+        guard let id = release.version.id, let bytes = library.paused[id], !library.has(release, store: fileStore) else { return nil }
+        let size = max(release.version.size ?? bytes, bytes)
+        let texts = [bytes, size].map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+        return (Double(bytes) / Double(max(size, 1)),
+                bytes == size ? "The download is complete. Continue to set it up." : "The download is paused at \(texts[0]) of \(texts[1]).")
     }
 
     private var details: String {
@@ -118,7 +131,14 @@ struct ReleaseRow: View {
         } else if release.isBuiltIn {
             button("Get", tint: .blue) { fileStore.downloadFiles() }.disabled(isBusy)
         } else if let setup = release.version.setup {
-            button(setup == .download ? "Get" : "Open…", tint: .blue) {
+            if paused != nil, let id = release.version.id {
+                Button { library.forgetDownload(of: id) } label: {
+                    Image(systemName: "trash.fill").font(.system(size: 16)).foregroundStyle(Color(white: 0.55))
+                        .frame(width: 34, height: 34).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("Delete the download of \(release.name)").disabled(isBusy)
+            }
+            button(setup != .download ? "Open…" : paused == nil ? "Get" : "Continue", tint: .blue) {
                 if setup == .download {
                     library.setUp(release, from: nil, store: fileStore)
                 } else {

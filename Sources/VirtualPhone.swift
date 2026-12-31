@@ -386,7 +386,7 @@ struct VirtualPhone {
             Dictionary(uniqueKeysWithValues: (assistants + ["SilentICDPUpgrade"]).map { ($0, false) }))
     }
 
-    fileprivate static func plist(_ value: Any, _ format: PropertyListSerialization.PropertyListFormat = .binary) throws -> Data {
+    static func plist(_ value: Any, _ format: PropertyListSerialization.PropertyListFormat = .binary) throws -> Data {
         try PropertyListSerialization.data(fromPropertyList: value, format: format, options: 0)
     }
 
@@ -598,7 +598,7 @@ private final class SystemDisk {
 }
 
 /// The list of all services that iOS starts. It is a property list in a library, which has a signature.
-private enum Services {
+enum Services {
     private typealias Failure = LightTouchDevices.Failure
 
     /// They need parts of a real phone, or servers of Apple, and would only be started again and again.
@@ -622,6 +622,25 @@ private enum Services {
         PerfPowerServicesExtended ReportMemoryException ap.adprivacyd ap.adservicesd coreidvd ndoagent parsec-fbf sidecar-relay \
         tvremoted
         """.split(separator: " ").map { "com.apple." + $0 })
+
+    /// More of them in iOS 16, and those that learn from what somebody does, which keep a slow phone busy.
+    private static let unusable16 = unusable.union("""
+        BluetoothUIService CarPlayApp PassbookUISceneService RemoteManagementAgent SensorKitALSHelper SyncAgent \
+        ThreadCommissionerService abm-helper accessibility.heard accessoryupdaterd activityawardsd announced anomalydetectiond \
+        applecamerad arkitd batteryintelligenced betaenrollmentd biometrickitd.pearl bluetoothuserd brook.brookcompaniond \
+        checkerboard checkerboardd cloudpaird companionauthd corerepaird corespeechd dietapplecamerad dietappleh13camerad \
+        dt.remotepairingdeviced facemetricsd factory.NFQRCoded fairplaydeviceidentityd financed fitcore fitcore.session \
+        fitnesscoachingd fusiond gpsd healthappd healthrecordsd heard icloud.searchpartyd idcredd inboxupdaterd \
+        intelligenceplatformd iomfb_fdr_loader ioupsd knowledgeconstructiond livetranscriptionui mediaanalysisd.service \
+        merchantd metrickitd mlmodelingd mlruntimed mobilerepaird momentsd nand.aspcarry nanoprefsyncd.2 naturallanguaged \
+        nearbyd nfrestore osanalytics.osanalyticshelper ospredictiond peakpowermanagerd perfdiagsselfenabled powerdatad \
+        proactiveeventtrackerd proximitycontrold relatived relevanced retimerd safetyalertsd schooltimed sensorkitd seserviced \
+        shazamd siriactionsd siriinferenced sirittsd softposreaderd speechmodeltrainingd sportsd spotlightknowledged \
+        storagedatad symptomsd-diag terminusd triald usbsmartcardreaderd watchpresenced wifianalyticsd wifip2pd
+        """.split(separator: " ").map { "com.apple." + $0 })
+
+    /// The file with which launchd leaves out services, for iOS 16. It counts for devices that were set up before, too.
+    static let disabled = (try? VirtualPhone.plist(Dictionary(uniqueKeysWithValues: unusable16.map { ($0, true) }), .xml)) ?? Data()
 
     /// The location service of iOS 12 waits for the registry of watches.
     private static let neededBy12 = Set(["com.apple.nanoregistryd", "com.apple.nanoregistrylaunchd"])

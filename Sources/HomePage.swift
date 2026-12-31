@@ -13,6 +13,7 @@ struct HomePage: View {
     private var releases: [Release] {
         Release.all.filter {
             library.has($0, store: fileStore) || library.progress(of: $0, store: fileStore) != nil
+                || $0.version.id.map { library.paused[$0] != nil } == true
         }
     }
 

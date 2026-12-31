@@ -41,6 +41,11 @@ struct StartFiles {
         addLink("/private/var/db/timezone/localtime", to: "/usr/share/zoneinfo/" + (newer[zone.identifier] ?? zone.identifier))
         add("/private/var/mobile/Library/SpringBoard/statusBarOverrides",
             Self.statusBar(cellular, symbol, system < 12 ? .ios11 : system < 16 ? .ios12 : .ios16), owner: 501)
+        if system >= 16 {
+            let folder = "/private/var/db/com.apple.xpc.launchd"
+            addFolder(folder)
+            add(folder + "/disabled.plist", Services.disabled, owner: 0)
+        }
     }
 
     /// Where the parts of UIKit's structure StatusBarOverrideData are. It has a byte for each symbol, bits for the values

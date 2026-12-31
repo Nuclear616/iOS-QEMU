@@ -50,30 +50,74 @@ enum FirmwareDownloadError: LocalizedError {
     }
 }
 
-/// Downloads a file and reports how much of it has arrived.
-final class FileDownload: NSObject, URLSessionDownloadDelegate {
+/// Downloads a file and reports how much of it has arrived. What has is in a file next to the destination, so that the
+/// next try continues from there: after the connection was lost, and also after the app was closed.
+final class FileDownload: NSObject, URLSessionDataDelegate {
+    /// What of a download has arrived so far
+    static func part(of destination: URL) -> URL { destination.appendingPathExtension("part") }
+    /// Which version of the server's file that is
+    private static func mark(of destination: URL) -> URL { destination.appendingPathExtension("mark") }
+
+    static func size(of file: URL) -> Int64 {
+        ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
+    }
+
     private let destination: URL
     private let progress: (Int64) -> Void
     private var continuation: CheckedContinuation<Void, Error>?
+    private var file: FileHandle?
+    private var received: Int64
+    private var lastReport = Date.distantPast
     private var fileError: Error?
 
     private init(to destination: URL, progress: @escaping (Int64) -> Void) {
         self.destination = destination
         self.progress = progress
+        received = Self.size(of: Self.part(of: destination))
     }
 
-    static func run(_ url: URL, to destination: URL, progress: @escaping (Int64) -> Void) async throws {
+    /// - Parameter waiting: is called when the connection was lost, before it tries again.
+    static func run(_ url: URL, to destination: URL, waiting: () -> Void = {}, progress: @escaping (Int64) -> Void) async throws {
+        var failures = 0
+        while true {
+            let before = size(of: part(of: destination))
+            do {
+                try await FileDownload(to: destination, progress: progress).run(url)
+                break
+            } catch let error as URLError where error.code != .cancelled && !Task.isCancelled {
+                // iOS ends the connection when the app is in the background for a while. That is no reason to give up.
+                failures = size(of: part(of: destination)) > before ? 1 : failures + 1
+                guard failures <= 5 else { throw error }
+                waiting()
+                try await Task.sleep(nanoseconds: UInt64(failures) * 2_000_000_000)
+            }
+        }
+        try FileManager.default.moveItem(at: part(of: destination), to: destination)
+        try? FileManager.default.removeItem(at: mark(of: destination))
+    }
+
+    private func run(_ url: URL) async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.waitsForConnectivity = true
         configuration.timeoutIntervalForRequest = 60
-        let download = FileDownload(to: destination, progress: progress)
-        let session = URLSession(configuration: configuration, delegate: download, delegateQueue: nil)
+        var request = URLRequest(url: url)
+        // A compressed answer would have other positions.
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        if received > 0 {
+            if let mark = try? String(contentsOf: Self.mark(of: destination), encoding: .utf8) {
+                request.setValue("bytes=\(received)-", forHTTPHeaderField: "Range")
+                request.setValue(mark, forHTTPHeaderField: "If-Range")
+            } else {
+                received = 0
+            }
+        }
+        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
         // The session keeps its delegate until then.
         defer { session.finishTasksAndInvalidate() }
-        let task = session.downloadTask(with: url)
+        let task = session.dataTask(with: request)
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                download.continuation = continuation
+                self.continuation = continuation
                 task.resume()
             }
         } onCancel: {
@@ -81,25 +125,56 @@ final class FileDownload: NSObject, URLSessionDownloadDelegate {
         }
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
-                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        progress(totalBytesWritten)
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        // The file is gone once this returns.
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         do {
-            if let code = (downloadTask.response as? HTTPURLResponse)?.statusCode, code != 200 {
+            let answer = response as? HTTPURLResponse, code = answer?.statusCode ?? 200
+            let part = Self.part(of: destination), manager = FileManager.default
+            switch code {
+            case 200:
+                // From the beginning, also if the file has changed, or the server can't do anything else.
+                received = 0
+                try? manager.removeItem(at: Self.mark(of: destination))
+                guard manager.createFile(atPath: part.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+                // An ETag that starts with W/ says too little to continue with.
+                if let mark = answer?.value(forHTTPHeaderField: "ETag").flatMap({ $0.hasPrefix("W/") ? nil : $0 })
+                    ?? answer?.value(forHTTPHeaderField: "Last-Modified") {
+                    try mark.write(to: Self.mark(of: destination), atomically: true, encoding: .utf8)
+                }
+            case 206 where answer?.value(forHTTPHeaderField: "Content-Range")?.hasPrefix("bytes \(received)-") == true:
+                break
+            default:
+                // 416: there is nothing after what is here already. Its checksum tells whether that is the file.
+                if code == 416, received > 0 { return completionHandler(.cancel) }
                 throw FirmwareDownloadError.server(code)
             }
-            try FileManager.default.moveItem(at: location, to: destination)
+            file = try FileHandle(forWritingTo: part)
+            try file?.seekToEnd()
+            completionHandler(.allow)
         } catch {
             fileError = error
+            completionHandler(.cancel)
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard fileError == nil else { return }
+        do {
+            try file?.write(contentsOf: data)
+            received += Int64(data.count)
+            guard Date().timeIntervalSince(lastReport) >= 0.1 else { return }
+            lastReport = Date()
+            progress(received)
+        } catch {
+            fileError = error
+            dataTask.cancel()
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error = error ?? fileError {
+        try? file?.close()
+        let hasAll = (task.response as? HTTPURLResponse)?.statusCode == 416 && fileError == nil
+        if let error = fileError ?? (hasAll ? nil : error) {
             continuation?.resume(throwing: error)
         } else {
             continuation?.resume()

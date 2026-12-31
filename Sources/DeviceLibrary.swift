@@ -22,6 +22,8 @@ final class DeviceLibrary: ObservableObject {
     @Published private(set) var job: Job?
     /// How the last thing that was done to a device ended
     @Published private(set) var message: (id: String, text: String)?
+    /// How much of the firmware is here, for the ones whose download was interrupted
+    @Published private(set) var paused: [String: Int64] = [:]
     private var task: Task<Void, Never>?
     /// What repair() has been tried with, also if it couldn't write that down
     private var repaired: Set<String> = []
@@ -62,6 +64,8 @@ final class DeviceLibrary: ObservableObject {
               let id = note["id"], let step = note["step"], let percent = note["percent"], let memory = note["memory"]
         else { return }
         UserDefaults.standard.removeObject(forKey: Self.unfinishedKey)
+        // The row says that this is paused.
+        guard ![Self.downloading, Self.waiting].contains(step) || paused[id] == nil else { return }
         message = (id, "The app closed before this was ready. It was at “\(step)” (\(percent)%), and used \(memory) memory.")
     }
 
@@ -109,6 +113,7 @@ final class DeviceLibrary: ObservableObject {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: Self.folder.path)) ?? []
         installed = Set(names.filter { Self.hasDevice($0) })
         jailbroken = installed.filter { LightTouchDevices.isJailbroken(base: Self.folder(of: $0).appendingPathComponent("base")) }
+        paused = Self.pausedDownloads()
     }
 
     // MARK: Setting up
@@ -154,6 +159,14 @@ final class DeviceLibrary: ObservableObject {
         task?.cancel()
     }
 
+    /// Deletes what is here of an interrupted download.
+    func forgetDownload(of id: String) {
+        guard job?.id != id else { return }
+        try? Self.keepDownloads(of: [], for: id)
+        if message?.id == id { message = nil }
+        reload()
+    }
+
     private func report(_ id: String, _ step: String, _ fraction: Double) {
         // These arrive in no particular order. The end of a step and the start of the next one may differ by a rounding error.
         guard let job, job.id == id, fraction >= job.fraction - 1e-9 else { return }
@@ -171,20 +184,23 @@ final class DeviceLibrary: ObservableObject {
         job = nil
         UserDefaults.standard.removeObject(forKey: Self.unfinishedKey)
         UIApplication.shared.isIdleTimerDisabled = false
-        reload()
+        defer { reload() }
         switch result {
         case .success:
             message = (id, "Ready to start.")
         case let .failure(error):
             if error is CancellationError || (error as? URLError)?.code == .cancelled {
-                try? LightTouchDevices.remove(Self.downloadFolder)
+                try? Self.keepDownloads(of: [], for: id)
                 message = nil
             } else {
-                let keepsDownload = FileManager.default.fileExists(atPath: Self.download(of: id).path)
+                let download = Self.download(of: id)
+                let keepsAll = FileManager.default.fileExists(atPath: download.path)
+                let keepsPart = FileManager.default.fileExists(atPath: FileDownload.part(of: download).path)
                 var text = Self.describe(error)
-                if keepsDownload {
+                if keepsAll || keepsPart {
                     // The converter's messages come without a period.
-                    text += (text.hasSuffix(".") ? "" : ".") + " The next try does not need to download it again."
+                    text += (text.hasSuffix(".") ? "" : ".")
+                        + (keepsAll ? " The next try does not need to download it again." : " The download can continue from here.")
                 }
                 message = (id, text)
             }
@@ -218,13 +234,13 @@ final class DeviceLibrary: ObservableObject {
         defer { try? LightTouchDevices.remove(workFolder) }
         try excludeFromBackup(folder)
         if let phone = VirtualPhone.board(entry.board, version: entry.version) {
-            try keepDownloads(of: file == nil ? [entry.id] : [])
-            try checkFreeSpace(for: entry, downloads: file == nil && !manager.fileExists(atPath: download(of: entry.id).path))
+            try keepDownloads(of: file == nil ? [entry.id] : [], for: entry.id)
+            try checkFreeSpace(for: entry, downloads: file == nil)
             return try await setUpVirtualPhone(phone, entry, from: file, installsCydia: installsCydia, report: report, show: show)
         }
         let siblingID = LightTouchDevices.siblingID(of: entry)
-        try keepDownloads(of: [file == nil ? entry.id : nil, siblingID].compactMap { $0 })
-        try checkFreeSpace(for: entry, downloads: file == nil && !manager.fileExists(atPath: download(of: entry.id).path))
+        try keepDownloads(of: [file == nil ? entry.id : nil, siblingID].compactMap { $0 }, for: entry.id)
+        try checkFreeSpace(for: entry, downloads: file == nil)
 
         // The download takes about as long as the rest.
         let share = 0.5
@@ -260,7 +276,7 @@ final class DeviceLibrary: ObservableObject {
             try? LightTouchDevices.remove(destination)
             throw error
         }
-        try? LightTouchDevices.remove(downloadFolder)
+        try? keepDownloads(of: [], for: entry.id)
     }
 
     /// A 64-bit iPhone needs nothing but Apple's firmware file and what the app has with it.
@@ -286,7 +302,7 @@ final class DeviceLibrary: ObservableObject {
             try? LightTouchDevices.remove(destination)
             throw error
         }
-        try? LightTouchDevices.remove(downloadFolder)
+        try? keepDownloads(of: [], for: entry.id)
     }
 
     nonisolated private static func parts(of phone: VirtualPhone, installsCydia: Bool = false) throws -> VirtualPhone.Parts {
@@ -330,14 +346,34 @@ final class DeviceLibrary: ObservableObject {
         return (exited, follower.sawInterface)
     }
 
-    /// Deletes what was downloaded for anything else.
-    nonisolated private static func keepDownloads(of ids: [String]) throws {
+    /// Which firmware files each version needs that is being set up, or whose download was interrupted
+    nonisolated private static let downloadsKey = "downloads"
+    nonisolated private static let downloading = "Downloading the firmware"
+    nonisolated private static let waiting = "Waiting for the internet, the download continues from here"
+
+    /// Keeps the files that a version needs, and those of others whose download was interrupted. Deletes the rest.
+    nonisolated private static func keepDownloads(of ids: [String], for id: String) throws {
         let manager = FileManager.default
+        var needed = UserDefaults.standard.dictionary(forKey: downloadsKey) as? [String: [String]] ?? [:]
+        needed[id] = ids.isEmpty ? nil : ids
+        UserDefaults.standard.set(needed, forKey: downloadsKey)
         try manager.createDirectory(at: downloadFolder, withIntermediateDirectories: true)
-        let wanted = Set(ids.map { download(of: $0).lastPathComponent })
-        for name in try manager.contentsOfDirectory(atPath: downloadFolder.path) where !wanted.contains(name) {
+        let wanted = needed.values.joined().map { download(of: $0).lastPathComponent }
+        for name in try manager.contentsOfDirectory(atPath: downloadFolder.path)
+        where !wanted.contains(where: { name == $0 || name.hasPrefix($0 + ".") }) {
             try manager.removeItem(at: downloadFolder.appendingPathComponent(name))
         }
+    }
+
+    nonisolated private static func pausedDownloads() -> [String: Int64] {
+        let needed = UserDefaults.standard.dictionary(forKey: downloadsKey) as? [String: [String]] ?? [:]
+        return Dictionary(uniqueKeysWithValues: needed.filter { $0.value.contains($0.key) }.keys.map { ($0, downloaded(of: $0)) })
+            .filter { $0.value > 0 }
+    }
+
+    /// How much of a firmware file is here
+    nonisolated private static func downloaded(of id: String) -> Int64 {
+        max(FileDownload.size(of: download(of: id)), FileDownload.size(of: FileDownload.part(of: download(of: id))))
     }
 
     nonisolated private static func excludeFromBackup(_ folder: URL) throws {
@@ -348,7 +384,7 @@ final class DeviceLibrary: ObservableObject {
     }
 
     nonisolated private static func checkFreeSpace(for entry: FirmwareEntry, downloads: Bool) throws {
-        let needed = entry.estimates.peakBytes + (downloads ? entry.source.bytes ?? 0 : 0)
+        let needed = entry.estimates.peakBytes + (downloads ? max(0, (entry.source.bytes ?? 0) - downloaded(of: entry.id)) : 0)
         let free = try folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             .volumeAvailableCapacityForImportantUsage ?? .max
         guard free >= needed else {
@@ -375,8 +411,11 @@ final class DeviceLibrary: ObservableObject {
         } else {
             guard let url = entry.source.url else { throw LightTouchDevices.Failure("Nobody offers this firmware.") }
             let size = max(entry.source.bytes ?? 0, 1)
+            let fraction = { @Sendable (bytes: Int64) in 0.95 * min(1, Double(bytes) / Double(size)) }
             try await FileDownload.run(url, to: copy) {
-                progress("Downloading the firmware", 0.95 * min(1, Double($0) / Double(size)))
+                progress(waiting, fraction(downloaded(of: entry.id)))
+            } progress: {
+                progress(downloading, fraction($0))
             }
         }
         progress("Checking the firmware", 0.95)
@@ -681,7 +720,7 @@ final class DeviceLibrary: ObservableObject {
 
     func delete(_ id: String) {
         remove(Self.folder(of: id), of: id, done: "Deleted.")
-        if task == nil { try? LightTouchDevices.remove(Self.downloadFolder) }
+        if task == nil { try? Self.keepDownloads(of: [], for: id) }
         reload()
     }
 
