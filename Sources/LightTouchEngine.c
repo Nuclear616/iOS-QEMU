@@ -88,6 +88,9 @@ static _Atomic(engine_functions *) current_engine = &engines[ENGINE_32];
 #define engine (*atomic_load_explicit(&current_engine, memory_order_relaxed))
 
 static atomic_int engine_state = QEMU_IOS_STATE_IDLE;
+/* The engine returns this when the device restarts: 0020-ios-app-tell-when-the-device-wants-to-start-again.patch */
+enum { WANTS_RESTART = 75 };
+static atomic_bool wants_restart;
 static int engine_argc;
 static char **engine_argv;
 /* Only the thread that reads the sound uses it. */
@@ -132,6 +135,10 @@ bool lighttouch_prepare_authority(const char *path) {
     return lighttouch_load(NULL, 0) && engines[ENGINE_32].prepare_authority(path);
 }
 
+bool lighttouch_wants_restart(void) {
+    return atomic_load(&wants_restart);
+}
+
 int lighttouch_state(void) {
     return atomic_load(&engine_state);
 }
@@ -150,7 +157,7 @@ static void *engine_thread(void *unused) {
     pthread_setname_np("Light Touch main loop");
     engine.attach(frame_is_ready, NULL);
     atomic_store(&engine_state, QEMU_IOS_STATE_RUNNING);
-    engine.main(engine_argc, engine_argv);
+    atomic_store(&wants_restart, engine.main(engine_argc, engine_argv) == WANTS_RESTART);
     engine_return_code_memory();
     atomic_store(&engine_state, QEMU_IOS_STATE_FINISHED);
     return NULL;

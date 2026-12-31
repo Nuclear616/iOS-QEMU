@@ -86,6 +86,10 @@ typedef size_t (*i64_decompose)(const char *name, uint16_t *out, size_t max);
 bool i64_write(i64_disk *disk, const char *output, uint64_t size, i64_decompose decompose, i64_progress progress,
                void *context, i64_result *result);
 
+// Makes the volume in the file larger, unless it is already, and keeps everything on it. No device may use it. On failure, it is
+// as it was. That includes one whose journal still has changes for it.
+bool i64_grow(const char *path, uint64_t size, char *error, size_t error_size);
+
 // What the kernel needs in memory at its start. `kernel` is the app's packed kernel (mkpayload.py's format), `tree`
 // the app's device tree, and `apple_tree` the firmware's DeviceTree file: its description of the product goes into the
 // app's tree. `files` is what the kernel shall write into the volume before iOS starts, as 0218-files-from-the-start.patch

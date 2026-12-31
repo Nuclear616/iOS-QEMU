@@ -19,11 +19,11 @@ struct VirtualPhone {
     let diskSize: UInt64
 
     static let all = [
-        VirtualPhone(board: "n51ap", name: "iPhone 5s", system: 11, width: 640, height: 1136, memory: 2 << 30, diskSize: 8 << 30),
-        VirtualPhone(board: "n51ap", name: "iPhone 5s", system: 12, width: 640, height: 1136, memory: 2 << 30, diskSize: 8 << 30),
-        VirtualPhone(board: "n69ap", name: "iPhone SE", system: 13, width: 640, height: 1136, memory: 2 << 30, diskSize: 16 << 30),
-        VirtualPhone(board: "n69ap", name: "iPhone SE", system: 14, width: 640, height: 1136, memory: 2 << 30, diskSize: 16 << 30),
-        VirtualPhone(board: "d201ap", name: "iPhone 8", system: 16, width: 750, height: 1334, memory: 3 << 30, diskSize: 32 << 30)
+        VirtualPhone(board: "n51ap", name: "iPhone 5s", system: 11, width: 640, height: 1136, memory: 2 << 30, diskSize: 64 << 30),
+        VirtualPhone(board: "n51ap", name: "iPhone 5s", system: 12, width: 640, height: 1136, memory: 2 << 30, diskSize: 64 << 30),
+        VirtualPhone(board: "n69ap", name: "iPhone SE", system: 13, width: 640, height: 1136, memory: 2 << 30, diskSize: 64 << 30),
+        VirtualPhone(board: "n69ap", name: "iPhone SE", system: 14, width: 640, height: 1136, memory: 2 << 30, diskSize: 64 << 30),
+        VirtualPhone(board: "d201ap", name: "iPhone 8", system: 16, width: 750, height: 1334, memory: 3 << 30, diskSize: 64 << 30)
     ]
     /// The one for a version like 11.4.1
     static func board(_ board: String, version: String) -> VirtualPhone? {
@@ -210,7 +210,9 @@ struct VirtualPhone {
             try disk.remove("System/Library/DataClassMigrators/SystemAppMigrator.migrator")
         }
         try installApps(on: disk)
-        try disk.replace("private/etc/fstab", with: Data("/dev/vblkroot0 / hfs rw 0 1\n".utf8))
+        if system < 14 { // The later ones have none.
+            try disk.replace("private/etc/fstab", with: Data("/dev/vblkroot0 / hfs rw 0 1\n".utf8))
+        }
         try disk.changeCache("System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64", changes)
         if system < 13 {
             try disk.change("System/Library/Caches/com.apple.xpcd/xpcd_cache.dylib") {
@@ -227,6 +229,9 @@ struct VirtualPhone {
                     try disk.put(Services.StartOfSileo.program, Data("#!/usr/bin/sh\nexec /usr/bin/sh /usr/libexec/ios-qemu-start\n".utf8), mode: 0o755)
                 }
             } else {
+                // iOS mounts folders of the volumes that a real device starts from and has its factory's data on. It stops without them.
+                try disk.makeFolder("private/preboot/\(Self.bootHash)/usr/standalone/firmware")
+                try disk.makeFolder("private/var/hardware/FactoryData/System/Library/Caches/com.apple.factorydata")
                 try changeServices(on: disk, jailbreak: hasSileo ? "" : nil)
             }
             // These are for a chip that keeps keys, and end whenever they start.
@@ -243,6 +248,8 @@ struct VirtualPhone {
         try addNetwork(to: disk)
     }
 
+    /// As in the device tree that make-tree.py makes, at chosen/boot-manifest-hash
+    private static let bootHash = "5CBE36011D7D831515CDF1122A93FFCAD48B05E9194388AD12E9752A1AE4A5A0B934008B37985301041D7E086FFF5205"
     private static let asksForTrust: [UInt32] = [0x5000AD80, 0xD503201F, 0x940003AD] // adr x0, "AppleMobile…"; nop; bl _IOServiceMatching
     private static let goesOn: [UInt32] = [0xF9000BFA, 0xD000003B, 0x14000062] // str x26, [sp, #0x10]; adrp x27; b to the end of the question
 
@@ -445,6 +452,10 @@ struct VirtualPhone {
                 try manager.moveItem(at: copy, to: own)
             }
             disk = own
+        }
+        // Earlier versions of the app made smaller ones. The device uses one that can't grow as it is.
+        if !i64_grow(disk.path, diskSize, nil, 0), (try? HFSPlusJournal.replay(disk)) != nil {
+            _ = i64_grow(disk.path, diskSize, nil, 0)
         }
         let image = work.appendingPathComponent(File.image), start = work.appendingPathComponent(File.start)
         try manager.createDirectory(at: work, withIntermediateDirectories: true)

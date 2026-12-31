@@ -60,6 +60,8 @@ int lighttouch_start(bool is_64_bit, int argc, const char *const *argv, const ch
                      char *error_message, size_t error_capacity);
 /* A qemu_ios_engine_state */
 int lighttouch_state(void);
+/* Once it has finished: whether the device wanted to start again. */
+bool lighttouch_wants_restart(void);
 void lighttouch_request_stop(void);
 /* Asks the device to turn itself off. The engine finishes once it has. */
 void lighttouch_request_powerdown(void);

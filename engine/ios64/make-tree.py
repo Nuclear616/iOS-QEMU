@@ -55,6 +55,8 @@ def main(board, output):
     if board == "n51ap":
         put(chosen, "crypto-hash-method", text("sha1"))
     if board == "n69ap":
+        # CoreVideo of iOS 14 ends without this name of the chip, which Apple's boot loader fills in.
+        put(root, "platform-name", b"s8003".ljust(32, b"\0"))
         # iOS 13 mounts the volumes that the tree names, and stops without a list. There is only the one that it started from.
         add(root, "filesystems")
         add(find("filesystems"), "fstab", ("max_fs_entries", number(0)), ("os_env_type", number(0)))

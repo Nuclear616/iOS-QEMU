@@ -1,0 +1,61 @@
+From: iOS QEMU
+Subject: [PATCH] ios app: tell when the device wants to start again
+
+"Reboot Device" in Sileo and Cydia ended the emulator, as the 64-bit devices and those that get their packages before they start
+are started with -no-reboot. The app can start them again, once it knows that they want that.
+---
+
+--- a/contrib/ios-app/qemu-ios-entry.c
++++ b/contrib/ios-app/qemu-ios-entry.c
+@@ -17,6 +17,7 @@
+ #include "system/ramblock.h"
+ #include "system/ramlist.h"
+ #include "system/replay.h"
++#include "system/runstate.h"
+ #include "system/system.h"
+ 
+ #include "qemu-ios-ui.h"
+@@ -40,8 +41,17 @@
+     return 0;
+ }
+ 
++/* The device wants to start again. With -no-reboot, that ends the emulator, and the app can start it anew. */
++static bool wants_restart;
++
++static void note_end(Notifier *notifier, void *cause)
++{
++    wants_restart = *(ShutdownCause *)cause == SHUTDOWN_CAUSE_GUEST_RESET;
++}
++
+ int qemu_ios_main(int argc, char **argv)
+ {
++    static Notifier ending = { .notify = note_end };
+     int status;
+ 
+     /* Embedded Light Touch apps advertise the virtual access point as "Light Touch"
+@@ -49,6 +59,7 @@
+     g_setenv("IT_WIFI_SSID", "Light Touch", FALSE);
+ 
+     qemu_init(argc, argv);
++    qemu_register_shutdown_notifier(&ending);
+ 
+     /*
+      * Resume automatically when restoring a snapshot.
+@@ -85,5 +96,5 @@
+     bql_unlock();
+     replay_mutex_unlock();
+ 
+-    return status;
++    return wants_restart ? QEMU_IOS_WANTS_RESTART : status;
+ }
+--- a/contrib/ios-app/qemu-ios-ui.h
++++ b/contrib/ios-app/qemu-ios-ui.h
+@@ -30,6 +30,8 @@
+  * be started twice in one process, so call it once per app launch.
+  */
+ int qemu_ios_main(int argc, char **argv);
++/* What it returns when the device wanted to start again, and -no-reboot ended the emulator instead. */
++enum { QEMU_IOS_WANTS_RESTART = 75 };
+ 
+ /*
+  * What an app needs to know about a machine BEFORE it boots it: the board it

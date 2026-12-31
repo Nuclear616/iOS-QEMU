@@ -565,7 +565,7 @@ final class DeviceLibrary: ObservableObject {
         do {
             try Self.check(board: board)
             guard store.jitAvailable else { throw LightTouchDevices.Failure(store.jitDescription) }
-            if let phone = VirtualPhone.board(board, version: version) { return try startVirtualPhone(phone, id, store: store) }
+            if let phone = VirtualPhone.board(board, version: version) { return try startVirtualPhone(phone, id, version: version, store: store) }
             let machines = try Self.machines()
             LightTouchDevices.use(machines)
             guard let machine = machines.first(where: { $0.board == board }) else {
@@ -611,8 +611,8 @@ final class DeviceLibrary: ObservableObject {
             // Cydia offers to restart the device, which ends here with one that gets its packages before it starts.
             store.show(engine) { [weak self, weak store, weak engine] byUser in
                 if engine?.wasCut == false { try? FileManager.default.removeItem(at: running) }
-                guard !byUser, let self, let store,
-                      LightTouchDevices.hasWaitingPackages(base: base, serial: Self.console(of: id)) else { return }
+                guard !byUser, let self, let store, lighttouch_wants_restart()
+                        || LightTouchDevices.hasWaitingPackages(base: base, serial: Self.console(of: id)) else { return }
                 start(id, board: board, version: version, store: store)
             }
         } catch {
@@ -620,7 +620,7 @@ final class DeviceLibrary: ObservableObject {
         }
     }
 
-    private func startVirtualPhone(_ phone: VirtualPhone, _ id: String, store: QEMUFileStore) throws {
+    private func startVirtualPhone(_ phone: VirtualPhone, _ id: String, version: String, store: QEMUFileStore) throws {
         let folder = Self.folder(of: id)
         // Unlike the others, it has nothing to look at in there. The start files are as large as the kernel.
         try LightTouchDevices.remove(Self.workFolder)
@@ -636,7 +636,12 @@ final class DeviceLibrary: ObservableObject {
         let engine = LightTouchGuestEngine(panelSize: phone.screen, turnsOffWithin: 25)
         engine.startParts()
         PhoneStart.follow(phone)
-        store.show(engine)
+        // Sileo and Cydia offer to restart the device. One that wants that right after its start has a problem, and would go on so.
+        let started = Date()
+        store.show(engine) { [weak self, weak store] byUser in
+            guard !byUser, let self, let store, lighttouch_wants_restart(), started.timeIntervalSinceNow < -60 else { return }
+            start(id, board: phone.board, version: version, store: store)
+        }
     }
 
     /// Finishes what Cydia was asked for on iOS 7 to 9, then starts the device.
