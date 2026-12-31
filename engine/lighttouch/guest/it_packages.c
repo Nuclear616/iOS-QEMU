@@ -1,9 +1,10 @@
-/* Finishes what Cydia was asked for on iOS 9, whose system volume can only be read while it runs.
+/* Finishes what Cydia was asked for on iOS 7 to 9, whose system volume can only be read while it runs.
  *
  * This is the restore program of a restore RAM disk (A6Packages in the converter). As a restore does, it mounts the
  * system volume for writing. Then it lets the script there run dpkg on the requests that wait on the data volume, and
  * turns the device off. */
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -31,8 +32,8 @@ static void halt(const char *result, int code)
         sleep(60);
 }
 
-/* What the program returned, or -1 */
-static int run(char *const arguments[], const char *root)
+/* What the program returned, or -1. One that still runs after the seconds, if that isn't 0, stays in *running. */
+static int run_for(unsigned seconds, char *const arguments[], const char *root, pid_t *running)
 {
     static char *const environment[] = {
         "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/var/root", "USER=root", "TMPDIR=/tmp", "TERM=dumb",
@@ -45,11 +46,26 @@ static int run(char *const arguments[], const char *root)
         printf("PACKAGES cannot run %s errno=%d\n", arguments[0], errno);
         _exit(127);
     }
-    if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) {
+    for (unsigned i = 0; pid > 0 && seconds; i++) {
+        pid_t ended = waitpid(pid, &status, WNOHANG);
+        if (!ended && i / 10 == seconds) {
+            *running = pid;
+            return 0;
+        }
+        if (ended)
+            break;
+        usleep(100000);
+    }
+    if (pid < 0 || (!seconds && waitpid(pid, &status, 0) != pid) || !WIFEXITED(status)) {
         printf("PACKAGES %s ended with %x\n", arguments[0], status);
         return -1;
     }
     return WEXITSTATUS(status);
+}
+
+static int run(char *const arguments[], const char *root)
+{
+    return run_for(0, arguments, root, 0);
 }
 
 int main(void)
@@ -76,9 +92,10 @@ int main(void)
         halt("FAILED: data volume", result);
 
     /* iOS runs this as it starts, too: without its keys, the files on the data volume can't be read. It looks for them
-     * in /private/var/keybags, which the converter links to those of the data volume. */
+     * in /private/var/keybags, which the converter links to those of the data volume. In iOS 7 it doesn't end then. */
     char *const keys[] = {SYSTEM "/usr/libexec/keybagd", "--init", 0};
-    result = run(keys, 0);
+    pid_t keybagd = 0;
+    result = run_for(10, keys, 0, &keybagd);
     if (result)
         printf("PACKAGES keys: %d\n", result);
 
@@ -89,6 +106,10 @@ int main(void)
     result = run(install, SYSTEM);
     for (i = 0; i < count; i++)
         unmount(devices[i], 0);
+    if (keybagd) {
+        kill(keybagd, SIGKILL);
+        waitpid(keybagd, 0, 0);
+    }
     sync();
     errno = 0;
     if (unmount(DATA, 0) || unmount(SYSTEM, 0))
