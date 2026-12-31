@@ -190,6 +190,13 @@ jobs:
           path: build/ipod-engine
           key: ${{ steps.engine.outputs.cache-primary-key }}
 
+      # They only change with the script, and their servers needn't be asked each time.
+      - name: Keep the packages for Sileo
+        uses: actions/cache@v4
+        with:
+          path: build/sileo-packages
+          key: sileo-packages-${{ hashFiles('guest/make-sileo.py') }}
+
       # What the app adds to the guest, and the current root certificates of Mozilla.
       - name: Prepare the files for the guest
         run: |

@@ -16,7 +16,6 @@ import os
 import subprocess
 import sys
 import tarfile
-import urllib.request
 
 BASE = ("https://apt.procurs.us/bootstraps/1900/bootstrap-iphoneos-arm64.tar.zst",
         "8354c3aa1ecdad8ebc47d9a76dfca6f830a2b757278068bd33b98bf1d638a9cb")
@@ -47,10 +46,7 @@ exit 0
 def fetch(directory, url, digest):
     path = os.path.join(directory, os.path.basename(url))
     if not os.path.exists(path):
-        with urllib.request.urlopen(url, timeout=120) as response:
-            data = response.read()
-        with open(path, "wb") as file:
-            file.write(data)
+        subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3", "--output", path, url], check=True)
     with open(path, "rb") as file:
         data = file.read()
     if hashlib.sha256(data).hexdigest() != digest:
