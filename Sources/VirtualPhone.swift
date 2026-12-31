@@ -590,7 +590,9 @@ private enum Services {
         pluginkit.pkreporter powerlogHelperd racoon resourcegrabberd reversetemplated revisiond rtcreportingd \
         screensharingserver seld signpost.signpost_reporter siriknowledged softwareupdateservicesd sosd spindump \
         streaming_zip_conduit subridged suggestd sysdiagnose sysdiagnose_helper systemstats.microstackshot_periodic tailspind \
-        usb.networking.addNetworkInterface voiced voicemail.vmd wcd wifi.hostapd wifi.wapic wifiFirmwareLoader
+        usb.networking.addNetworkInterface voiced voicemail.vmd wcd wifi.hostapd wifi.wapic wifiFirmwareLoader \
+        PerfPowerServicesExtended ReportMemoryException ap.adprivacyd ap.adservicesd coreidvd ndoagent parsec-fbf sidecar-relay \
+        tvremoted
         """.split(separator: " ").map { "com.apple." + $0 })
 
     static func withoutUnusable(_ library: Data) throws -> Data {

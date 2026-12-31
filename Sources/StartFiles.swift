@@ -40,7 +40,7 @@ struct StartFiles {
         ]
         addLink("/private/var/db/timezone/localtime", to: "/usr/share/zoneinfo/" + (newer[zone.identifier] ?? zone.identifier))
         add("/private/var/mobile/Library/SpringBoard/statusBarOverrides",
-            cellular.isOn ? Self.statusBar(cellular, symbol, system < 16 ? .ios11 : .ios16) : Data(), owner: 501)
+            cellular.isOn ? Self.statusBar(cellular, symbol, system < 12 ? .ios11 : system < 16 ? .ios12 : .ios16) : Data(), owner: 501)
     }
 
     /// Where the parts of UIKit's structure StatusBarOverrideData are. It has a byte for each symbol, bits for the values
@@ -57,7 +57,10 @@ struct StartFiles {
         static let ios11 = StatusBarLayout(
             size: 0xaa8, values: 48, barsItem: 3, nameItem: 4, networkItem: 5,
             bits: 35, barsBit: 2, nameBits: [3, 7], networkBit: 10, bars: 168, names: [172, 272], network: 1608)
-        /// As +[UIStatusBar getData:forRequestedData:withOverrides:] of 16.7.16 reads it
+        /// As +[UIStatusBar getData:forRequestedData:withOverrides:] of 12.5.8 and 16.7.16 reads it
+        static let ios12 = StatusBarLayout(
+            size: 0xd58, values: 56, barsItem: 4, nameItem: 6, networkItem: 9,
+            bits: 41, barsBit: 4, nameBits: [6], networkBit: 15, bars: 0x1b4, names: [0x1bc], network: 0x824)
         static let ios16 = StatusBarLayout(
             size: 0xf68, values: 64, barsItem: 4, nameItem: 6, networkItem: 9,
             bits: 46, barsBit: 4, nameBits: [6, 11], networkBit: 15, bars: 0x1b8, names: [0x1c0, 0x288], network: 0x830)

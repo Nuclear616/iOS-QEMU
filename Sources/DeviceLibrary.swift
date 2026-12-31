@@ -296,8 +296,9 @@ final class DeviceLibrary: ObservableObject {
             }
             return url
         }
-        let folder = "ios\(phone.system)", isOld = phone.system < 16
-        return try .init(kernel: part("ios64-kernel"), tree: part(folder + "-tree.bin"), changes: part(folder + "-changes.bin"),
+        let isOld = phone.system < 16
+        return try .init(kernel: part("ios64-kernel"), tree: part(isOld ? "ios11-tree.bin" : "ios16-tree.bin"),
+                         changes: part("ios\(phone.system)-changes.bin"),
                          sound: isOld ? part("ios11-sound") : nil, soundInfo: isOld ? part("ios11-sound.plist") : nil,
                          cydia: installsCydia ? part(isOld ? "cydia-64.tar.gz" : "sileo-16.tar.gz") : nil)
     }

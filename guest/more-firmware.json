@@ -2655,6 +2655,39 @@
   }
  },
  {
+  "id": "n51ap-16H88",
+  "board": "n51ap",
+  "product_type": "iPhone6,1",
+  "version": "12.5.8",
+  "build": "16H88",
+  "released": "2026-01-26",
+  "status": "untested",
+  "media": [],
+  "source": {
+   "bytes": 3017069797,
+   "kind": "ipsw",
+   "sha1": "283ec31c183735a412f1f890ecaf556c4cc7a35c",
+   "url": "https://updates.cdn-apple.com/2026WinterFCS/fullrestores/047-28551/FB7714DB-6E9C-4750-8012-082B09341569/iPhone_4.0_64bit_12.5.8_16H88_Restore.ipsw"
+  },
+  "keys": {},
+  "recipe": {
+   "name": "n51",
+   "version": 1,
+   "storage": "8g",
+   "system_mib": 8192,
+   "data_size": "none",
+   "options": {}
+  },
+  "emulator": {
+   "min_protocol": 1
+  },
+  "estimates": {
+   "peak_bytes": 6500000000,
+   "prepared_bytes": 5700000000,
+   "seconds": 900
+  }
+ },
+ {
   "id": "d201ap-20H392",
   "board": "d201ap",
   "product_type": "iPhone10,4",
