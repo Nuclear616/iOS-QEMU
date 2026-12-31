@@ -40,7 +40,7 @@ struct StartFiles {
         ]
         addLink("/private/var/db/timezone/localtime", to: "/usr/share/zoneinfo/" + (newer[zone.identifier] ?? zone.identifier))
         add("/private/var/mobile/Library/SpringBoard/statusBarOverrides",
-            cellular.isOn ? Self.statusBar(cellular, symbol, system < 12 ? .ios11 : system < 16 ? .ios12 : .ios16) : Data(), owner: 501)
+            Self.statusBar(cellular, symbol, system < 12 ? .ios11 : system < 16 ? .ios12 : .ios16), owner: 501)
     }
 
     /// Where the parts of UIKit's structure StatusBarOverrideData are. It has a byte for each symbol, bits for the values
@@ -53,6 +53,9 @@ struct StartFiles {
         var bits: Int, barsBit: Int, nameBits: [Int], networkBit: Int
         /// Among the values. The name may have a second place, for when there is less room.
         var bars: Int, names: [Int], network: Int
+        /// The bars of Wi-Fi and their bit. iOS 12 shows the symbol for Wi-Fi only if the telephony names a SIM that carries
+        /// the data, and there is none.
+        var wiFiBars: (Int, bit: Int)?
 
         static let ios11 = StatusBarLayout(
             size: 0xaa8, values: 48, barsItem: 3, nameItem: 4, networkItem: 5,
@@ -60,7 +63,8 @@ struct StartFiles {
         /// As +[UIStatusBar getData:forRequestedData:withOverrides:] of 12.5.8 and 16.7.16 reads it
         static let ios12 = StatusBarLayout(
             size: 0xd58, values: 56, barsItem: 4, nameItem: 6, networkItem: 9,
-            bits: 41, barsBit: 4, nameBits: [6], networkBit: 15, bars: 0x1b4, names: [0x1bc], network: 0x824)
+            bits: 41, barsBit: 4, nameBits: [6], networkBit: 15, bars: 0x1b4, names: [0x1bc], network: 0x824,
+            wiFiBars: (0x820, bit: 14))
         static let ios16 = StatusBarLayout(
             size: 0xf68, values: 64, barsItem: 4, nameItem: 6, networkItem: 9,
             bits: 46, barsBit: 4, nameBits: [6, 11], networkBit: 15, bars: 0x1b8, names: [0x1c0, 0x288], network: 0x830)
@@ -77,17 +81,28 @@ struct StartFiles {
             bar[item] = 1
             bar[layout.values + item] = 1
         }
-        show(layout.barsItem)
-        use(layout.barsBit)
-        put(Int32(cellular.bars), at: layout.values + layout.bars)
-        show(layout.nameItem)
-        layout.nameBits.forEach(use)
-        let name = Data(cellular.name.utf8.prefix(99))
-        for place in layout.names.map({ layout.values + $0 }) { bar.replaceSubrange(place..<place + name.count, with: name) }
-        if symbol == .lte {
+        func show(network: Int32) {
             show(layout.networkItem)
             use(layout.networkBit)
-            put(4, at: layout.values + layout.network)
+            put(network, at: layout.values + layout.network)
+        }
+        if cellular.isOn {
+            show(layout.barsItem)
+            use(layout.barsBit)
+            put(Int32(cellular.bars), at: layout.values + layout.bars)
+            show(layout.nameItem)
+            layout.nameBits.forEach(use)
+            let name = Data(cellular.name.utf8.prefix(99))
+            for place in layout.names.map({ layout.values + $0 }) { bar.replaceSubrange(place..<place + name.count, with: name) }
+        }
+        if cellular.isOn, symbol == .lte {
+            show(network: 4)
+        } else if let (bars, bit) = layout.wiFiBars {
+            show(network: 5)
+            use(bit)
+            put(3, at: layout.values + bars)
+        } else if !cellular.isOn {
+            return Data()
         }
         return bar
     }

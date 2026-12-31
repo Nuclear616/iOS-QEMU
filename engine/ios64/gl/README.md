@@ -13,5 +13,8 @@ iPhone 5s (iPhone6,1).
     python3 glblob.py                             # -> $IOS11_WORK/patch.json
     python3 cachepatch.py disk.img gl apply       # the changes, and the hashes of the changed pages
 
+For iOS 12.5.8 the same tools make their changes with `IOS=12` and `IOS12_CACHE`, `IOS12_WORK`; what differs is in `glblob.py` and
+`../ios11/make-changes.py`. Its GLEngine has the same tables, so `gl-offsets.json` is for both.
+
 `cachepatch.py` also sets the flag of a development device (no activation server exists for this device), has CoreAnimation
 draw the layers that only Metal can draw on the side with the rest, and gives it the row lengths of images with ES 2.

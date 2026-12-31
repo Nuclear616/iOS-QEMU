@@ -70,7 +70,7 @@ The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touc
 
 Versions marked **TESTED** were set up and started that way on Linux. Light Touch runs the others marked **NEW**, but nobody tried them with this app.
 
-## The iPhone 5s with iOS 11.4.1
+## The iPhone 5s with iOS 11.4.1 and 12.5.8
 
 This one works in another way. Nobody has an emulator of the iPhone 5s that shows iOS's interface, so iOS 11.4.1 runs on QEMU's own `virt` machine with four 64-bit processors, and on another kernel: XNU as Apple published it, with the changes of [ios-sweet](https://github.com/asoft-ios/ios-sweet) and those in `engine/ios64/kernel-patches` for iOS 11. The system itself is Apple's, from the firmware that the app downloads.
 
@@ -87,6 +87,8 @@ This one works in another way. Nobody has an emulator of the iPhone 5s that show
 | `engine/ios64/test` | Runs `VirtualPhone.swift` on Linux |
 
 Its sound goes through an own driver in iOS's `mediaserverd` (`engine/ios64/sound`). The kernel puts it on the disk at each start, together with the time zone and the settings of the cellular network for the status bar (`Sources/StartFiles.swift`, `engine/ios64/kernel-patches/0218-files-from-the-start.patch`), so devices that were set up before have it too. It has no microphone, camera, Bluetooth or Touch ID, and the data on its disk isn't encrypted.
+
+**iOS 12.5.8** runs in the same way and on the same kernel, which is told by the boot argument `old_userland` for which of the two it runs (`0221-programs-of-ios12.patch`). It has its own `engine/ios64/ios12/changes.bin`, and a step of its first start is left out that would ask the App Store for Apple's own apps, as the set-up has put them into their place already.
 
 ## The iPhone 8 with iOS 16.7.16
 
