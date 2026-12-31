@@ -195,7 +195,7 @@ final class DeviceLibrary: ObservableObject {
             } else {
                 let download = Self.download(of: id)
                 let keepsAll = FileManager.default.fileExists(atPath: download.path)
-                let keepsPart = FileManager.default.fileExists(atPath: FileDownload.part(of: download).path)
+                let keepsPart = FileDownload.received(of: download) > 0
                 var text = Self.describe(error)
                 if keepsAll || keepsPart {
                     // The converter's messages come without a period.
@@ -373,7 +373,7 @@ final class DeviceLibrary: ObservableObject {
 
     /// How much of a firmware file is here
     nonisolated private static func downloaded(of id: String) -> Int64 {
-        max(FileDownload.size(of: download(of: id)), FileDownload.size(of: FileDownload.part(of: download(of: id))))
+        FileDownload.received(of: download(of: id))
     }
 
     nonisolated private static func excludeFromBackup(_ folder: URL) throws {

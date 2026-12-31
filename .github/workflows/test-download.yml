@@ -1,0 +1,37 @@
+name: Test the download
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths:
+      - "Sources/FileDownload.swift"
+      - "test/download/**"
+      - ".github/workflows/test-download.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  download:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get a firmware file from Apple as the app does
+        run: |
+          swiftc -O -o "$RUNNER_TEMP/download" test/download/main.swift Sources/FileDownload.swift
+          url=$(python3 -c "
+          import json
+          def find(x):
+              if isinstance(x, dict):
+                  t = [v for v in x.values() if isinstance(v, str)]
+                  if any('12.5.8_16H88' in v and v.startswith('https:') for v in t): yield x
+                  for v in x.values(): yield from find(v)
+              elif isinstance(x, list):
+                  for v in x: yield from find(v)
+          x = next(find(json.load(open('guest/more-firmware.json'))))
+          print(next(v for v in x.values() if isinstance(v, str) and v.startswith('https:')), x['sha1'])")
+          one=$(curl -s -o /dev/null -r 0-268435455 -w '%{speed_download}' "${url% *}")
+          echo "One connection: $((one / 1000000)) MB/s"
+          "$RUNNER_TEMP/download" $url "$RUNNER_TEMP"
