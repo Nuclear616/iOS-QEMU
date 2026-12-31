@@ -24,12 +24,15 @@ SILEO = ("https://repo.getsileo.app/pool/org.coolstar.sileo_2.5.1_iphoneos-arm64
 ROOT = "private/var/jb/"
 DATABASE = ROOT + "Library/dpkg/"
 APP = ROOT + "Applications/Sileo.app"
+MARK = ROOT + ".installed_dopamine"
 START = ROOT + "usr/libexec/ios-qemu-start"
-# Translations and manuals take a lot of space. The other two are services that nothing here needs: one for logging in
-# over the network, one for timed commands.
+# Translations and manuals take a lot of space, and nothing here needs the service for timed commands.
 LEFT_OUT = tuple(ROOT + name for name in (
     "usr/share/locale/", "usr/share/man/", "usr/share/dict/",
-    "Library/LaunchDaemons/us.diatr.shshd.plist", "Library/LaunchDaemons/com.apple.atrun.plist"))
+    "Library/LaunchDaemons/com.apple.atrun.plist"))
+# Packages that work on the kernel, for which each jailbreak brings its own plug-in, and those that need them. As there is
+# no plug-in here, APT would refuse to install anything.
+WITHOUT = "libkrw0", "libdimentio0", "snaputil", "shshd"
 SCRIPT = b"""#!/var/jb/usr/bin/sh
 # Runs on each start of the device, as root.
 export PATH=/var/jb/usr/local/sbin:/var/jb/usr/local/bin:/var/jb/usr/sbin:/var/jb/usr/bin:/var/jb/sbin:/var/jb/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -98,6 +101,17 @@ def main(directory, output_path):
     with tarfile.open(fileobj=io.BytesIO(base)) as archive:
         add_all(archive)
 
+    for package in WITHOUT:
+        for name in files[f"{DATABASE}info/{package}.list"][1].decode().split():
+            entry = files.get(clean(name.lstrip("/")))
+            if entry and not entry[0].isdir():
+                del files[entry[0].name]
+        for name in [name for name in files if name.startswith(f"{DATABASE}info/{package}.")]:
+            del files[name]
+    add(DATABASE + "status", "\n\n".join(
+        entry for entry in files[DATABASE + "status"][1].decode().strip().split("\n\n")
+        if entry.split("\n", 1)[0].removeprefix("Package: ") not in WITHOUT).encode() + b"\n")
+
     package = dict(members(fetch(directory, *SILEO)))
     # The apps that show up at the first start are those in /Applications.
     with tarfile.open(fileobj=io.BytesIO(package["data.tar.xz"])) as archive:
@@ -125,6 +139,9 @@ def main(directory, output_path):
     name, rest = control.split("\n", 1)
     add(DATABASE + "status", f"{status}\n\n{name}\nStatus: install ok installed\n{rest}\n\n".encode())
     add(START, SCRIPT, 0o755)
+    # Sileo uses the tools of a bootstrap only when it finds the mark of a jailbreak that it knows. This mark stands for
+    # one like here: Procursus in /var/jb, with nothing changed in the system.
+    add(MARK, mode=0o644)
 
     output = io.BytesIO()
     with tarfile.open(fileobj=output, mode="w", format=tarfile.USTAR_FORMAT) as archive:

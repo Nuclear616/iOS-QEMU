@@ -203,15 +203,7 @@ struct VirtualPhone {
         for (name, owner) in [("/Data", 0), ("/Shared", 0)] as [(String, UInt32)] {
             try disk.makeFolder("private/var/containers" + name, owner: owner)
         }
-        // It joins the network of the engine on its own, like one that somebody chose in Settings.
-        let network: [String: Any] = [
-            "SSID": Data("QEMU".utf8), "SSID_STR": "QEMU", "AP_MODE": 2, "enabled": true, "HIDDEN_NETWORK": false,
-            "WiFiManagerKnownNetworksEventType": 1, "lastUpdated": Date(), "lastJoined": Date()
-        ]
-        try disk.makeFolder("private/var/preferences/SystemConfiguration")
-        try disk.put("private/var/preferences/SystemConfiguration/com.apple.wifi.plist", Self.plist([
-            "AllowEnable": 1, "JoinMode": "Automatic", "Version": 7, "List of known networks": [network]
-        ] as [String: Any]), mode: 0o644)
+        try addNetwork(to: disk)
     }
 
     private func prepare16(_ disk: SystemDisk, more: [(image: URL, folder: String)], build: String, changes: Data, hasSileo: Bool) throws {
@@ -273,6 +265,19 @@ struct VirtualPhone {
         try disk.setPreferences("com.apple.managedconfiguration.notbackedup", [
             "LockdownActivationIndicatesCloudConfigurationAvailable": false
         ])
+        try addNetwork(to: disk)
+    }
+
+    /// It joins the network of the engine on its own, like one that somebody chose in Settings.
+    private func addNetwork(to disk: SystemDisk) throws {
+        let network: [String: Any] = [
+            "SSID": Data("QEMU".utf8), "SSID_STR": "QEMU", "AP_MODE": 2, "enabled": true, "HIDDEN_NETWORK": false,
+            "WiFiManagerKnownNetworksEventType": 1, "lastUpdated": Date(), "lastJoined": Date()
+        ]
+        try disk.makeFolder("private/var/preferences/SystemConfiguration")
+        try disk.put("private/var/preferences/SystemConfiguration/com.apple.wifi.plist", Self.plist([
+            "AllowEnable": 1, "JoinMode": "Automatic", "Version": 7, "List of known networks": [network]
+        ] as [String: Any]), mode: 0o644)
     }
 
     /// The apps that the user can delete: a device installs them from this folder while it is set up.
