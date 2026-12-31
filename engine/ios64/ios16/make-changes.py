@@ -24,6 +24,9 @@ CHANGES = [
     (0x188404574, struct.pack("<7I", 0x52800028, 0x390000C8, 0x52832108, 0xB9000068, 0xB9000088, 0x529006A8, 0x17FFFFC2).hex()),
     (FORMATS + ABGR8, "8987"),  # and XBGR8, which has two more instructions at the start
     (FORMATS + RGB10_XR, "00"),
+    # accountsd asks lockdownd whether iTunes syncs over a cable, which never answers here: Notes and others wait for it.
+    # Now it's as if there was no lockdownd, which means that nothing syncs.
+    (0x1E9D7F524, struct.pack("<I", 0xD2800000).hex()),  # mov x0, #0
 ]
 
 
