@@ -32,7 +32,7 @@ final class Tour: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Balanced, '")).firstMatch.tap()
         back()
         look("Settings again", 1)
-        XCTAssertEqual(app.switches["Install Cydia"].value as? String, "1")
+        XCTAssertEqual(app.switches["Install Cydia or Sileo"].value as? String, "1")
         look("Setup assistant", 1)
         let assistant = app.switches["Start with “Hello”"]
         // The switch itself is at the right end of the row.
