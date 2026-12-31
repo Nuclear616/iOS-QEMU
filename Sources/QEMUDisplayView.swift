@@ -266,13 +266,23 @@ struct EmulatorScreen: View {
                     .buttonStyle(.plain)
                     .padding(isWide ? .vertical : .horizontal, 8)
                 screen
-                homeButton
+                homeButton.offset(y: isWide ? 0 : homeButtonOffset(in: space))
             }
             .frame(width: space.size.width, height: space.size.height)
         }
         .background(Color.black.ignoresSafeArea())
         .persistentSystemOverlays(.hidden)
     }
+
+    /// The picture fills the height or the width of its place, in the middle. The button goes halfway between its lower
+    /// edge and that of the phone, which is further down than where views end on a phone without a home button.
+    private func homeButtonOffset(in space: GeometryProxy) -> CGFloat {
+        let panel = engine.panelSize, ratio = max(panel.width, panel.height) / max(min(panel.width, panel.height), 1)
+        let height = space.size.height - Self.barHeight - Self.homeButtonHeight
+        return (space.safeAreaInsets.bottom - max(height - space.size.width * ratio, 0) / 2) / 2
+    }
+
+    private static let barHeight: CGFloat = 44, homeButtonHeight: CGFloat = 76
 
     @ViewBuilder
     private var controls: some View {
@@ -332,7 +342,7 @@ struct EmulatorScreen: View {
                     .frame(width: 20, height: 20)
             }
             .frame(width: 60, height: 60)
-            .padding(8)
+            .frame(width: Self.homeButtonHeight, height: Self.homeButtonHeight)
         }
     }
 
@@ -340,7 +350,7 @@ struct EmulatorScreen: View {
         Image(systemName: name)
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(.white.opacity(0.85))
-            .frame(width: 48, height: 44)
+            .frame(width: 48, height: Self.barHeight)
             .contentShape(Rectangle())
     }
 }

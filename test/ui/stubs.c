@@ -16,7 +16,7 @@ void ui_test_helper(void *context);
 __attribute__((constructor)) static void begin(void) {
     if (getenv("UI_TEST_SETUP")) {
         dispatch_async_f(dispatch_get_main_queue(), NULL, ui_test_setup);
-    } else if (getenv("UI_TEST_PAGES")) {
+    } else if (getenv("UI_TEST_PAGES") || getenv("UI_TEST_PANEL")) {
         dispatch_async_f(dispatch_get_main_queue(), NULL, ui_test_pages);
     } else if (getenv("UI_TEST_HELPER")) {
         dispatch_async_f(dispatch_get_main_queue(), NULL, ui_test_helper);

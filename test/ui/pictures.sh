@@ -46,5 +46,9 @@ print([d["udid"] for system in sorted(devices) if ".iOS-" in system for d in dev
     picture "$kind-7-settings-speed" "$device" -page 2 -settings speed
     picture "$kind-7-settings-cellular" "$device" -page 2 -settings cellular
     unset SIMCTL_CHILD_UI_TEST_JIT
+    # The buttons around the screens of an iPhone 3G, 5 and 8
+    for panel in 320x480 640x1136 750x1334; do
+        SIMCTL_CHILD_UI_TEST_PANEL=$panel picture "$kind-12-screen-$panel" "$device"
+    done
     xcrun simctl shutdown "$device"
 done

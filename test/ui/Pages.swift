@@ -9,6 +9,10 @@ func uiTestPages(_: UnsafeMutableRawPointer?) {
     Task { @MainActor in
         // Once the app has its window
         try? await Task.sleep(nanoseconds: 3_000_000_000)
+        // Only a device with a screen of this size, for a picture of its buttons
+        if let panel = ProcessInfo.processInfo.environment["UI_TEST_PANEL"]?.split(separator: "x").compactMap({ Double($0) }), panel.count == 2 {
+            return showDevice(CGSize(width: panel[0], height: panel[1]))
+        }
         GuestPages.prepare(enabled: true, pixels: CGSize(width: 640, height: 960), scale: 2, quality: 0.7)
         Task.detached {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -161,9 +165,10 @@ private func isOpen() -> Bool {
 
 /// Shows a device, for what plays on it. It is as wide as an iPhone, and only shows a color.
 @MainActor
-private func showDevice() {
+private func showDevice(_ size: CGSize = CGSize(width: 320, height: 480)) {
     final class Device: GuestEngine {
-        let panelSize = CGSize(width: 320, height: 480), fingers = 1
+        let panelSize: CGSize, fingers = 1
+        init(_ size: CGSize) { panelSize = size }
         let state = QEMU_IOS_STATE_RUNNING
         private lazy var picture = UIGraphicsImageRenderer(size: panelSize).image { context in
             UIColor.systemTeal.setFill()
@@ -176,7 +181,7 @@ private func showDevice() {
         func requestStop() {}
     }
     let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-    window?.rootViewController = UIHostingController(rootView: EmulatorScreen(engine: Device()).environmentObject(QEMUFileStore()))
+    window?.rootViewController = UIHostingController(rootView: EmulatorScreen(engine: Device(size)).environmentObject(QEMUFileStore()))
 }
 
 /// The videos on a page of YouTube. Saves what the page has about them, too.
