@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Packs Sileo and the tools it needs, for iOS 12 or 16. The app puts them on the disk of a new device.
+"""Packs Sileo and the tools it needs, for iOS 12, 13 or 16. The app puts them on the disk of a new device.
 
 Usage: make-sileo.py <version of iOS> <directory for downloads> <output.tar.gz>
 
 Both come from their projects and stay as they are: the base system of Procursus for that version, and Sileo. For iOS 16,
-all their files are in /var/jb. For iOS 12, they are in the same places as those of the system. /etc/apt in there tells
+all their files are in /var/jb. For iOS 12 and 13, they are in the same places as those of the system. /etc/apt in there tells
 Sileo where to look for more packages.
 
 What this adds is what an installer for a real device does: Sileo is in the package database, and a script runs on each
@@ -22,11 +22,15 @@ PROCURSUS = "https://apt.procurs.us/"
 BASE = {
     12: (PROCURSUS + "bootstraps/iphoneos-arm64/1500/bootstrap-iphoneos-arm.tar.zst",
          "89a5083994a7c3d36fb75c650acdc660f280970f4edff63350124e0628d42d84"),
+    13: (PROCURSUS + "bootstraps/iphoneos-arm64/1600/bootstrap-iphoneos-arm.tar.zst",
+         "f3e6f57660fc7da8f6987b5c1c9db5c4a237d8957e70f544b90ef5c206fa81a8"),
     16: (PROCURSUS + "bootstraps/1900/bootstrap-iphoneos-arm64.tar.zst",
          "8354c3aa1ecdad8ebc47d9a76dfca6f830a2b757278068bd33b98bf1d638a9cb"),
 }
 SILEO = {
     12: (PROCURSUS + "pool/main/iphoneos-arm64/1500/sileo/org.coolstar.sileo_2.5.1_iphoneos-arm.deb",
+         "85f4d93ce78d2a84b776abf91adcbdac41746e751aa3506daaceddabfbf38599"),
+    13: (PROCURSUS + "pool/main/iphoneos-arm64/1600/sileo/org.coolstar.sileo_2.5.1_iphoneos-arm.deb",
          "85f4d93ce78d2a84b776abf91adcbdac41746e751aa3506daaceddabfbf38599"),
     16: ("https://repo.getsileo.app/pool/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb",
          "8e3c90e5a7d32f4ca207a0ac30d3cfa8a13dca86a2b4e11cb3f9e5c68d7bc97a"),

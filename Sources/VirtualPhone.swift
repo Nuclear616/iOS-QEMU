@@ -21,6 +21,7 @@ struct VirtualPhone {
     static let all = [
         VirtualPhone(board: "n51ap", name: "iPhone 5s", system: 11, width: 640, height: 1136, memory: 2 << 30, diskSize: 8 << 30),
         VirtualPhone(board: "n51ap", name: "iPhone 5s", system: 12, width: 640, height: 1136, memory: 2 << 30, diskSize: 8 << 30),
+        VirtualPhone(board: "n69ap", name: "iPhone SE", system: 13, width: 640, height: 1136, memory: 2 << 30, diskSize: 16 << 30),
         VirtualPhone(board: "d201ap", name: "iPhone 8", system: 16, width: 750, height: 1334, memory: 3 << 30, diskSize: 32 << 30)
     ]
     /// The one for a version like 11.4.1
@@ -210,13 +211,37 @@ struct VirtualPhone {
         try installApps(on: disk)
         try disk.replace("private/etc/fstab", with: Data("/dev/vblkroot0 / hfs rw 0 1\n".utf8))
         try disk.changeCache("System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64", changes)
-        try disk.change("System/Library/Caches/com.apple.xpcd/xpcd_cache.dylib") { try Services.withoutUnusable($0, system: system, hasSileo: hasSileo) }
+        if system < 13 {
+            try disk.change("System/Library/Caches/com.apple.xpcd/xpcd_cache.dylib") {
+                try Services.withoutUnusable($0, system: system, hasSileo: hasSileo)
+            }
+        } else {
+            // Apple signed the list of services, so it stays as it is. StartFiles turns some of them off. The program that
+            // hands the list to launchd checks the signature, and then asks a service of Apple's kernel whether it trusts it.
+            // The other versions have a boot argument against that question, launchd_unsecure_cache.
+            try changeProgram("usr/libexec/launchd_cache_loader", on: disk, from: Self.asksForTrust, to: Self.goesOn)
+        }
         // It looks for Bluetooth that isn't there, and has the sound wait for it.
         try disk.remove("Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver")
         for (name, owner) in [("/Data", 0), ("/Shared", 0)] as [(String, UInt32)] {
             try disk.makeFolder("private/var/containers" + name, owner: owner)
         }
         try addNetwork(to: disk)
+    }
+
+    private static let asksForTrust: [UInt32] = [0x5000AD80, 0xD503201F, 0x940003AD] // adr x0, "AppleMobile…"; nop; bl _IOServiceMatching
+    private static let goesOn: [UInt32] = [0xF9000BFA, 0xD000003B, 0x14000062] // str x26, [sp, #0x10]; adrp x27; b to the end of the question
+
+    /// Puts other instructions into a program, at the only place that has the old ones, and makes the hashes in its signature again.
+    private func changeProgram(_ path: String, on disk: SystemDisk, from old: [UInt32], to new: [UInt32]) throws {
+        func bytes(_ code: [UInt32]) -> Data { code.reduce(into: Data()) { data, word in withUnsafeBytes(of: word.littleEndian) { data.append(contentsOf: $0) } } }
+        try disk.change(path) {
+            var program = $0
+            guard old.count == new.count, let place = program.range(of: bytes(old)) else { throw Failure("\(path) is not the expected one.") }
+            program.replaceSubrange(place, with: bytes(new))
+            guard program.withUnsafeMutableBytes({ i64_sign($0.baseAddress, $0.count) }) else { throw Failure("\(path) can't be signed.") }
+            return program
+        }
     }
 
     private func prepare16(_ disk: SystemDisk, more: [(image: URL, folder: String)], build: String, changes: Data, hasSileo: Bool) throws {
@@ -639,9 +664,10 @@ enum Services {
         transparencyd wifivelocityd
         """.split(separator: " ").map { "com.apple." + $0 })
 
-    /// The file with which launchd leaves out services, for iOS 16. It counts for devices that were set up before, too.
-    static func disabled(widgets: Bool) -> Data {
-        let labels = unusable16.subtracting(neededFrom12).union(busy16).union(widgets ? [] : [widgets16])
+    /// The file with which launchd leaves out services, from iOS 13 on. It counts for devices that were set up before, too.
+    static func disabled(system: Int, widgets: Bool) -> Data {
+        // Before iOS 16, the last one ends again and again without a chip that restarts a phone that hangs.
+        let labels = (system < 16 ? unusable.union(["com.apple.watchdogd"]) : unusable16.union(busy16).union(widgets ? [] : [widgets16])).subtracting(neededFrom12)
         return (try? VirtualPhone.plist(Dictionary(uniqueKeysWithValues: labels.map { ($0, true) }), .xml)) ?? Data()
     }
 

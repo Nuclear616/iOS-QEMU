@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Makes the list of changes to the shared cache of iOS 11.4.1 or 12.5.8 (iPhone6,1) that the app applies on the phone.
+"""Makes the list of changes to the shared cache of iOS 11.4.1 or 12.5.8 (iPhone6,1) or 13.7 (iPhone8,4, n69ap) that the app
+applies on the phone.
 
 Usage: IOS11_CACHE=dyld_shared_cache_arm64 make-changes.py <patch.json from ../gl/glblob.py> <output>
-       IOS=12 IOS12_CACHE=... the same for iOS 12
+       IOS=12 IOS12_CACHE=... the same for iOS 12, and so on
 
 The list has only what this app puts there, and where: see i64_change_cache() in ../disk/signature.c for the format. It
 is for one version of the cache, whose identifier it has. ../gl/README.md tells how to make patch.json.
@@ -34,6 +35,13 @@ CHANGES = {11: [
     (0x185331B3C, "09710c1229010d320809153208090f321f0800710881891a"),
     (0x1932F9FB0, "00008052c0035fd6"),  # -[SBFStaticWallpaperView imageRequiresLuminanceTreatment]
     (0x1899F97B4, "00008052c0035fd6"),
+], 13: [
+    # And in iOS 13
+    (0x1814AE178 + 0x18, "01"),
+    (0x186EA8D48, "06000014"),
+    (0x186EBD4E8, "09710c1229010d320809153208090f321f0800710881891a"),
+    (0x1937A7000, "00008052c0035fd6"),
+    (0x1888F39A4, "00008052c0035fd6"),
 ]}[int(os.environ.get("IOS", "11"))]
 
 

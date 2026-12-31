@@ -1,0 +1,96 @@
+Programs of iOS 13
+
+- The attributes that programs are started with have a fifth pointer, for the user and group, and so has the list of what
+  comes with them.
+- launchd says after a group of programs exists that it is an efficient one, and ends when the kernel doesn't take that.
+- IOSurface has one more method in the middle, for whom the memory counts, so the numbers after it are one higher.
+
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 34d6401..4c2b7e9 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -114,6 +114,7 @@
+ #include <sys/spawn_internal.h>
+ 
+ extern bool sweet_old_userland(void);  /* osfmk/ipc/mach_msg.c */
++extern bool sweet_userland_before(uint32_t version);
+ #if CONFIG_MEMORYSTATUS
+ extern int32_t sweet_priority_from_user(int32_t priority);  /* kern_memorystatus.c */
+ #endif
+@@ -3455,9 +3456,10 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ 
+ 	if (uap->adesc != USER_ADDR_NULL) {
+ 		if (is_64) {
+-			/* iOS 11's descriptor ends after the persona. */
+-			error = copyin(uap->adesc, &px_args, sweet_old_userland() ?
+-			    offsetof(struct user__posix_spawn_args_desc, posix_cred_info_size) : sizeof(px_args));
++			/* The descriptor of iOS 11 and 12 ends after the persona, that of iOS 13 after the credentials. */
++			error = copyin(uap->adesc, &px_args, sweet_userland_before(13) ?
++			    offsetof(struct user__posix_spawn_args_desc, posix_cred_info_size) : sweet_old_userland() ?
++			    offsetof(struct user__posix_spawn_args_desc, subsystem_root_path_size) : sizeof(px_args));
+ 		} else {
+ 			struct user32__posix_spawn_args_desc px_args32;
+ 
+@@ -3508,9 +3510,11 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ 			/*
+ 			 * Those of iOS 12 have 64 bits for the role, a limit of
+ 			 * threads and one of addresses, and then the pointers.
++			 * iOS 13 has a fifth one.
+ 			 */
+ 			const size_t role = offsetof(struct _posix_spawnattr, psa_darwin_role);
+-			const bool is_ios12 = sweet_old_userland() && px_args.attr_size == role + 24 + 4 * sizeof(user_addr_t);
++			const bool is_ios12 = sweet_old_userland() &&
++			    px_args.attr_size == role + 24 + (sweet_userland_before(13) ? 4 : 5) * sizeof(user_addr_t);
+ 			if (is_ios12) {
+ 				px_sa_offset = role;
+ 				memset(px_sa.psa_subcpuprefs, 0xff /* CPU_SUBTYPE_ANY */,
+diff --git a/bsd/kern/sys_coalition.c b/bsd/kern/sys_coalition.c
+index 68e8bed..5472218 100644
+--- a/bsd/kern/sys_coalition.c
++++ b/bsd/kern/sys_coalition.c
+@@ -262,6 +262,8 @@ coalition_info_set_name_internal(coalition_t coal, user_addr_t buffer, user_size
+ #define coalition_info_set_name_internal(...) 0
+ #endif /* CONFIG_THREAD_GROUPS */
+ 
++extern bool sweet_old_userland(void);  /* osfmk/ipc/mach_msg.c */
++
+ static int
+ coalition_info_efficiency(coalition_t coal, user_addr_t buffer, user_size_t bufsize)
+ {
+@@ -279,7 +281,8 @@ coalition_info_efficiency(coalition_t coal, user_addr_t buffer, user_size_t bufs
+ 	}
+ 	if (flags & COALITION_FLAGS_EFFICIENT) {
+ 		// No longer supported; this flag must be set during create.
+-		return ENOTSUP;
++		// launchd of iOS 13 sets it later, and ends when that fails.
++		return sweet_old_userland() ? 0 : ENOTSUP;
+ 	}
+ 	return error;
+ }
+diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
+index 922e3a1..7b45cb7 100644
+--- a/iokit/Kernel/arm/SweetSurface.cpp
++++ b/iokit/Kernel/arm/SweetSurface.cpp
+@@ -70,6 +70,8 @@ enum {
+ 	kSweetSurfaceOldSetBulkAttachments = 26,
+ 	kSweetSurfaceOldLookupFromPort  = 33,
+ 	kSweetSurfaceOldCreatePort      = 34,
++	kSweetSurfaceSetOwnership13     = 21,           /* iOS 13 */
++	kSweetSurfaceDetachMode13       = 43,
+ };
+ 
+ enum {
+@@ -849,6 +851,13 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
+ 	uint64_t arg0 = args->scalarInputCount > 0 ? args->scalarInput[0] : 0;
+ 
+ 	if (sweet_old_userland()) {
++		if (!sweet_userland_before(13) && selector >= kSweetSurfaceSetOwnership13) {
++			/* iOS 13 has one more method there. Nothing counts the memory here. */
++			if (selector == kSweetSurfaceSetOwnership13 || selector == kSweetSurfaceDetachMode13) {
++				return kIOReturnSuccess;
++			}
++			selector--;
++		}
+ 		switch (selector) {
+ 		case kSweetSurfaceOldRelease:
+ 			return trapRelease((void *)(uintptr_t)arg0, NULL, NULL, NULL, NULL, NULL);

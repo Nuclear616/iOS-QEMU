@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes the device tree of an emulated iPhone with 64-bit iOS: what a kernel gets to know about its machine.
 
-Usage: ASOFT_TOOLS=<asoft-ios>/tools make-tree.py n51ap|d201ap <output>
+Usage: ASOFT_TOOLS=<asoft-ios>/tools make-tree.py n51ap|n69ap|d201ap <output>
 
 It is asoft-ios's tree for QEMU's machine "virt" (mkadt.py, MIT) with the device's identity, screen and network adapters.
 Apple's description of the product isn't in it: the app adds it from the firmware file, see disk/boot.c.
@@ -17,6 +17,7 @@ import mkadt  # noqa: E402
 SCALE = 2
 DEVICES = {  # width, height, model, chip
     "n51ap": (640, 1136, "iPhone6,1", 0x8960),  # iPhone 5s, iOS 11
+    "n69ap": (640, 1136, "iPhone8,4", 0x8003),  # iPhone SE, iOS 13 to 15
     "d201ap": (750, 1334, "iPhone10,4", 0x8015),  # iPhone 8, iOS 16
 }
 WIFI, BLUETOOTH = b"\x02QEMU\x01", b"\x02QEMU\x02"
@@ -53,6 +54,10 @@ def main(board, output):
     put(chosen, "display-scale", number(SCALE))
     if board == "n51ap":
         put(chosen, "crypto-hash-method", text("sha1"))
+    if board == "n69ap":
+        # iOS 13 mounts the volumes that the tree names, and stops without a list. There is only the one that it started from.
+        add(root, "filesystems")
+        add(find("filesystems"), "fstab", ("max_fs_entries", number(0)), ("os_env_type", number(0)))
     add(find("arm-io"), "wlan", ("local-mac-address", WIFI))
     add(find("arm-io"), "bluetooth", ("local-mac-address", BLUETOOTH))
     put(find("arm-io", "disp0"), "canvas-width", number(width))
