@@ -1,0 +1,38 @@
+vfork for old programs
+
+This kernel no longer has the system call vfork; the C library of today calls fork for it. That of iOS 11 and 12 still makes the
+call, and the shell of iOS 12's package tools does so for every program: it started none and tried again forever. The call now does
+what fork does.
+
+diff --git a/bsd/kern/kern_fork.c b/bsd/kern/kern_fork.c
+--- a/bsd/kern/kern_fork.c
++++ b/bsd/kern/kern_fork.c
+@@ -630,6 +630,16 @@
+ 	return err;
+ }
+ 
++/*
++ * vfork, as fork: programs made for older versions still call it, the
++ * shell among them, which tried again and again without it.
++ */
++int
++vfork(proc_t parent_proc, __unused struct vfork_args *uap, int32_t *retval)
++{
++	return fork(parent_proc, NULL, retval);
++}
++
+ 
+ /*
+  * cloneproc
+diff --git a/bsd/kern/syscalls.master b/bsd/kern/syscalls.master
+--- a/bsd/kern/syscalls.master
++++ b/bsd/kern/syscalls.master
+@@ -120,7 +120,7 @@
+ #if CONFIG_VFORK
+ 66	AUE_VFORK	ALL	{ int vfork(void) NO_SYSCALL_STUB; }
+ #else
+-66	AUE_NULL	ALL	{ int nosys(void); }   { old vfork }
++66	AUE_VFORK	ALL	{ int vfork(void) NO_SYSCALL_STUB; }   { as fork }
+ #endif
+ 67	AUE_NULL	ALL	{ int nosys(void); }   { old vread }
+ 68	AUE_NULL	ALL	{ int nosys(void); }   { old vwrite }
