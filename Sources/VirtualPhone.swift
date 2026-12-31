@@ -426,13 +426,14 @@ struct VirtualPhone {
             debug=0xc serial=3 cpus=\(processors) keepsyms=1 -enable_kprintf_spam -noprogress rd=vblkroot0 vblkrw=1 rootrw=1 \
             unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin launchd_unsecure_cache=1 wdt=-1 \
             launchd_disable_all_timeouts=1 sweetfb_hz=60 sweetfb_noconsole=1 sweetfb_keepon=1 sweetsample=- \
-            maxmem=\(memory >> 20)\(system < 16 ? " \(Self.oldUserland)" : "")
+            maxmem=\(memory >> 20)\(system < 16 ? " \(oldUserland)" : "")
             """
     }
 
     /// For a system that is older than the kernel
-    private static let oldUserland =
-        "old_userland=1 ipc_control_port_options=0 reply_port_semantics=0 task_exc_guard_default=0 -disable_aslr"
+    private var oldUserland: String {
+        "old_userland=\(system) ipc_control_port_options=0 reply_port_semantics=0 task_exc_guard_default=0 -disable_aslr"
+    }
 
     /// A path for an option of the engine, where a comma starts the next option
     private static func escaped(_ file: URL) -> String { file.path.replacingOccurrences(of: ",", with: ",,") }

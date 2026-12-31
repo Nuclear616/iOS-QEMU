@@ -1,0 +1,130 @@
+Programs of iOS 12
+
+The boot-arg old_userland now has the version of iOS that the programs come from. Those of iOS 12 have today's worker threads
+already, which are told the kernel's QoS and how they end, and thread requests of a workloop that are taken once.
+Their loader asks the kernel which paths and variables of the environment a program may use, and ends the program without
+an answer. That of iOS 11 decided it on its own.
+
+diff --git a/bsd/kern/kern_event.c b/bsd/kern/kern_event.c
+index e263316..97b6af9 100644
+--- a/bsd/kern/kern_event.c
++++ b/bsd/kern/kern_event.c
+@@ -137,7 +137,7 @@ SECURITY_READ_ONLY_EARLY(vm_packing_params_t) kn_kq_packing_params =
+     VM_PACKING_PARAMS(KNOTE_KQ_PACKED);
+ 
+ extern mach_port_name_t ipc_entry_name_mask(mach_port_name_t name); /* osfmk/ipc/ipc_entry.h */
+-extern bool sweet_old_userland(void); /* osfmk/ipc/mach_msg.c */
++extern bool sweet_userland_before(uint32_t version); /* osfmk/ipc/mach_msg.c */
+ extern int cansignal(struct proc *, kauth_cred_t, struct proc *, int); /* bsd/kern/kern_sig.c */
+ 
+ #define KEV_EVTID(code) BSDDBG_CODE(DBG_BSD_KEVENT, (code))
+@@ -2443,7 +2443,7 @@ out:
+ 		 *
+ 		 * Up to iOS 11 they stay active until libdispatch deletes them.
+ 		 */
+-		if (!sweet_old_userland()) {
++		if (!sweet_userland_before(12)) {
+ 			kn->kn_flags |= EV_CLEAR;
+ 		}
+ 		return result | FILTER_ACTIVE;
+diff --git a/bsd/kern/sweet_amfi.c b/bsd/kern/sweet_amfi.c
+index 4290260..d15dd92 100644
+--- a/bsd/kern/sweet_amfi.c
++++ b/bsd/kern/sweet_amfi.c
+@@ -569,6 +569,9 @@ sweet_sandbox_syscall(struct proc *p, int call, user_addr_t arg)
+  */
+ #define SWEET_AMFI_OP_BOOTARG_STATE     0x60
+ #define SWEET_AMFI_BOOTARG_STATE        0x2ULL
++#define SWEET_AMFI_OP_DYLD_POLICY       0x5a
++#define SWEET_AMFI_DYLD_AT_PATH         0x1ULL  /* load paths with @ */
++#define SWEET_AMFI_DYLD_FALLBACK_PATHS  0x8ULL
+ 
+ static uint64_t sweet_amfi_seen[2];
+ 
+@@ -586,6 +589,20 @@ sweet_amfi_syscall(struct proc *p, int call, user_addr_t arg)
+ 		uint64_t state = SWEET_AMFI_BOOTARG_STATE;
+ 		return copyout(&state, arg, sizeof(state));
+ 	}
++	if (call == SWEET_AMFI_OP_DYLD_POLICY && sweet_old_userland()) {
++		/*
++		 * The loader of iOS 12 asks which paths and variables of the
++		 * environment a program may use, and ends it without an answer.
++		 * That of iOS 11 decided it on its own.
++		 */
++		struct {
++			uint64_t in;
++			user64_addr_t out;
++		} question;
++		uint64_t answer = SWEET_AMFI_DYLD_AT_PATH | SWEET_AMFI_DYLD_FALLBACK_PATHS;
++		int error = copyin(arg, &question, sizeof(question));
++		return error ? error : copyout(&answer, (user_addr_t)question.out, sizeof(answer));
++	}
+ 	return ENOPOLICY;
+ }
+ 
+diff --git a/bsd/pthread/pthread_workqueue.c b/bsd/pthread/pthread_workqueue.c
+index 128da6d..630e048 100644
+--- a/bsd/pthread/pthread_workqueue.c
++++ b/bsd/pthread/pthread_workqueue.c
+@@ -79,7 +79,7 @@
+ #include <pthread/workqueue_internal.h>
+ #include <pthread/workqueue_trace.h>
+ 
+-extern bool sweet_old_userland(void);   /* osfmk/ipc/mach_msg.c */
++extern bool sweet_userland_before(uint32_t version);   /* osfmk/ipc/mach_msg.c */
+ 
+ #include <os/log.h>
+ 
+@@ -1131,7 +1131,7 @@ workq_upcall_qos(uint32_t qos)
+ 		[THREAD_QOS_USER_INTERACTIVE] = 0x21,
+ 	};
+ 
+-	if (sweet_old_userland()) {
++	if (sweet_userland_before(12)) {
+ 		return qos < sizeof(class) ? class[qos] : 0x21;
+ 	}
+ 	return qos | WQ_FLAG_THREAD_PRIO_QOS;
+@@ -1177,7 +1177,7 @@ workq_unpark_for_death_and_unlock(proc_t p, struct workqueue *wq,
+ 	thread_t th = get_machthread(uth);
+ 	vm_map_t vmap = get_task_map(proc_task(p));
+ 
+-	if (sweet_old_userland()) {
++	if (sweet_userland_before(12)) {
+ 		/*
+ 		 * Up to iOS 11 a thread ends itself when __workq_kernreturn()
+ 		 * returns. It would take the upcall below for a worker that it
+diff --git a/osfmk/ipc/mach_msg.c b/osfmk/ipc/mach_msg.c
+index e624c6b..c970b84 100644
+--- a/osfmk/ipc/mach_msg.c
++++ b/osfmk/ipc/mach_msg.c
+@@ -557,19 +557,27 @@ static TUNABLE(bool, allow_legacy_mach_msg, "allow_legacy_mach_msg", false);
+ #endif /* DEVELOPMENT || DEBUG */
+ 
+ extern bool sweet_old_userland(void);
++extern bool sweet_userland_before(uint32_t version);
+ 
+ /*
+- * Boot-arg old_userland=1: the programs come from an iOS before mach_msg2 and
++ * Boot-arg old_userland=<version>: the programs come from an iOS before mach_msg2 and
+  * today's libpthread (iOS 11). Its system programs still send with
+  * mach_msg_trap(), and worker threads expect a QoS class
+  * (bsd/pthread/pthread_workqueue.c).
+  */
+-static TUNABLE(bool, old_userland, "old_userland", false);
++static TUNABLE(uint32_t, old_userland, "old_userland", 0);
+ 
+ bool
+ sweet_old_userland(void)
+ {
+-	return old_userland;
++	return old_userland != 0;
++}
++
++/* Does the older userland come from before this version of iOS? */
++bool
++sweet_userland_before(uint32_t version)
++{
++	return old_userland != 0 && old_userland < version;
+ }
+ 
+ /*
