@@ -220,6 +220,15 @@ struct VirtualPhone {
             // hands the list to launchd checks the signature, and then asks a service of Apple's kernel whether it trusts it.
             // The other versions have a boot argument against that question, launchd_unsecure_cache.
             try changeProgram("usr/libexec/launchd_cache_loader", on: disk, from: Self.asksForTrust, to: Self.goesOn)
+            if hasSileo {
+                // A service that writes down what the kernel said before a crash, once after each start.
+                try disk.put(Services.StartOfSileo.program, Data("#!/usr/bin/sh\nexec /usr/bin/sh /usr/libexec/ios-qemu-start\n".utf8), mode: 0o755)
+            }
+            // These are for a chip that keeps keys, and end whenever they start.
+            for token in ["setoken", "secelemtoken"] {
+                try disk.remove("System/Library/Frameworks/CryptoTokenKit.framework/PlugIns/\(token).appex")
+            }
+            try usePlainPictures(on: disk, in: "Library/Wallpaper")
         }
         // It looks for Bluetooth that isn't there, and has the sound wait for it.
         try disk.remove("Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver")
@@ -302,7 +311,7 @@ struct VirtualPhone {
                 try disk.replace("\(materials)/\(name)", with: plain)
             }
         }
-        try usePlainPictures(on: disk)
+        try usePlainPictures(on: disk, in: "Library/Wallpaper/Collections")
         // The Home screen and the page to its left start without widgets. It takes minutes to draw them all, after each
         // start, and the others wait for the weather. Apps from the second page take their places.
         let springBoard = "System/Library/CoreServices/SpringBoard.app"
@@ -327,16 +336,15 @@ struct VirtualPhone {
         try addNetwork(to: disk)
     }
 
-    /// Each wallpaper has layers, and each of these a folder with its pictures.
-    private func usePlainPictures(on disk: SystemDisk) throws {
-        let collections = "Library/Wallpaper/Collections"
-        func folders(in folder: String) -> [String] { ((try? disk.list(folder)) ?? []).map { "\(folder)/\($0)" } }
-        for wallpaper in folders(in: collections).flatMap({ folders(in: $0 + "/Wallpapers") }) {
-            for layer in folders(in: wallpaper) where layer.hasSuffix(".ca") {
-                for picture in folders(in: layer + "/assets") where picture.lowercased().hasSuffix(".heic") {
-                    guard let png = try PlainPictures.png(disk.read(picture)) else { continue }
-                    try disk.replace(picture, with: png)
-                }
+    /// The pictures of wallpapers are in folders of their own, which have further ones for layers in later versions.
+    private func usePlainPictures(on disk: SystemDisk, in folder: String) throws {
+        for name in (try? disk.list(folder)) ?? [] {
+            let path = "\(folder)/\(name)"
+            if name.lowercased().hasSuffix(".heic") {
+                guard let png = try PlainPictures.png(disk.read(path)) else { continue }
+                try disk.replace(path, with: png)
+            } else {
+                try usePlainPictures(on: disk, in: path)
             }
         }
     }
@@ -667,7 +675,7 @@ enum Services {
     /// The file with which launchd leaves out services, from iOS 13 on. It counts for devices that were set up before, too.
     static func disabled(system: Int, widgets: Bool) -> Data {
         // Before iOS 16, the last one ends again and again without a chip that restarts a phone that hangs.
-        let labels = (system < 16 ? unusable.union(["com.apple.watchdogd"]) : unusable16.union(busy16).union(widgets ? [] : [widgets16])).subtracting(neededFrom12)
+        let labels = (system < 16 ? unusable.union(["com.apple.watchdogd"]).subtracting(["com.apple.DumpPanic"]) : unusable16.union(busy16).union(widgets ? [] : [widgets16])).subtracting(neededFrom12)
         return (try? VirtualPhone.plist(Dictionary(uniqueKeysWithValues: labels.map { ($0, true) }), .xml)) ?? Data()
     }
 
@@ -687,6 +695,8 @@ enum Services {
     /// Runs the script that make-sileo.py adds. It sets up the tools, and starts the services of packages.
     enum StartOfSileo {
         static let path = "/System/Library/LaunchDaemons/ios-qemu.start.plist"
+        /// Where the list of services can't change, the script takes the place of this program.
+        static let program = "System/Library/CoreServices/DumpPanic"
         static func service(jailbreak: String) -> [String: Any] {
             ["Label": "ios-qemu.start", "RunAtLoad": true, "UserName": "root", "AbandonProcessGroup": true,
              "ProgramArguments": ["/usr/bin/sh", "/usr/libexec/ios-qemu-start"].map { jailbreak + $0 }]

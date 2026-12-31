@@ -4,6 +4,8 @@ Programs of iOS 13
   comes with them.
 - launchd says after a group of programs exists that it is an efficient one, and ends when the kernel doesn't take that.
 - IOSurface has one more method in the middle, for whom the memory counts, so the numbers after it are one higher.
+- wifid also looks for a service IO80211Controller, and mediaserverd for a list with the alignments of surfaces.
+- The question for the folder of a program has the version of its pid in the middle. Without an answer, extensions end.
 
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 index 34d6401..4c2b7e9 100644
@@ -44,6 +46,45 @@ index 34d6401..4c2b7e9 100644
  			if (is_ios12) {
  				px_sa_offset = role;
  				memset(px_sa.psa_subcpuprefs, 0xff /* CPU_SUBTYPE_ANY */,
+diff --git a/bsd/kern/sweet_amfi.c b/bsd/kern/sweet_amfi.c
+index d15dd92..488e6b0 100644
+--- a/bsd/kern/sweet_amfi.c
++++ b/bsd/kern/sweet_amfi.c
+@@ -403,6 +403,8 @@ struct sweet_container {
+ 	size_t                  identifier_size, path_size;
+ };
+ 
++extern bool sweet_userland_before(uint32_t version);   /* osfmk/ipc/mach_msg.c */
++
+ static LCK_GRP_DECLARE(sweet_container_grp, "sweet containers");
+ static LCK_MTX_DECLARE(sweet_container_lock, &sweet_container_grp);
+ static struct sweet_container *sweet_containers;
+@@ -474,10 +476,12 @@ out:
+ static int
+ sweet_sandbox_container_path(user_addr_t arg)
+ {
+-	user64_addr_t a[3];
++	/* Since iOS 13, the version of the pid is the second one. */
++	const unsigned buffer = sweet_userland_before(13) ? 1 : 2;
++	user64_addr_t a[4];
+ 	char *path;
+ 	size_t size = 0;
+-	int error = copyin(arg, a, sizeof(a));
++	int error = copyin(arg, a, (buffer + 2) * sizeof(a[0]));
+ 
+ 	if (error) {
+ 		return error;
+@@ -502,8 +506,8 @@ sweet_sandbox_container_path(user_addr_t arg)
+ 	if (p != NULL) {
+ 		proc_rele(p);
+ 	}
+-	error = size == 0 ? ENOENT : a[1] == 0 || a[2] < size ? ERANGE :
+-	    copyout(path, (user_addr_t)a[1], size);
++	error = size == 0 ? ENOENT : a[buffer] == 0 || a[buffer + 1] < size ? ERANGE :
++	    copyout(path, (user_addr_t)a[buffer], size);
+ 	kfree_data(path, MAXPATHLEN);
+ 	return error;
+ }
 diff --git a/bsd/kern/sys_coalition.c b/bsd/kern/sys_coalition.c
 index 68e8bed..5472218 100644
 --- a/bsd/kern/sys_coalition.c
@@ -67,6 +108,50 @@ index 68e8bed..5472218 100644
  	}
  	return error;
  }
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+index 09e71c6..5303bb5 100644
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -54,6 +54,9 @@ extern "C" void sweet_panel_size(uint32_t *width, uint32_t *height,
+ #include <kern/clock.h>
+ #include <sys/proc.h>
+ 
++extern "C" bool sweet_old_userland(void);       /* osfmk/ipc/mach_msg.c */
++extern "C" bool sweet_userland_before(uint32_t version);
++
+ enum {
+ 	kSweetFBGetLayerDefaultSurface  = 3,
+ 	kSweetFBSwapBegin               = 4,
+@@ -205,7 +208,19 @@ AppleCLCD::start(IOService *provider)
+ 
+ 	setProperty(kIOUserClientClassKey, "IOMobileFramebufferUserClient");
+ 	setProperty("external", false);
+-	setProperty("DisplayPipePlaneBaseAlignment", 64ULL, 32);
++	if (sweet_userland_before(13)) {
++		setProperty("DisplayPipePlaneBaseAlignment", 64ULL, 32);
++	} else {
++		/* mediaserverd looks into it for the alignment of each kind of surface, and would end with a number. */
++		OSDictionary *alignment = OSDictionary::withCapacity(1);
++		OSNumber *linear = OSNumber::withNumber(64ULL, 32);
++		if (alignment != NULL && linear != NULL) {
++			alignment->setObject("PlaneBaseAlignmentLinear", linear);
++			setProperty("DisplayPipePlaneBaseAlignment", alignment);
++		}
++		OSSafeReleaseNULL(linear);
++		OSSafeReleaseNULL(alignment);
++	}
+ 	registerService();
+ 	IOLog("SWEET FB: AppleCLCD %ux%u stride %u at 0x%llx, default surface %u, presented as %ux%u\n",
+ 	    fWidth, fHeight, fRowBytes, fPhys, fSurface->id, fLogicalW, fLogicalH);
+@@ -487,8 +502,6 @@ sweet_fb_swap_from_11(uint8_t *rec, const uint8_t *old)
+ 	memcpy(rec + 0x104, old + 0xc0, 4);                              /* layers in use */
+ }
+ 
+-extern "C" bool sweet_old_userland(void);       /* osfmk/ipc/mach_msg.c */
+-extern "C" bool sweet_userland_before(uint32_t version);
+ 
+ static uint64_t sweet_fb_logged[2];     /* selectors already logged (< 128) */
+ 
 diff --git a/iokit/Kernel/arm/SweetSurface.cpp b/iokit/Kernel/arm/SweetSurface.cpp
 index 922e3a1..7b45cb7 100644
 --- a/iokit/Kernel/arm/SweetSurface.cpp
@@ -94,3 +179,38 @@ index 922e3a1..7b45cb7 100644
  		switch (selector) {
  		case kSweetSurfaceOldRelease:
  			return trapRelease((void *)(uintptr_t)arg0, NULL, NULL, NULL, NULL, NULL);
+diff --git a/iokit/Kernel/arm/SweetWiFi.cpp b/iokit/Kernel/arm/SweetWiFi.cpp
+index f298e1b..8f9933a 100644
+--- a/iokit/Kernel/arm/SweetWiFi.cpp
++++ b/iokit/Kernel/arm/SweetWiFi.cpp
+@@ -149,6 +149,16 @@ public:
+ 
+ OSDefineMetaClassAndStructors(IO80211Interface, IOEthernetInterface);
+ 
++/* The wifid of iOS 13 takes no interface without this service, which it only looks for by its class. */
++class IO80211Controller : public IOService {
++	OSDeclareDefaultStructors(IO80211Controller);
++};
++
++OSDefineMetaClassAndStructors(IO80211Controller, IOService);
++
++extern "C" bool sweet_old_userland(void);       /* osfmk/ipc/mach_msg.c */
++extern "C" bool sweet_userland_before(uint32_t version);
++
+ static void
+ after(thread_call_t call, uint32_t ms)
+ {
+@@ -171,6 +181,13 @@ sweet_wifi_interface(IONetworkController *controller)
+ 	if (netif && !netif->init(controller)) {
+ 		OSSafeReleaseNULL(netif);
+ 	}
++	if (netif && sweet_old_userland() && !sweet_userland_before(13)) {
++		IO80211Controller *service = new IO80211Controller;
++		if (service && service->init() && service->attach(controller)) {
++			service->registerService();
++		}
++		OSSafeReleaseNULL(service);
++	}
+ 	return netif;
+ }
+ 
