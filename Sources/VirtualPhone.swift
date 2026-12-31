@@ -20,9 +20,13 @@ struct VirtualPhone {
 
     static let all = [
         VirtualPhone(board: "n51ap", name: "iPhone 5s", system: 11, width: 640, height: 1136, memory: 2 << 30, diskSize: 8 << 30),
+        VirtualPhone(board: "n51ap", name: "iPhone 5s", system: 12, width: 640, height: 1136, memory: 2 << 30, diskSize: 8 << 30),
         VirtualPhone(board: "d201ap", name: "iPhone 8", system: 16, width: 750, height: 1334, memory: 3 << 30, diskSize: 32 << 30)
     ]
-    static func board(_ board: String) -> VirtualPhone? { all.first { $0.board == board } }
+    /// The one for a version like 11.4.1
+    static func board(_ board: String, version: String) -> VirtualPhone? {
+        all.first { $0.board == board && String($0.system) == version.prefix { $0 != "." } }
+    }
 
     var screen: CGSize { CGSize(width: width, height: height) }
     var screenBytes: Int { width * height * 4 }
@@ -134,7 +138,7 @@ struct VirtualPhone {
             if system >= 16 {
                 try prepare16(disk, more: more, build: entry.build, changes: changes, hasSileo: parts.cydia != nil)
             } else {
-                try prepare11(disk, build: entry.build, changes: changes)
+                try prepareOld(disk, build: entry.build, changes: changes)
             }
             if let cydia = parts.cydia { try disk.unpack(Data(contentsOf: cydia, options: .alwaysMapped)) }
             if !keepsFirmware { disk.deletesImages() }
@@ -188,12 +192,14 @@ struct VirtualPhone {
     }
 
     /// Everything that is different from the system in the firmware
-    private func prepare11(_ disk: SystemDisk, build: String, changes: Data) throws {
+    private func prepareOld(_ disk: SystemDisk, build: String, changes: Data) throws {
         try prepare(disk, build: build)
-        // Depending on the country, there is either Videos or TV. A step of the first start removes the other one, and would
-        // wait forever, as neither is installed the usual way.
-        try disk.remove("private/var/staged_system_apps/Videos.app")
-        try disk.remove("System/Library/DataClassMigrators/VideosMigrator.migrator")
+        if system < 12 {
+            // Depending on the country, there is either Videos or TV. A step of the first start removes the other one, and would
+            // wait forever, as neither is installed the usual way.
+            try disk.remove("private/var/staged_system_apps/Videos.app")
+            try disk.remove("System/Library/DataClassMigrators/VideosMigrator.migrator")
+        }
         try installApps(on: disk)
         try disk.replace("private/etc/fstab", with: Data("/dev/vblkroot0 / hfs rw 0 1\n".utf8))
         try disk.changeCache("System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64", changes)

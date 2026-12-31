@@ -1,6 +1,6 @@
-"""dsc.py syms <image regex> <symbol regex> | dis <image regex> <symbol regex> [n]: look into iOS 11's shared cache"""
+"""dsc.py syms <image regex> <symbol regex> | dis <image regex> <symbol regex> [n]: look into the shared cache of iOS 11 (or 12 with IOS=12)"""
 import sys, struct, mmap, re, bisect
-import os; P=os.environ['IOS11_CACHE']   # dyld_shared_cache_arm64 of iOS 11.4.1 for the iPhone6,1
+import os; P=os.environ['IOS%s_CACHE'%os.environ.get('IOS','11')]   # dyld_shared_cache_arm64 of iOS 11.4.1 or 12.5.8 for the iPhone6,1
 f=open(P,'rb'); M=mmap.mmap(f.fileno(),0,prot=mmap.PROT_READ)
 mo,mc,io,ic=struct.unpack_from('<IIII',M,16)
 maps=[struct.unpack_from('<QQQ',M,mo+32*i) for i in range(mc)]

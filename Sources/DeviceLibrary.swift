@@ -217,7 +217,7 @@ final class DeviceLibrary: ObservableObject {
         try manager.createDirectory(at: workFolder, withIntermediateDirectories: true)
         defer { try? LightTouchDevices.remove(workFolder) }
         try excludeFromBackup(folder)
-        if let phone = VirtualPhone.board(entry.board) {
+        if let phone = VirtualPhone.board(entry.board, version: entry.version) {
             try keepDownloads(of: file == nil ? [entry.id] : [])
             try checkFreeSpace(for: entry, downloads: file == nil && !manager.fileExists(atPath: download(of: entry.id).path))
             return try await setUpVirtualPhone(phone, entry, from: file, installsCydia: installsCydia, report: report, show: show)
@@ -519,13 +519,13 @@ final class DeviceLibrary: ObservableObject {
         }
     }
 
-    func start(_ id: String, board: String, store: QEMUFileStore) {
+    func start(_ id: String, board: String, version: String, store: QEMUFileStore) {
         guard task == nil, !store.isRunning else { return }
         store.refreshJITStatus()
         do {
             try Self.check(board: board)
             guard store.jitAvailable else { throw LightTouchDevices.Failure(store.jitDescription) }
-            if let phone = VirtualPhone.board(board) { return try startVirtualPhone(phone, id, store: store) }
+            if let phone = VirtualPhone.board(board, version: version) { return try startVirtualPhone(phone, id, store: store) }
             let machines = try Self.machines()
             LightTouchDevices.use(machines)
             guard let machine = machines.first(where: { $0.board == board }) else {
@@ -540,10 +540,10 @@ final class DeviceLibrary: ObservableObject {
             if let repair = LightTouchDevices.neededRepairs(base: base, changes: folder.appendingPathComponent("changes"),
                                                             wasCut: FileManager.default.fileExists(atPath: running.path))
                 .first(where: { !repaired.contains(id + $0.rawValue) }) {
-                return self.repair(repair, of: id) { [weak self] in self?.start(id, board: board, store: store) }
+                return self.repair(repair, of: id) { [weak self] in self?.start(id, board: board, version: version, store: store) }
             }
             if LightTouchDevices.hasWaitingPackages(base: base, serial: Self.console(of: id)) {
-                return installPackages(id) { [weak self] in self?.start(id, board: board, store: store) }
+                return installPackages(id) { [weak self] in self?.start(id, board: board, version: version, store: store) }
             }
             if LightTouchDevices.needsForcedWiFi(base: base) {
                 unsetenv("IT_WIFI_AUTOJOIN")
@@ -573,7 +573,7 @@ final class DeviceLibrary: ObservableObject {
                 if engine?.wasCut == false { try? FileManager.default.removeItem(at: running) }
                 guard !byUser, let self, let store,
                       LightTouchDevices.hasWaitingPackages(base: base, serial: Self.console(of: id)) else { return }
-                start(id, board: board, store: store)
+                start(id, board: board, version: version, store: store)
             }
         } catch {
             message = (id, Self.describe(error))
@@ -656,7 +656,7 @@ final class DeviceLibrary: ObservableObject {
         guard task == nil, installed.contains(id), lighttouch_state() != Int32(QEMU_IOS_STATE_RUNNING.rawValue) else { return nil }
         message = nil
         let folder = Self.folder(of: id)
-        if VirtualPhone.board(board) != nil {
+        if VirtualPhone.board(board, version: version) != nil {
             let disk = StoredDisk(
                 base: folder.appendingPathComponent("base/\(VirtualPhone.File.disk)"),
                 changes: folder.appendingPathComponent("changes/\(VirtualPhone.File.disk)"),

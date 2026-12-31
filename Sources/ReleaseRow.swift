@@ -109,7 +109,7 @@ struct ReleaseRow: View {
                 if release.isBuiltIn {
                     fileStore.startBoot()
                 } else if let id = release.version.id {
-                    library.start(id, board: release.device.board, store: fileStore)
+                    library.start(id, board: release.device.board, version: release.version.version, store: fileStore)
                 }
             }
             .disabled(isBusy || !canRun)

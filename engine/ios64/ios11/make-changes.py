@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Makes the list of changes to iOS 11.4.1's shared cache (iPhone6,1) that the app applies on the phone.
+"""Makes the list of changes to the shared cache of iOS 11.4.1 or 12.5.8 (iPhone6,1) that the app applies on the phone.
 
 Usage: IOS11_CACHE=dyld_shared_cache_arm64 make-changes.py <patch.json from ../gl/glblob.py> <output>
+       IOS=12 IOS12_CACHE=... the same for iOS 12
 
 The list has only what this app puts there, and where: see i64_change_cache() in ../disk/signature.c for the format. It
 is for one version of the cache, whose identifier it has. ../gl/README.md tells how to make patch.json.
@@ -14,10 +15,9 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../gl"))
 import dsc  # noqa: E402
 
-BOARDS, BOARD, ROW = 0x1814701B8, 103, 0x28
-CHANGES = [
+CHANGES = {11: [
     # MobileGestalt's table of boards: this one is a development device. No server activates the emulated one.
-    (BOARDS + BOARD * ROW + 0x18, "01"),
+    (0x1814701B8 + 103 * 0x28 + 0x18, "01"),
     # CoreAnimation draws layers with OpenGL ES that only Metal can draw on the side,
     (0x184FABC14, "07000014"),
     # and gives it the length of the rows of an image with version 2 as well.
@@ -27,7 +27,14 @@ CHANGES = [
     # WebCore::IOSurface::allowConversionFromFormatToFormat: no. The chip for it is missing, and Safari ended when it left
     # a page. It keeps its picture of the page as it is then.
     (0x1894D1C20, "00008052c0035fd6"),
-]
+], 12: [
+    # The same places in iOS 12
+    (0x18145F090 + 0x18, "01"),
+    (0x18531EE4C, "06000014"),
+    (0x185331B3C, "09710c1229010d320809153208090f321f0800710881891a"),
+    (0x1932F9FB0, "00008052c0035fd6"),  # -[SBFStaticWallpaperView imageRequiresLuminanceTreatment]
+    (0x1899F97B4, "00008052c0035fd6"),
+]}[int(os.environ.get("IOS", "11"))]
 
 
 def main(patch, output):

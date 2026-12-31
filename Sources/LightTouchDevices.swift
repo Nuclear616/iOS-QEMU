@@ -59,7 +59,7 @@ enum LightTouchDevices {
 
     /// Whether the device has to run once while it is being set up, to create the keys for its data.
     static func startsDuringSetup(_ entry: FirmwareEntry) -> Bool {
-        VirtualPhone.board(entry.board) != nil || FirmwareEntry.dataProtection(version: entry.version)
+        VirtualPhone.board(entry.board, version: entry.version) != nil || FirmwareEntry.dataProtection(version: entry.version)
     }
 
     /// Whether there is a Cydia for this version. The converter has the iPhone 5's for iOS 8 and 9. iOS 10 only loads

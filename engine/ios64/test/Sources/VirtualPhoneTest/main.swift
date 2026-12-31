@@ -1,4 +1,5 @@
-// Does what the app does with a 64-bit iPhone, but on a computer. The variable BOARD names it, n51ap without one.
+// Does what the app does with a 64-bit iPhone, but on a computer. The variables BOARD and
+// VERSION name it, n51ap and 11 without them.
 //
 // VirtualPhoneTest setup <ipsw> <kernel> <tree.bin> <changes.bin> <engine> <new device>
 //     Sets the device up. engine is a qemu-system-aarch64 with engine/lighttouch/patches and engine/ios64/engine-patches.
@@ -15,7 +16,7 @@ let command = Array(CommandLine.arguments.dropFirst())
 func url(_ index: Int) -> URL { URL(fileURLWithPath: command[index]) }
 func parts(_ index: Int) -> VirtualPhone.Parts { .init(kernel: url(index), tree: url(index + 1), changes: url(index + 2),
                                                          sound: sound, soundInfo: sound.map { _ in URL(fileURLWithPath: "../sound/Info.plist") }, cydia: cydia) }
-let phone = VirtualPhone.board(ProcessInfo.processInfo.environment["BOARD"] ?? "n51ap")!
+let phone = VirtualPhone.board(ProcessInfo.processInfo.environment["BOARD"] ?? "n51ap", version: ProcessInfo.processInfo.environment["VERSION"] ?? "11")!
 let inPlace = ProcessInfo.processInfo.environment["IN_PLACE"] != nil
 let sound = ProcessInfo.processInfo.environment["SOUND"].map(URL.init(fileURLWithPath:))
 let symbol = Cellular.Symbol(rawValue: ProcessInfo.processInfo.environment["SYMBOL"] ?? "") ?? .wiFi
