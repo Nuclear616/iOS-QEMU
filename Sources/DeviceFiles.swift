@@ -20,10 +20,12 @@ final class DeviceFiles: ObservableObject, Identifiable {
     @Published private(set) var revision = 0
     @Published var message: String?
     let savesAtOnce: Bool
-    private let board: Board
+    /// Not on the 64-bit devices, which only take apps that were made for them
+    var takesApps: Bool { board != nil }
+    private let board: Board?
     private let disk: any DiskAccess
 
-    init(_ disk: any DiskAccess, version: String, board: Board) {
+    init(_ disk: any DiskAccess, version: String, board: Board?) {
         (self.disk, self.version, self.board, savesAtOnce) = (disk, version, board, disk.savesAtOnce)
     }
 
@@ -83,7 +85,7 @@ final class DeviceFiles: ObservableObject, Identifiable {
         defer { if isOutside { file.stopAccessingSecurityScopedResource() } }
         // If the app can't be installed, these must not go with it.
         if hasChanges { await save() }
-        guard phase == .open else { return }
+        guard phase == .open, let board else { return }
         phase = .working("Reading \(file.lastPathComponent)", nil)
         do {
             let app = try await Task.detached { try AppPackage(file) }.value

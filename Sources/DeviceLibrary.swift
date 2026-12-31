@@ -649,14 +649,21 @@ final class DeviceLibrary: ObservableObject {
     // MARK: Files of a device
 
     /// Whether they can be read while the device is off
-    static func canOpenFiles(board: String) -> Bool { !LightTouchDevices.encryptsData(board) && VirtualPhone.board(board) == nil }
+    static func canOpenFiles(board: String) -> Bool { !LightTouchDevices.encryptsData(board) }
 
     /// The disk of a device that is off
     func files(of id: String, version: String, board: String) -> DeviceFiles? {
-        guard task == nil, installed.contains(id), lighttouch_state() != Int32(QEMU_IOS_STATE_RUNNING.rawValue),
-              let board = Board(rawValue: board) else { return nil }
+        guard task == nil, installed.contains(id), lighttouch_state() != Int32(QEMU_IOS_STATE_RUNNING.rawValue) else { return nil }
         message = nil
         let folder = Self.folder(of: id)
+        if VirtualPhone.board(board) != nil {
+            let disk = StoredDisk(
+                base: folder.appendingPathComponent("base/\(VirtualPhone.File.disk)"),
+                changes: folder.appendingPathComponent("changes/\(VirtualPhone.File.disk)"),
+                work: Self.workFolder.appendingPathComponent("disk", isDirectory: true), version: version, isImage: true)
+            return DeviceFiles(disk, version: version, board: nil)
+        }
+        guard let board = Board(rawValue: board) else { return nil }
         let disk = StoredDisk(
             base: folder.appendingPathComponent("base", isDirectory: true),
             changes: folder.appendingPathComponent("changes", isDirectory: true),

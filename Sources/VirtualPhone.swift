@@ -92,7 +92,7 @@ struct VirtualPhone {
         }
     }
 
-    private enum File {
+    enum File {
         static let disk = "disk.img"
         static let tree = "devicetree.im4p"
         static let image = "kernel.img"

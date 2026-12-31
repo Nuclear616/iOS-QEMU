@@ -13,6 +13,7 @@ struct ReleaseRow: View {
     @State private var isChoosing = false
     @State private var isDeleting = false
     @State private var files: DeviceFiles?
+    @State private var isTellingWhere = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -73,8 +74,9 @@ struct ReleaseRow: View {
                 if release.isBuiltIn { fileStore.cancelDownload() } else { library.cancel() }
             }
         } else if library.has(release, store: fileStore) {
-            if place == .home, let id = release.version.id, DeviceLibrary.canOpenFiles(board: release.device.board) {
+            if place == .home, let id = release.version.id {
                 Button {
+                    guard DeviceLibrary.canOpenFiles(board: release.device.board) else { return isTellingWhere = true }
                     files = library.files(of: id, version: release.version.version, board: release.device.board)
                 } label: {
                     Image(systemName: "folder.fill").font(.system(size: 17)).foregroundStyle(Color(white: 0.55))
@@ -83,6 +85,11 @@ struct ReleaseRow: View {
                 .buttonStyle(.plain).accessibilityLabel("Apps and files of \(release.name)")
                 .disabled(isBusy)
                 .sheet(item: $files) { DevicePage(title: release.name, files: $0) }
+                .alert("Apps and Files", isPresented: $isTellingWhere) {
+                    Button("OK") {}
+                } message: {
+                    Text("This device encrypts its data, so only it can open its files. Start it, and tap the folder beside its screen when the Home screen is there.")
+                }
             }
             Button { isDeleting = true } label: {
                 Image(systemName: "trash.fill").font(.system(size: 16)).foregroundStyle(Color(white: 0.55))

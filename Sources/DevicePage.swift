@@ -75,6 +75,17 @@ struct DevicePage: View {
                     .buttonStyle(ClassicButtonStyle(tint: .blue, isBig: true)).classicRow()
             }
         }
+        if files.takesApps { apps }
+        ClassicGroup(header: "Files", footer: files.savesAtOnce ? "Everything on the disk of the running device. Each change counts at once."
+                         : "Everything on the disk of the device. If it does not start after a change, erase what it saved with the trash next to it.") {
+            ClassicLink(icon: .folder, title: "All Files", detail: "/") { FolderPage(path: "/", back: title, files: files) }
+            ClassicLink(icon: .folder, title: "User", detail: "/var/mobile") {
+                FolderPage(path: "/var/mobile", back: title, files: files)
+            }
+        }
+    }
+
+    private var apps: some View {
         ClassicGroup(header: "Apps", footer: "From an IPA file. It has to be made for this iOS version or an older one, and it must not be encrypted: apps right from the App Store are, and only open on the device that they were bought for.") {
             ForEach(files.apps) { app in
                 HStack {
@@ -97,13 +108,6 @@ struct DevicePage: View {
                             titleVisibility: .visible, presenting: removed) { app in
             Button("Delete", role: .destructive) { Task { await files.uninstall(app) } }
         } message: { _ in Text("This also deletes its data.") }
-        ClassicGroup(header: "Files", footer: files.savesAtOnce ? "Everything on the disk of the running device. Each change counts at once."
-                         : "Everything on the disk of the device. If it does not start after a change, erase what it saved with the trash next to it.") {
-            ClassicLink(icon: .folder, title: "All Files", detail: "/") { FolderPage(path: "/", back: title, files: files) }
-            ClassicLink(icon: .folder, title: "User", detail: "/var/mobile") {
-                FolderPage(path: "/var/mobile", back: title, files: files)
-            }
-        }
     }
 }
 

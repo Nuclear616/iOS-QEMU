@@ -151,11 +151,15 @@ case "repair" where command.count == 2:
 case "disk" where command.count >= 3:
     let started = Date()
     func tell(_ text: String) { print(String(format: "%6.1f s  ", Date().timeIntervalSince(started)) + text) }
-    let disk = try DeviceDisk(base: url(1).appendingPathComponent("base", isDirectory: true),
-                              changes: url(1).appendingPathComponent("changes", isDirectory: true), work: url(2))
+    let base = url(1).appendingPathComponent("base", isDirectory: true)
+    let changes = url(1).appendingPathComponent("changes", isDirectory: true)
+    // A 64-bit device has an image as its disk.
+    let image = base.appendingPathComponent("disk.img"), hasImage = FileManager.default.fileExists(atPath: image.path)
+    let disk = hasImage ? try DeviceDisk(image: image, changes: changes.appendingPathComponent("disk.img"), work: url(2))
+        : try DeviceDisk(base: base, changes: changes, work: url(2))
     tell("open")
-    guard let lock = try DeviceLock.read(base: url(1).appendingPathComponent("base", isDirectory: true)),
-          let version = lock.productVersion, let board = lock.board.flatMap(Board.init(rawValue:)) else { fatalError() }
+    let lock = hasImage ? nil : try DeviceLock.read(base: base)
+    let version = lock?.productVersion ?? "11.0", board = lock?.board.flatMap(Board.init(rawValue:)) ?? .n42
     var index = 3
     func next() -> String { index += 1; return command[index - 1] }
     while index < command.count {

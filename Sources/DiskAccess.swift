@@ -31,11 +31,12 @@ protocol DiskAccess: Actor {
 /// The disk of a device that is off
 actor StoredDisk: DiskAccess {
     nonisolated let savesAtOnce = false
-    private let base: URL, changes: URL, work: URL, version: String
+    private let base: URL, changes: URL, work: URL, version: String, isImage: Bool
     private var opened: DeviceDisk?
 
-    init(base: URL, changes: URL, work: URL, version: String) {
-        (self.base, self.changes, self.work, self.version) = (base, changes, work, version)
+    /// With isImage, base and changes are images of the disk, and otherwise folders of a device with flash.
+    init(base: URL, changes: URL, work: URL, version: String, isImage: Bool = false) {
+        (self.base, self.changes, self.work, self.version, self.isImage) = (base, changes, work, version, isImage)
     }
 
     private var disk: DeviceDisk {
@@ -47,7 +48,8 @@ actor StoredDisk: DiskAccess {
 
     func open() throws {
         close()
-        opened = try DeviceDisk(base: base, changes: changes, work: work)
+        opened = isImage ? try DeviceDisk(image: base, changes: changes, work: work)
+            : try DeviceDisk(base: base, changes: changes, work: work)
     }
 
     func save() async throws {
@@ -72,7 +74,7 @@ actor StoredDisk: DiskAccess {
     func rename(_ path: String, to name: String) throws { try disk.rename(path, to: name) }
     func setMode(_ path: String, _ mode: UInt16) throws { try disk.setAttributes(path, mode: mode) }
 
-    func apps() throws -> [AppPackage.Installed] { try AppPackage.apps(on: disk, version: version) }
+    func apps() throws -> [AppPackage.Installed] { isImage ? [] : try AppPackage.apps(on: disk, version: version) }
     func install(_ app: AppPackage, from file: URL, progress: @escaping @Sendable (Double) -> Void) throws {
         try app.install(on: disk, version: version, progress: progress)
     }

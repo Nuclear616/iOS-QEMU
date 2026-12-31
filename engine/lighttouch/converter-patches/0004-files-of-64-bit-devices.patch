@@ -1,0 +1,71 @@
+From: iOS QEMU
+Subject: [PATCH] the files of 64-bit devices
+
+The disk of these devices is an image with one volume and no flash. DeviceDisk opens it too, for the file manager.
+---
+
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/DeviceDisk.swift b/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/DeviceDisk.swift
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/DeviceDisk.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/DeviceDisk.swift
+@@ -8,10 +8,15 @@
+ // The volumes are taken out of the flash into images in `work`. The images are edited, and saving lays them out as a
+ // new flash that takes the place of the one in `changes`. The first iPhone's and iPod touch's flash is a log that only
+ // their FTL can write anew, so there the changed pages are written over the ones they were read from, in a copy.
++//
++// The disk of a 64-bit device is an image with one volume and no flash: a copy of it is edited, and takes its place.
+ 
+ import Foundation
+ import HostRuntime
+ 
++/// Puts one file in the place of another at once, unlike FileManager. (Inside the class, rename is something else.)
++private func movedInPlace(_ file: URL, _ place: URL) -> Bool { rename(file.path, place.path) == 0 }
++
+ public final class DeviceDisk {
+     public struct Item: Sendable, Equatable, Identifiable {
+         /// From the root, with no link in it but the item itself
+@@ -42,7 +47,8 @@ public final class DeviceDisk {
+     static let dataFolder = "private/var"
+ 
+     private let base: URL, changes: URL, work: URL
+-    private let board: VolumeRebuild.Board
++    /// nil for a disk that is an image
++    private let board: VolumeRebuild.Board?
+     private let system: HFSPlusWriter
+     private let data: HFSPlusWriter?
+     public private(set) var hasChanges = false
+@@ -83,6 +89,21 @@ public final class DeviceDisk {
+         data = writers["data"]
+     }
+ 
++    /// Opens a disk that is an image. The one at `changes` has everything that is on it, and may not exist yet.
++    public init(image: URL, changes: URL, work: URL) throws {
++        (base, self.changes, self.work, board, data) = (image, changes, work, nil, nil)
++        let manager = FileManager.default
++        try manager.createDirectory(at: work, withIntermediateDirectories: true)
++        let copy = work.appendingPathComponent("disk.img")
++        try? manager.removeItem(at: copy)
++        // On iOS, both share their contents until one of them changes.
++        try manager.copyItem(at: manager.fileExists(atPath: changes.path) ? changes : image, to: copy)
++        try HFSPlusJournal.replay(copy)
++        system = try HFSPlusWriter(copy)
++        if try HFSPlusVolume(copy).journal() == nil { try system.recover() }
++        system.date = UInt32(clamping: Int64(Date().timeIntervalSince1970 + HFSPlusWriter.hfsEpoch))
++    }
++
+     // MARK: Reading
+ 
+     /// The volume that has the item at `path` (no link on the way), and its path there
+@@ -224,6 +245,13 @@ public final class DeviceDisk {
+         try data?.close()
+         guard hasChanges else { return }
+         let manager = FileManager.default
++        guard let board else {
++            try manager.createDirectory(at: changes.deletingLastPathComponent(), withIntermediateDirectories: true)
++            guard movedInPlace(system.url, changes) else {
++                throw Failure("The changes can’t be saved: \(String(cString: strerror(errno))).")
++            }
++            return
++        }
+         let nand = base.appendingPathComponent("nand", isDirectory: true)
+         let new = work.appendingPathComponent("nand", isDirectory: true)
+         switch board {
