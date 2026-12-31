@@ -268,6 +268,8 @@ struct VirtualPhone {
                 try disk.replace("\(materials)/\(name)", with: plain)
             }
         }
+        // The lock screen's clock has such a matrix from code. This is Apple's own switch for its color alone.
+        try disk.setPreferences(".GlobalPreferences", ["BSUIVibrancyEffectViewDisabled": true])
         try disk.setPreferences("com.apple.managedconfiguration.notbackedup", [
             "LockdownActivationIndicatesCloudConfigurationAvailable": false
         ])
