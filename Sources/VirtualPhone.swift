@@ -645,7 +645,7 @@ enum Services {
     private static let busy16 = Set("""
         ScreenTimeAgent StatusKitAgent UsageTrackingAgent amsengagementd ap.promotedcontentd appconduitd askpermissiond backupd \
         biomesyncd cloudsettingssyncagent duetexpertd familynotification gamed icloudsubscriptionoptimizerd liveactivitiesd \
-        mediastream.mstreamd newsd progressd rapportd routined securityuploadd sociallayerd tipsd transparencyStaticKey \
+        mediastream.mstreamd progressd rapportd routined securityuploadd sociallayerd tipsd transparencyStaticKey \
         transparencyd wifivelocityd
         """.split(separator: " ").map { "com.apple." + $0 })
 

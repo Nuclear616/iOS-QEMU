@@ -72,3 +72,14 @@ What is left out here is left out of the kernel of a real device too.
  kern_return_t bsd_exception(
  	exception_type_t        exception,
  	mach_exception_data_t   code,
+--- a/osfmk/kern/zalloc_internal.h
++++ b/osfmk/kern/zalloc_internal.h
+@@ -85,7 +85,7 @@
+ #if KASAN
+ #define ZALLOC_ENABLE_LOGGING           0
+ #elif DEBUG || DEVELOPMENT
+-#define ZALLOC_ENABLE_LOGGING           1
++#define ZALLOC_ENABLE_LOGGING           0  /* needs CONFIG_ZLEAKS */
+ #else
+ #define ZALLOC_ENABLE_LOGGING           0
+ #endif

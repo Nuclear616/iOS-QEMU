@@ -73,6 +73,8 @@ jobs:
       - name: Build
         if: steps.kernel.outputs.cache-hit != 'true'
         working-directory: dxb
+        env:
+          MAKEFLAGS: k  # One run shows the errors of all files.
         run: |
           set -o pipefail
           bash build.sh 2>&1 | tee ../build.log
