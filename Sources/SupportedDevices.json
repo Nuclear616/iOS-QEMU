@@ -1498,10 +1498,11 @@
    {
     "version": "16.7.16",
     "build": "20H392",
-    "status": "untested",
+    "status": "runs",
     "id": "d201ap-20H392",
     "setup": "download",
-    "size": 6035280776
+    "size": 6035280776,
+    "tried": true
    }
   ]
  },

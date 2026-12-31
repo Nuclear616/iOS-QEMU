@@ -53,7 +53,7 @@ QEMU cannot be initialized twice, as it never releases all that it has. So both 
 
 ## Devices and versions
 
-The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touch 2G, with Cydia, 8 GB and current certificates. Much of this file is about that one. The app does not offer the iPod touches any more, but those that someone already has still work, and stay on the Home page until they get deleted. The other is [the emulator](https://github.com/samhenrigold/qemu-ios) of [Light Touch](https://github.com/samhenrigold/LightTouchMac) by Sam Henri Gold. It runs everything else on the **iOS Versions** page: from the first iPhone with iPhone OS 1.0 to 3.1.3 (all but 2.0.2) and the iPhone 3G with 2.0 to 4.2.1 to the iPhone 3GS, the iPhone 4, the iPad with all versions from 3.2 to 5.1.1, iOS 6.1.3 on the iPhone 4S, and iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 on the iPhone 5.
+The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touch 2G, with Cydia, 8 GB and current certificates. Much of this file is about that one. The app does not offer the iPod touches any more, but those that someone already has still work, and stay on the Home page until they get deleted. The other is [the emulator](https://github.com/samhenrigold/qemu-ios) of [Light Touch](https://github.com/samhenrigold/LightTouchMac) by Sam Henri Gold. It runs everything else on the **iOS Versions** page: from the first iPhone with iPhone OS 1.0 to 3.1.3 (all but 2.0.2) and the iPhone 3G with 2.0 to 4.2.1 to the iPhone 3GS, the iPhone 4, the iPad with all versions from 3.2 to 5.1.1, iOS 6.1.3 on the iPhone 4S, and iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 on the iPhone 5. iOS 11.4.1 and 16.7.16 have a third one, see below.
 
 **Get** downloads the firmware from Apple, checks it, and turns it into a device on the iPhone itself, with Light Touch's converter. Where Apple does not offer a version, **Open** takes the file from you. Versions from 4.0 start once during that, to create the keys for their data, so they need JIT then. An iPhone runs all devices but the iPad, which needs an iPad.
 
@@ -88,11 +88,23 @@ This one works in another way. Nobody has an emulator of the iPhone 5s that show
 
 Its sound goes through an own driver in iOS's `mediaserverd` (`engine/ios64/sound`). The kernel puts it on the disk at each start, together with the time zone and the settings of the cellular network for the status bar (`Sources/StartFiles.swift`, `engine/ios64/kernel-patches/0218-files-from-the-start.patch`), so devices that were set up before have it too. It has no microphone, camera, Bluetooth or Touch ID, and the data on its disk isn't encrypted.
 
+## The iPhone 8 with iOS 16.7.16
+
+It works like iOS 11, on the same kernel and machine (`prepare16` in `Sources/VirtualPhone.swift`). What is different:
+
+- Parts of the system come in images of their own, the cryptexes, which the set-up puts into the same disk.
+- The libraries are in a shared cache of many files. `engine/ios64/ios16/changes.bin` has the places that change in them, with the page hashes made again on the phone: iOS 16 draws with Metal alone, so CoreAnimation gets its OpenGL ES part back, with the library of `engine/ios64/gl`.
+- That part has no code for the color matrices of text on blurred backgrounds, and leaves such text out. `Sources/PlainStyles.swift` turns them into plain colors.
+- What needs Metal itself doesn't work, and there is no sound yet.
+- **Sileo** takes the place of Cydia. `guest/make-sileo.py` packs it with the packages of [Procursus](https://github.com/ProcursusTeam/Procursus) that it needs, both as their makers build them, into `/var/jb`, as on “rootless” jailbreaks. Packages for these install. There are no tweaks, as nothing loads them into other apps.
+
 ## Files and apps
 
 The folder button next to a device, and the one above the screen of a running iPhone 4S or 5, open the page with its apps and its file system. Files and folders can be opened, changed, added, saved to this iPhone, renamed and deleted, and their permissions changed. The same page installs apps from `.ipa` files and removes them again.
 
 The devices up to the iPhone 4 and the iPad have to be shut down for that, as the app then changes their disk itself (`Sources/DiskAccess.swift`, and the converter's own code for the file system). The iPhone 4S and 5 encrypt their data, so they have to run, and a small program in them does the work (`Sources/GuestAgent.swift`, `engine/lighttouch/guest`), so an iPhone 5 that was set up before version 0.16 has to be set up again.
+
+The iPhone 5s and 8 have to be shut down as well, and only their files can be changed, as their apps need more than a copy (`Sources/DiskAccess.swift`).
 
 Apps have to fit the device: they name the oldest version that they run on, and the app says so if the device is older. iPhone OS 1 only takes apps that were made for it. iPhone OS 2 opens an app that the store did not sign only from the folder of the system's own apps, so it goes there. Apps that are still encrypted, as the App Store delivers them, are refused. Opening an imported app was tried on 2.2.1, 3.1.3, 4.2.1, 5.1.1, 6.1.3, 8.4.1 and 10.3.4. `test/app` builds the app for these tests, and `.github/workflows/test-app.yml` also [one by somebody else](https://github.com/ios6-apps/ios6-redditreader), which reads Reddit on iOS 6.
 
@@ -142,6 +154,8 @@ The **Build IPA with iOS QEMU Runtime** workflow compiles the two emulators and 
 - The first iPhone and the iPhone 3G switch their processor off about a minute after the display, as the real ones do (from iPhone OS 2 on). The Home button wakes them, but an alarm does not yet.
 - Ringtones and music are silent on these two, as the chip that decodes them is not emulated. The sounds of the system play.
 - iPhone OS 2.0.2 is missing on them. Nobody has published the keys of its files.
+- iPhones 5s that were set up before version 0.23 miss some of Apple's apps, like Weather and Maps, until they are set up again.
+- iOS 16 is slower than iOS 11, above all in the first minutes after a start. The wallpaper stays black for a minute or two if the Home button is pressed as soon as the lock screen appears. Wallet stays empty, as it waits for the chip of Apple Pay, and the apps of Apple's services need an Apple ID, with which signing in was not tried.
 - iPhone OS 1.1.4 sometimes stops at the Apple logo if the iPhone is busy at that moment. Starting it again helps.
 - Devices from before version 0.7 of the app have to be set up again for Cydia and the current certificates, and those with iOS 7 from before 0.23 or iOS 9 from before 0.10.1 for the packages of Cydia. The app adds Cydia's sources to those with iOS 7 by itself, but a package can't be installed there.
 - iOS 7 is new and only 7.1.2 has been tested. Its first start takes a few minutes, and it reacts slowly for the first two or three minutes after every start, while it does its own work in the background. Its Bluetooth is off.
