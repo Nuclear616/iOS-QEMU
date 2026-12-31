@@ -1,0 +1,226 @@
+From: iOS QEMU
+iOS on the virt machine: pages of 16 KB, and exceptions without the global lock
+
+The kernel for 64-bit iOS has pages of 16 KB, and nothing smaller. With the emulator's pages of 4 KB, each of them took four misses
+of the TLB. The cache of jump targets keeps its spread, which went by the number of bits in a page: it still tells code apart that
+lies within one page of 16 KB.
+
+Each return from an exception, which is every system call and every page fault, took the lock that all processors and the display
+share, only to tell the interrupt controller about a change that it needs to know of with EL2 or EL3 alone.
+
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -162,9 +162,10 @@
+     /* The page may be mapped in any address space; stale caches are skipped. */
+     bank = jc->bank;
+     p = tb_jmp_cache_page_hash(page_addr);
+-    /* A target page beyond 4K has several hashes: any cache may have it. */
+-    users = TARGET_PAGE_BITS > TB_JMP_CACHE_PAGES_SHIFT ? -1 : bank->pages[p];
++    users = bank->pages[p] & bank->groups[i0 >> TB_JMP_PAGE_BITS];
+     epoch = qatomic_read(&bank->epoch);
++    /* A stale cache is emptied before its next use. */
++    bank->groups[i0 >> TB_JMP_PAGE_BITS] &= ~users;
+     for (; users; users &= users - 1) {
+         CPUJumpCache *each = &bank->cache[ctz64(users)];
+ 
+@@ -175,7 +176,8 @@
+             qatomic_set(&each->array[i0 + i].tb, NULL);
+         }
+     }
+-    if (bank->shared_pages[p] || TARGET_PAGE_BITS > TB_JMP_CACHE_PAGES_SHIFT) {
++    if (bank->shared_pages[p] && bank->shared_groups[i0 >> TB_JMP_PAGE_BITS]) {
++        bank->shared_groups[i0 >> TB_JMP_PAGE_BITS] = false;
+         for (i = 0; i < TB_JMP_PAGE_SIZE; i++) {
+             qatomic_set(&bank->shared.array[i0 + i].tb, NULL);
+         }
+@@ -708,17 +710,19 @@
+ 
+ /*
+  * Discard jump cache entries for any tb which might potentially overlap the
+- * flushed pages, which includes the previous page. The guest flushes a page of
+- * several target pages (16K) once, by its first address.
++ * flushed pages, which includes the previous one. The jump cache has its slots
++ * and its filter by 4K, whatever the size of a page: a page of 16K has the
++ * slots of four, and is flushed once, by its first address.
+  */
+ static void tb_jmp_cache_clear_range(CPUState *cpu, vaddr addr, vaddr len)
+ {
+-    vaddr size = (vaddr)1 << MAX(cpu->tlb_multi_page_bits, TARGET_PAGE_BITS);
+-    vaddr first = addr & -size, n = (((addr + len - 1) | (size - 1)) - first) / TARGET_PAGE_SIZE + 2;
++    const vaddr step = 1 << TB_JMP_CACHE_PAGES_SHIFT;
++    vaddr size = (vaddr)1 << MAX(cpu->tlb_multi_page_bits, MAX(TARGET_PAGE_BITS, TB_JMP_CACHE_PAGES_SHIFT));
++    vaddr first = addr & -size, n = (((addr + len - 1) | (size - 1)) - first) / step + 2;
+ 
+-    first -= TARGET_PAGE_SIZE;
++    first -= step;
+     for (vaddr i = 0; i < n; i++) {
+-        tb_jmp_cache_clear_page(cpu, first + i * TARGET_PAGE_SIZE);
++        tb_jmp_cache_clear_page(cpu, first + i * step);
+     }
+ }
+ 
+--- a/accel/tcg/tb-hash.h
++++ b/accel/tcg/tb-hash.h
+@@ -32,7 +32,7 @@
+    addresses on the same page.  The top bits are the same.  This allows
+    TLB invalidation to quickly clear a subset of the hash table.  */
+ #ifndef TB_JMP_PAGE_BITS
+-#define TB_JMP_PAGE_BITS (TB_JMP_CACHE_BITS / 2)
++#define TB_JMP_PAGE_BITS TB_JMP_CACHE_GROUP_BITS
+ #endif
+ #define TB_JMP_PAGE_SIZE (1 << TB_JMP_PAGE_BITS)
+ #define TB_JMP_ADDR_MASK (TB_JMP_PAGE_SIZE - 1)
+@@ -41,14 +41,14 @@
+ static inline unsigned int tb_jmp_cache_hash_page(vaddr pc)
+ {
+     vaddr tmp;
+-    tmp = pc ^ (pc >> (TARGET_PAGE_BITS - TB_JMP_PAGE_BITS));
+-    return (tmp >> (TARGET_PAGE_BITS - TB_JMP_PAGE_BITS)) & TB_JMP_PAGE_MASK;
++    tmp = pc ^ (pc >> (TB_JMP_CACHE_PAGES_SHIFT - TB_JMP_PAGE_BITS));
++    return (tmp >> (TB_JMP_CACHE_PAGES_SHIFT - TB_JMP_PAGE_BITS)) & TB_JMP_PAGE_MASK;
+ }
+ 
+ static inline unsigned int tb_jmp_cache_hash_func(vaddr pc, uint64_t cs_base)
+ {
+     vaddr tmp;
+-    tmp = pc ^ (pc >> (TARGET_PAGE_BITS - TB_JMP_PAGE_BITS));
++    tmp = pc ^ (pc >> (TB_JMP_CACHE_PAGES_SHIFT - TB_JMP_PAGE_BITS));
+     /*
+      * One PC can run under several cs_base values: an ARM guest with lazy VFP
+      * (iOS) runs the same code with FPEXC.EN clear and set, two TBs that
+@@ -57,7 +57,7 @@
+      * tb_jmp_cache_clear_page still covers them.
+      */
+     tmp ^= (uint32_t)(cs_base * 0x9e3779b1u) >> (32 - TB_JMP_PAGE_BITS);
+-    return (((tmp >> (TARGET_PAGE_BITS - TB_JMP_PAGE_BITS)) & TB_JMP_PAGE_MASK)
++    return (((tmp >> (TB_JMP_CACHE_PAGES_SHIFT - TB_JMP_PAGE_BITS)) & TB_JMP_PAGE_MASK)
+            | (tmp & TB_JMP_ADDR_MASK));
+ }
+ 
+--- a/accel/tcg/tb-jmp-cache.h
++++ b/accel/tcg/tb-jmp-cache.h
+@@ -77,6 +77,10 @@
+ #define TB_JMP_CACHE_PAGES_SHIFT 12
+ #define TB_JMP_CACHE_PAGES (1 << TB_JMP_CACHE_PAGES_BITS)
+ 
++/* The slots are in groups, one for all entries of a page (tb_jmp_cache_hash_page) */
++#define TB_JMP_CACHE_GROUP_BITS (TB_JMP_CACHE_BITS / 2)
++#define TB_JMP_CACHE_GROUPS (1 << (TB_JMP_CACHE_BITS - TB_JMP_CACHE_GROUP_BITS))
++
+ struct CPUJumpCacheBank {
+     struct rcu_head rcu;
+     uint64_t epoch;                         /* atomic */
+@@ -91,6 +95,12 @@
+     CPUJumpCache shared;
+     uint64_t pages[TB_JMP_CACHE_PAGES];     /* owner vCPU only; bit per context */
+     bool shared_pages[TB_JMP_CACHE_PAGES];  /* owner vCPU only */
++    /*
++     * Which caches have entries at all in the slots of a page, since these were
++     * last cleared: many of the pages flushed one after the other share them.
++     */
++    uint64_t groups[TB_JMP_CACHE_GROUPS];   /* owner vCPU only; bit per context */
++    bool shared_groups[TB_JMP_CACHE_GROUPS]; /* owner vCPU only */
+     CPUJumpCache cache[TB_JMP_CACHE_CONTEXTS];
+ };
+ 
+@@ -123,8 +133,10 @@
+ 
+     if (jc->bit) {
+         jc->bank->pages[p] |= jc->bit;
++        jc->bank->groups[h >> TB_JMP_CACHE_GROUP_BITS] |= jc->bit;
+     } else {
+         jc->bank->shared_pages[p] = true;
++        jc->bank->shared_groups[h >> TB_JMP_CACHE_GROUP_BITS] = true;
+     }
+     h &= ~1;
+     jc->array[h + 1].pc = jc->array[h].pc;
+--- a/hw/arm/virt.c
++++ b/hw/arm/virt.c
+@@ -3480,7 +3480,8 @@
+     mc->no_cdrom = 1;
+     mc->pci_allow_0_address = true;
+     /* We know we will never create a pre-ARMv7 CPU which needs 1K pages */
+-    mc->minimum_page_bits = 12;
++    /* 64-bit iOS has pages of 16K only, which take one entry of the TLB each with this. */
++    mc->minimum_page_bits = 14;
+     mc->possible_cpu_arch_ids = virt_possible_cpu_arch_ids;
+     mc->cpu_index_to_instance_props = virt_cpu_index_to_props;
+     mc->get_default_cpu_type = virt_get_default_cpu_type;
+--- a/hw/intc/arm_gicv3_cpuif.c
++++ b/hw/intc/arm_gicv3_cpuif.c
+@@ -3177,11 +3177,14 @@
+                 define_arm_cp_regs(cpu, gicv3_cpuif_ich_apxr23_reginfo);
+             }
+         }
+-        if (tcg_enabled() || qtest_enabled()) {
++        if ((tcg_enabled() || qtest_enabled()) &&
++            (arm_feature(&cpu->env, ARM_FEATURE_EL2) ||
++             arm_feature(&cpu->env, ARM_FEATURE_EL3))) {
+             /*
+              * We can only trap EL changes with TCG. However the GIC interrupt
+              * state only changes on EL changes involving EL2 or EL3, so for
+-             * the non-TCG case this is OK, as EL2 and EL3 can't exist.
++             * the non-TCG case this is OK, as EL2 and EL3 can't exist. Without
++             * these, a hook would only take the BQL for each exception.
+              */
+             arm_register_el_change_hook(cpu, gicv3_cpuif_el_change_hook, cs, true);
+         } else {
+--- a/target/arm/cpu.c
++++ b/target/arm/cpu.c
+@@ -1941,7 +1941,7 @@
+              * them the 1K tiny pages, and a PMSAv5 MPU region is at least
+              * 4K, so we can use 4K pages.
+              */
+-            pagebits = 12;
++            pagebits = arm_feature(env, ARM_FEATURE_AARCH64) ? 14 : 12;
+         } else {
+             /*
+              * For CPUs which might have tiny 1K pages, or which have an
+--- a/target/arm/tcg/helper-a64.c
++++ b/target/arm/tcg/helper-a64.c
+@@ -690,9 +690,14 @@
+         goto illegal_return;
+     }
+ 
+-    bql_lock();
+-    arm_call_pre_el_change_hook(cpu);
+-    bql_unlock();
++    /* As in helper_cpsr_write_eret: most exception returns need no BQL */
++    if (cpu->el_change_hooks_need_bql) {
++        bql_lock();
++        arm_call_pre_el_change_hook(cpu);
++        bql_unlock();
++    } else {
++        arm_call_pre_el_change_hook(cpu);
++    }
+ 
+     if (!return_to_aa64) {
+         env->aarch64 = false;
+@@ -757,9 +762,13 @@
+      */
+     aarch64_sve_change_el(env, cur_el, new_el, return_to_aa64);
+ 
+-    bql_lock();
+-    arm_call_el_change_hook(cpu);
+-    bql_unlock();
++    if (cpu->el_change_hooks_need_bql) {
++        bql_lock();
++        arm_call_el_change_hook(cpu);
++        bql_unlock();
++    } else {
++        arm_call_el_change_hook(cpu);
++    }
+ 
+     return;
+ 
+--- a/tcg/aarch64/tcg-target.c.inc
++++ b/tcg/aarch64/tcg-target.c.inc
+@@ -3608,7 +3608,7 @@
+  */
+ static void tcg_out_lookup_tb_probe(TCGContext *s)
+ {
+-    unsigned sh = TARGET_PAGE_BITS - TB_JMP_PAGE_BITS;
++    unsigned sh = TB_JMP_CACHE_PAGES_SHIFT - TB_JMP_PAGE_BITS;
+     const void *helper = helper_info_lookup_tb_ptr.func;
+     tcg_insn_unit *miss[4];
+     ptrdiff_t offset;

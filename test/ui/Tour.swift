@@ -280,12 +280,18 @@ final class Tour: XCTestCase {
         XCTAssertNoThrow(try data.write(to: file))
     }
 
-    /// Opens or closes the versions with this title.
+    /// Opens the page with the versions of this title.
     private func show(_ title: String) {
         let group = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title + ", ")).firstMatch
         // They may be further up or down.
         if !group.waitForExistence(timeout: 3) || !group.isHittable { for _ in 0..<3 { app.swipeDown() } }
         for _ in 0..<6 where !group.isHittable { app.swipeUp(velocity: .slow) }
+        group.tap()
+        // On a busy computer, a tap can get lost while the page still moves.
+        for _ in 0..<5 {
+            sleep(1)
+            if !group.isHittable { return }
+        }
         group.tap()
     }
 

@@ -629,7 +629,8 @@ final class DeviceLibrary: ObservableObject {
             changes: folder.appendingPathComponent("changes", isDirectory: true),
             parts: Self.parts(of: phone), serial: Self.console(of: id),
             work: Self.workFolder.appendingPathComponent("start", isDirectory: true),
-            files: StartFiles(system: phone.system, cellular: store.cellular, symbol: store.cellularSymbol))
+            files: StartFiles(system: phone.system, cellular: store.cellular, symbol: store.cellularSymbol,
+                              fullLook: store.speed == .quality))
         try Self.start(arguments, log: folder.appendingPathComponent("emulator.log"), is64Bit: true)
         message = nil
         let engine = LightTouchGuestEngine(panelSize: phone.screen, turnsOffWithin: 25)

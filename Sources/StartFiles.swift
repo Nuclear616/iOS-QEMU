@@ -32,7 +32,8 @@ struct StartFiles {
         add(folder + "/sound", driver, owner: 0, mode: 0o100755)
     }
 
-    init(system: Int, cellular: Cellular, symbol: Cellular.Symbol, zone: TimeZone = .current) {
+    /// With the full look, iOS 16 has its widgets, and see-through backgrounds that it is slow to draw.
+    init(system: Int, cellular: Cellular, symbol: Cellular.Symbol, fullLook: Bool = false, zone: TimeZone = .current) {
         // Zones that got their names after iOS 11, and the ones there that have been like them
         let newer = [
             "Europe/Kyiv": "Europe/Kiev", "America/Nuuk": "America/Godthab", "America/Ciudad_Juarez": "America/Ojinaga",
@@ -44,7 +45,12 @@ struct StartFiles {
         if system >= 16 {
             let folder = "/private/var/db/com.apple.xpc.launchd"
             addFolder(folder)
-            add(folder + "/disabled.plist", Services.disabled, owner: 0)
+            add(folder + "/disabled.plist", Services.disabled(widgets: fullLook), owner: 0)
+            // These count more than the device's own settings, and leave its file as it is.
+            addFolder("/private/var/Managed Preferences")
+            addFolder("/private/var/Managed Preferences/mobile")
+            add("/private/var/Managed Preferences/mobile/com.apple.Accessibility.plist", fullLook ? Services.asChosen : Services.lessToDraw, owner: 501)
+            add("/private/var/mobile/Library/Preferences/com.apple.assistant.support.plist", Services.noDictation, owner: 501, mode: 0o100600)
         }
     }
 

@@ -639,8 +639,31 @@ enum Services {
         storagedatad symptomsd-diag terminusd triald usbsmartcardreaderd watchpresenced wifianalyticsd wifip2pd
         """.split(separator: " ").map { "com.apple." + $0 })
 
+    /// Those that work for minutes after each start for things that need Apple's servers, other devices, or a phone that is used
+    /// for weeks. The first one draws all widgets, whether they are shown or not.
+    private static let widgets16 = "com.apple.chronod"
+    private static let busy16 = Set("""
+        ScreenTimeAgent StatusKitAgent UsageTrackingAgent amsengagementd ap.promotedcontentd appconduitd askpermissiond backupd \
+        biomesyncd cloudsettingssyncagent duetexpertd familynotification gamed icloudsubscriptionoptimizerd liveactivitiesd \
+        mediastream.mstreamd newsd progressd rapportd routined securityuploadd sociallayerd tipsd transparencyStaticKey \
+        transparencyd wifivelocityd
+        """.split(separator: " ").map { "com.apple." + $0 })
+
     /// The file with which launchd leaves out services, for iOS 16. It counts for devices that were set up before, too.
-    static let disabled = (try? VirtualPhone.plist(Dictionary(uniqueKeysWithValues: unusable16.map { ($0, true) }), .xml)) ?? Data()
+    static func disabled(widgets: Bool) -> Data {
+        let labels = unusable16.union(busy16).union(widgets ? [] : [widgets16])
+        return (try? VirtualPhone.plist(Dictionary(uniqueKeysWithValues: labels.map { ($0, true) }), .xml)) ?? Data()
+    }
+
+    /// The service for dictation isn't there to write down the languages for it. Without that list, UIKit looks for it again and
+    /// again wherever a search field is, as in Spotlight, which keeps a processor busy.
+    static let noDictation = (try? VirtualPhone.plist(["Assistant Enabled": false, "Dictation Enabled": false,
+                                                       "Offline Dictation Status": [String: Any]()] as [String: Any])) ?? Data()
+
+    /// Reduce Transparency and Reduce Motion. Each blurred background takes a new buffer and several more steps for each picture.
+    static let lessToDraw = (try? VirtualPhone.plist(["EnhancedBackgroundContrastEnabled": true, "ReduceMotionEnabled": true])) ?? Data()
+    /// In the place of the former: what the device's own settings say counts.
+    static let asChosen = (try? VirtualPhone.plist([String: Any]())) ?? Data()
 
     /// The location service of iOS 12 waits for the registry of watches.
     private static let neededBy12 = Set(["com.apple.nanoregistryd", "com.apple.nanoregistrylaunchd"])
