@@ -262,6 +262,12 @@ struct VirtualPhone {
                 return try Self.plist(list, .xml)
             }
         }
+        let materials = "System/Library/PrivateFrameworks/CoreMaterial.framework"
+        for name in try disk.list(materials) where name.hasSuffix(".visualstyleset") || name.hasSuffix(".descendantstyleset") {
+            if let plain = try PlainStyles.converted(disk.read("\(materials)/\(name)"), named: name) {
+                try disk.replace("\(materials)/\(name)", with: plain)
+            }
+        }
         try disk.setPreferences("com.apple.managedconfiguration.notbackedup", [
             "LockdownActivationIndicatesCloudConfigurationAvailable": false
         ])
