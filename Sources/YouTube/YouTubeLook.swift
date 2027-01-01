@@ -118,7 +118,7 @@ struct YouTubeTopBar: View {
                     if look.isFlat {
                         Image(systemName: "chevron.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Classic.detail)
                     } else {
-                        Text("Back").font(.custom("HelveticaNeue-Bold", fixedSize: 12)).foregroundStyle(.white)
+                        Text("Back").font(Classic.fixed(12)).foregroundStyle(.white)
                             .shadow(color: .black.opacity(0.5), radius: 0, y: -1).padding(.leading, 15).padding(.trailing, 9)
                     }
                 }
@@ -128,13 +128,13 @@ struct YouTubeTopBar: View {
                 field
                 if isWriting {
                     Button { OldKeyboard.shared.close() } label: {
-                        Text("Cancel").font(.custom("HelveticaNeue-Bold", fixedSize: 12)).foregroundStyle(look.isFlat ? Classic.detail : .white)
+                        Text("Cancel").font(Classic.fixed(12)).foregroundStyle(look.isFlat ? Classic.detail : .white)
                             .shadow(color: .black.opacity(look.isFlat ? 0 : 0.5), radius: 0, y: -1).padding(.horizontal, 9)
                     }
                     .buttonStyle(BarButtonStyle(shape: RoundedRectangle(cornerRadius: 5), colors: look.back))
                 }
             } else {
-                title.font(.custom(look.isFlat ? "HelveticaNeue-Medium" : "HelveticaNeue-Bold", fixedSize: look.isFlat ? 17 : 20))
+                title.font(Classic.fixed(look.isFlat ? 17 : 20, look.isFlat ? .medium : .bold))
                     .foregroundStyle(look.isFlat ? Classic.text : .white)
                     .shadow(color: .black.opacity(look.isFlat || tab == .home ? 0 : 0.5), radius: 0, y: -1)
                     .frame(maxWidth: .infinity).padding(.trailing, page.canGoBack ? 52 : 0)

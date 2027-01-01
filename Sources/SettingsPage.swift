@@ -46,19 +46,6 @@ struct SettingsPage: View {
     }
 }
 
-private struct ThemePage: View {
-    var body: some View {
-        ClassicPage(title: "Theme", back: "Settings") {
-            ClassicGroup(footer: "It changes this app, not the emulated devices.") {
-                ForEach(Theme.allCases, id: \.self) { theme in
-                    ClassicChoice(icon: ClassicIcon(symbol: "paintbrush.fill", colors: theme.colors), title: theme.title,
-                                  detail: theme.explanation, isChosen: Look.shared.theme == theme) { Look.shared.theme = theme }
-                }
-            }
-        }
-    }
-}
-
 private struct SpeedPage: View {
     @EnvironmentObject private var fileStore: QEMUFileStore
 

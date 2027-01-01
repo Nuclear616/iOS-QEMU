@@ -38,6 +38,7 @@ struct ClassicRootView: View {
         .onChange(of: scenePhase) { _, phase in
             fileStore.setInBackground(phase == .background)
             if phase == .active {
+                Look.shared.followSystem()
                 fileStore.waitForJIT()
             } else {
                 fileStore.stopWaitingForJIT()
@@ -46,18 +47,25 @@ struct ClassicRootView: View {
     }
 
     private var pages: some View {
-        VStack(spacing: 0) {
-            // Each keeps the page that it is on.
-            ZStack {
-                tab(0) { HomePage { selectedTab = 1 } }
-                tab(1) { VersionsPage() }
-                tab(2) { SettingsPage() }
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                // Each keeps the page that it is on.
+                ZStack {
+                    tab(0) { HomePage { selectedTab = 1 } }
+                    tab(1) { VersionsPage() }
+                    tab(2) { SettingsPage() }
+                }
+                if Classic.look.style != .glass { tabBar }
             }
-            ClassicTabBar(selection: Binding { selectedTab } set: { tab in
-                if tab == selectedTab { returns[tab] += 1 } else { selectedTab = tab }
-            })
+            if Classic.look.style == .glass { tabBar }
         }
         .tint(Classic.detail)
+    }
+
+    private var tabBar: some View {
+        ClassicTabBar(selection: Binding { selectedTab } set: { tab in
+            if tab == selectedTab { returns[tab] += 1 } else { selectedTab = tab }
+        })
     }
 
     private func tab(_ index: Int, @ViewBuilder content: () -> some View) -> some View {

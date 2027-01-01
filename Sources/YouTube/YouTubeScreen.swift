@@ -58,7 +58,7 @@ struct YouTubeScreen: View {
                         Image(systemName: tab.symbol).font(.system(size: 20)).frame(height: 26)
                             .foregroundStyle(isSelected ? Classic.gradient(0xFFE9E7, 0xF4766E, 0xD8281F)
                                              : Classic.gradient(0x9A9A9A, 0x6E6E6E, 0x5A5A5A))
-                        Text(tab.title).font(.custom("HelveticaNeue-Bold", fixedSize: 10)).lineLimit(1)
+                        Text(tab.title).font(Classic.fixed(10)).lineLimit(1)
                             .foregroundStyle(isSelected ? .white : Color(white: 0.6))
                     }
                     .frame(maxWidth: .infinity).frame(height: 43)
@@ -132,7 +132,7 @@ private struct YouTubeVideoBar: View {
     private func label(_ name: String, _ symbol: String) -> some View {
         VStack(spacing: 1) {
             Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).frame(height: 19)
-            Text(name).font(.custom("HelveticaNeue-Bold", fixedSize: 9)).lineLimit(1).minimumScaleFactor(0.7)
+            Text(name).font(Classic.fixed(9)).lineLimit(1).minimumScaleFactor(0.7)
         }
         .foregroundStyle(.white).shadow(color: .black.opacity(0.6), radius: 0, y: -1)
         .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
@@ -190,7 +190,7 @@ private struct YouTubeCommentPage: View {
                 button("Post", look.main) { post() }.disabled(words.isEmpty || isBusy).opacity(words.isEmpty || isBusy ? 0.5 : 1)
             }
             .overlay {
-                Text("Comment").font(.custom("HelveticaNeue-Bold", fixedSize: 20)).foregroundStyle(look.isFlat ? Classic.text : .white)
+                Text("Comment").font(Classic.fixed(20)).foregroundStyle(look.isFlat ? Classic.text : .white)
                     .shadow(color: .black.opacity(look.isFlat ? 0 : 0.5), radius: 0, y: -1).accessibilityAddTraits(.isHeader)
             }
             .padding(.horizontal, 6).frame(height: 44).background(Classic.gradient(look.bar))
@@ -205,7 +205,7 @@ private struct YouTubeCommentPage: View {
 
     private func button(_ title: String, _ colors: [Int], action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.custom("HelveticaNeue-Bold", fixedSize: 12)).foregroundStyle(Classic.look.isFlat ? Classic.detail : .white)
+            Text(title).font(Classic.fixed(12)).foregroundStyle(Classic.look.isFlat ? Classic.detail : .white)
                 .shadow(color: .black.opacity(Classic.look.isFlat ? 0 : 0.5), radius: 0, y: -1).padding(.horizontal, 10)
         }
         .buttonStyle(BarButtonStyle(shape: RoundedRectangle(cornerRadius: 5), colors: colors))

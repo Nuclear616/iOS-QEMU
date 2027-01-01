@@ -197,7 +197,7 @@ struct ReleaseRow: View {
         }
 
         var label: some View {
-            Text(title).font(.custom("HelveticaNeue-Bold", fixedSize: 9)).foregroundStyle(.white)
+            Text(title).font(Classic.fixed(9)).foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.35), radius: 0, y: -0.5).lineLimit(1).fixedSize()
                 .padding(.horizontal, 6).padding(.vertical, 2.5)
                 .background { Capsule().fill(color).overlay { Capsule().fill(Classic.gloss) }.clipShape(Capsule()) }

@@ -314,7 +314,6 @@ struct VirtualPhone {
             "System/Library/PrivateFrameworks/SiriTTSService.framework/PlugIns/SiriTTSSynthesizerAU.appex",
             "System/Library/PrivateFrameworks/TextToSpeechKonaSupport.framework/PlugIns/KonaSynthesizer.appex",
             "System/Library/CoreServices/AegirProxyApp.app/PlugIns/AegirPoster.appex",
-            "Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin",
             // This one looks for Bluetooth that isn't there, and has the sound wait for it.
             "System/Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver"
         ] { try disk.remove(part) }

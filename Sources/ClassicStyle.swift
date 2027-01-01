@@ -3,7 +3,7 @@ import UIKit
 
 /// The colors and fonts of the Settings app in iOS 6, or those of another theme
 enum Classic {
-    @MainActor static var look: Palette { Look.shared.theme.palette }
+    @MainActor static var look: Palette { Look.shared.palette }
     @MainActor static var detail: Color { color(look.detail) }
     @MainActor static var header: Color { color(look.header) }
     @MainActor static var line: Color { color(look.line) }
@@ -13,8 +13,22 @@ enum Classic {
     @MainActor static var symbols: Color { color(look.symbols) }
     static let pageWidth: CGFloat = 560
 
-    static func font(_ size: CGFloat, bold: Bool = false) -> Font {
-        .custom(bold ? "HelveticaNeue-Bold" : "HelveticaNeue", size: size)
+    /// Grows with the size of text that is set in iOS
+    @MainActor static func font(_ size: CGFloat, bold: Bool = false) -> Font {
+        look.lettering == .helvetica ? .custom(bold ? "HelveticaNeue-Bold" : "HelveticaNeue", size: size)
+            : fixed(UIFontMetrics.default.scaledValue(for: size), bold ? .semibold : .regular)
+    }
+
+    /// Always has this size
+    @MainActor static func fixed(_ size: CGFloat, _ weight: Font.Weight = .bold) -> Font {
+        switch look.lettering {
+        case .automatic, .helvetica:
+            .custom(weight == .regular ? "HelveticaNeue" : weight == .medium ? "HelveticaNeue-Medium" : "HelveticaNeue-Bold", fixedSize: size)
+        case .system: .system(size: size, weight: weight)
+        case .rounded: .system(size: size, weight: weight, design: .rounded)
+        case .serif: .system(size: size, weight: weight, design: .serif)
+        case .typewriter: .system(size: size * 0.92, weight: weight, design: .monospaced)
+        }
     }
 
     static func color(_ hex: Int) -> Color {
@@ -34,10 +48,46 @@ enum Classic {
         startPoint: .top, endPoint: .bottom)
 }
 
-/// The pinstripes behind lists
+/// What is behind the lists: pinstripes, one color, lights in several colors, or a photo
 struct ClassicBackground: View {
     var body: some View {
-        let look = Classic.look
+        let shared = Look.shared, look = shared.palette
+        Group {
+            if shared.backdrop == .photo, let picture = shared.picture {
+                Color.black.overlay { Image(uiImage: picture).resizable().scaledToFill() }
+                    .overlay { Color.black.opacity(0.22) }.clipped()
+            } else if let colors = shared.backdrop.colors {
+                lights(colors.base, colors.lights, 0.9)
+            } else if look.style == .glass, shared.backdrop == .automatic {
+                // Glass needs something behind it.
+                if look.scheme == .dark {
+                    lights([0x14162B, 0x0B0C16], [0x2B4C9B, 0x5A3590, 0x17606E], 0.8)
+                } else {
+                    lights([0xE9F1FB, 0xF2EEF9], [0xB9DCFF, 0xDCCBFF, 0xC4F0E8], 0.95)
+                }
+            } else {
+                stripes(look)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func lights(_ base: [Int], _ lights: [Int], _ strength: Double) -> some View {
+        Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)),
+                         with: .linearGradient(Gradient(colors: base.map(Classic.color)), startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+            let places = [UnitPoint(x: 0.05, y: 0.08), UnitPoint(x: 1, y: 0.42), UnitPoint(x: 0.15, y: 0.95)]
+            for (color, place) in zip(lights, places) {
+                let center = CGPoint(x: place.x * size.width, y: place.y * size.height), radius = max(size.width, size.height) * 0.5
+                let color = Classic.color(color)
+                context.fill(Path(CGRect(origin: .zero, size: size)),
+                             with: .radialGradient(Gradient(colors: [color.opacity(strength), color.opacity(strength * 0.45), color.opacity(0)]),
+                                                   center: center, startRadius: 0, endRadius: radius))
+            }
+        }
+    }
+
+    private func stripes(_ look: Palette) -> some View {
         Canvas { context, size in
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Classic.color(look.background)))
             guard look.stripes != look.background else { return }
@@ -47,7 +97,44 @@ struct ClassicBackground: View {
             }
             context.fill(stripes, with: .color(Classic.color(look.stripes)))
         }
-        .accessibilityHidden(true)
+    }
+}
+
+/// The lines of wood
+private struct Grain: View {
+    var body: some View {
+        Canvas { context, size in
+            for line in 0..<Int(size.height / 3) {
+                let y = CGFloat(line) * 3 + 1, bend = CGFloat(line % 5) - 2
+                var path = Path()
+                path.move(to: CGPoint(x: 0, y: y))
+                path.addCurve(to: CGPoint(x: size.width, y: y + bend), control1: CGPoint(x: size.width * 0.3, y: y + bend * 2.5),
+                              control2: CGPoint(x: size.width * 0.65, y: y - bend * 2))
+                context.stroke(path, with: .color(.black.opacity(line % 3 == 0 ? 0.2 : 0.09)), lineWidth: line % 4 == 0 ? 1.2 : 0.6)
+            }
+        }
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// Liquid Glass on iOS 26, and frosted glass before
+    @ViewBuilder
+    func classicGlass(_ shape: some Shape, tint: Color? = nil, isButton: Bool = false) -> some View {
+        if #available(iOS 26, *) {
+            glassEffect(.regular.tint(tint).interactive(isButton), in: shape)
+        } else {
+            background { shape.fill(.ultraThinMaterial).overlay { shape.fill(tint ?? .clear) } }
+                .overlay { shape.stroke(LinearGradient(colors: [.white.opacity(0.6), .white.opacity(0.1), .white.opacity(0.3)],
+                                                       startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.7).allowsHitTesting(false) }
+                .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+        }
+    }
+
+    /// Letters that are right in front of the picture behind the lists
+    @MainActor
+    func onPicture() -> some View {
+        shadow(color: .black.opacity(Classic.look.isOnPicture && Classic.look.isFlat ? 0.45 : 0), radius: 3, y: 1)
     }
 }
 
@@ -71,13 +158,20 @@ struct ClassicPage<Content: View>: View {
     @Environment(\.isTabShown) private var isTabShown
 
     var body: some View {
-        VStack(spacing: 0) {
-            bar.zIndex(1)
-            ScrollView {
-                VStack(spacing: 20) { content }
-                    .padding(.horizontal, Classic.look.isFlat ? 0 : 10).padding(.top, 18).padding(.bottom, 28)
-                    .frame(maxWidth: Classic.pageWidth).frame(maxWidth: .infinity)
+        let look = Classic.look
+        // Under glass, the lists go on.
+        ZStack(alignment: .top) {
+            VStack(spacing: 0) {
+                if look.style != .glass { bar.zIndex(1) }
+                ScrollView {
+                    VStack(spacing: look.isModern ? 26 : 20) { content }
+                        .padding(.horizontal, look.style == .flat ? 0 : look.isModern ? 16 : 10)
+                        .padding(.top, look.style == .glass ? barHeight + 10 : look.isModern ? 8 : 18)
+                        .padding(.bottom, look.style == .glass ? 104 : 28)
+                        .frame(maxWidth: Classic.pageWidth).frame(maxWidth: .infinity)
+                }
             }
+            if look.style == .glass { glassBar }
         }
         .background { ClassicBackground().ignoresSafeArea() }
         .toolbar(.hidden, for: .navigationBar)
@@ -85,9 +179,70 @@ struct ClassicPage<Content: View>: View {
         .background { PagesForVoiceOver(isHidden: !isTabShown) }
     }
 
+    /// Whether the title is large, at the left
+    private var hasLargeTitle: Bool { Classic.look.isModern && back == nil && done == nil }
+    private var barHeight: CGFloat { hasLargeTitle ? 58 : 50 }
+
+    @ViewBuilder
     private var bar: some View {
+        if Classic.look.isModern { modernBar } else { classicBar }
+    }
+
+    private var glassBar: some View {
+        modernBar.background(alignment: .top) {
+            // What goes under it fades out.
+            Rectangle().fill(.ultraThinMaterial)
+                .mask { LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.85), location: 0.6), .init(color: .clear, location: 1)],
+                                       startPoint: .top, endPoint: .bottom) }
+                .padding(.bottom, -14).ignoresSafeArea(edges: .top).allowsHitTesting(false)
+        }
+    }
+
+    private var modernBar: some View {
+        Text(title).font(Classic.fixed(hasLargeTitle ? 33 : 17, hasLargeTitle ? .bold : .semibold)).foregroundStyle(titleColor).onPicture()
+            .lineLimit(1).minimumScaleFactor(0.6).accessibilityAddTraits(.isHeader)
+            .padding(.horizontal, hasLargeTitle ? 20 : 104)
+            .frame(maxWidth: hasLargeTitle ? Classic.pageWidth : .infinity, alignment: hasLargeTitle ? .leading : .center)
+            .frame(maxWidth: .infinity).frame(height: barHeight)
+            .overlay(alignment: .leading) {
+                if let back {
+                    Button { dismiss() } label: {
+                        if Classic.look.style == .glass {
+                            Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold)).foregroundStyle(titleColor)
+                                .frame(width: 44, height: 44).classicGlass(Circle(), isButton: true)
+                        } else {
+                            HStack(spacing: 5) {
+                                Image(systemName: "chevron.left").font(.system(size: 20, weight: .medium))
+                                Text(back).font(Classic.fixed(17, .regular)).lineLimit(1)
+                            }
+                            .foregroundStyle(Classic.detail).frame(height: 44).contentShape(Rectangle())
+                        }
+                    }
+                    .buttonStyle(.plain).frame(maxWidth: 100, alignment: .leading).padding(.leading, Classic.look.style == .glass ? 16 : 8)
+                    .accessibilityLabel(back).accessibilityIdentifier("Back")
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if let done {
+                    Button(action: done) {
+                        let text = Text("Done").font(Classic.fixed(17, .semibold))
+                        if Classic.look.style == .glass {
+                            text.foregroundStyle(.white).padding(.horizontal, 16).frame(height: 40)
+                                .classicGlass(Capsule(), tint: Classic.detail, isButton: true)
+                        } else {
+                            text.foregroundStyle(Classic.detail).frame(height: 44).contentShape(Rectangle())
+                        }
+                    }
+                    .buttonStyle(.plain).padding(.trailing, 16)
+                }
+            }
+    }
+
+    private var titleColor: Color { Classic.look.isOnPicture ? .white : Classic.text }
+
+    private var classicBar: some View {
         let look = Classic.look
-        return Text(title).font(.custom(look.isFlat ? "HelveticaNeue-Medium" : "HelveticaNeue-Bold", fixedSize: look.isFlat ? 17 : 20))
+        return Text(title).font(Classic.fixed(look.isFlat ? 17 : 20, look.isFlat ? .medium : .bold))
             .foregroundStyle(look.isFlat ? Classic.text : .white)
             .shadow(color: .black.opacity(look.isFlat ? 0 : 0.5), radius: 0, y: -1)
             .lineLimit(1).minimumScaleFactor(0.6)
@@ -121,6 +276,7 @@ struct ClassicPage<Content: View>: View {
             }
             .background {
                 Classic.gradient(look.bar)
+                    .overlay { if look.grain { Grain() } }
                     .overlay(alignment: .top) { Color.white.opacity(look.isFlat ? 0 : 0.35).frame(height: 1) }
                     // The bar for the time has its color.
                     .background(alignment: .bottom) { Classic.color(look.barTop).ignoresSafeArea(edges: .top) }
@@ -134,7 +290,7 @@ struct ClassicPage<Content: View>: View {
 
     private func barText(_ text: String) -> some View {
         let isFlat = Classic.look.isFlat
-        return Text(text).font(.custom(isFlat ? "HelveticaNeue" : "HelveticaNeue-Bold", fixedSize: isFlat ? 17 : 12))
+        return Text(text).font(Classic.fixed(isFlat ? 17 : 12, isFlat ? .regular : .bold))
             .foregroundStyle(isFlat ? Classic.detail : .white)
             .shadow(color: .black.opacity(isFlat ? 0 : 0.5), radius: 0, y: -1).lineLimit(1).truncationMode(.tail)
     }
@@ -234,27 +390,38 @@ struct ClassicGroup<Content: View>: View {
 
     var body: some View {
         let look = Classic.look
-        let shape = RoundedRectangle(cornerRadius: look.isFlat ? 0 : 10)
+        let shape = RoundedRectangle(cornerRadius: look.corner, style: look.isModern ? .continuous : .circular)
         VStack(alignment: .leading, spacing: 8) {
             if let header {
                 Text(look.isFlat ? header.uppercased() : header)
                     .font(look.isFlat ? Classic.font(13) : Classic.font(17, bold: true)).foregroundStyle(Classic.header)
-                    .shadow(color: look.headerLight, radius: 0, y: 1).padding(.horizontal, look.isFlat ? 15 : 10)
+                    .shadow(color: look.headerLight, radius: 0, y: 1).onPicture().padding(.horizontal, look.isFlat ? 15 : 10)
                     .accessibilityLabel(header).accessibilityAddTraits(.isHeader)
             }
             VStack(spacing: 0) { content }
                 .frame(maxWidth: .infinity)
-                .background(Classic.color(look.cell))
+                .background {
+                    if look.style == .glass {
+                        Rectangle().fill(.regularMaterial).overlay { Color.white.opacity(look.scheme == .dark ? 0.03 : 0.25) }
+                    } else {
+                        Classic.color(look.cell)
+                    }
+                }
                 .clipShape(shape)
                 .overlay {
-                    if look.isFlat {
+                    if look.style == .glass {
+                        shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.08), .white.opacity(0.25)],
+                                                          startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.8).allowsHitTesting(false)
+                    } else if look.style == .rounded {
+                        EmptyView()
+                    } else if look.isFlat {
                         VStack { Classic.line.frame(height: 0.5); Spacer(minLength: 0); Classic.line.frame(height: 0.5) }
                             .allowsHitTesting(false)
                     } else {
                         shape.strokeBorder(Classic.line, lineWidth: 1)
                     }
                 }
-                .background { shape.fill(look.cellEdge).offset(y: 1) }
+                .background { if !look.isFlat { shape.fill(look.cellEdge).offset(y: 1) } }
             if let footer {
                 ClassicNote(text: footer)
             }
@@ -269,7 +436,7 @@ struct ClassicNote: View {
     var body: some View {
         let look = Classic.look
         Text(text).font(Classic.font(look.isFlat ? 13 : 14)).foregroundStyle(Classic.header)
-            .shadow(color: look.headerLight, radius: 0, y: 1)
+            .shadow(color: look.headerLight, radius: 0, y: 1).onPicture()
             .multilineTextAlignment(look.isFlat ? .leading : .center).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: look.isFlat ? .leading : .center).padding(.horizontal, look.isFlat ? 15 : 10)
     }
@@ -383,11 +550,21 @@ struct ClassicIcon: View {
     let colors: [Int]
     var size: CGFloat = 29
 
-    private var isFlat: Bool { Classic.look.isFlat }
+    private var isFlat: Bool {
+        switch Look.shared.icons {
+        case .automatic: Classic.look.isFlat
+        case .glossy: false
+        case .flat, .tinted: true
+        }
+    }
+    private var corner: CGFloat { size * (Classic.look.isModern ? 0.26 : 0.2) }
+    private var shown: [Int] {
+        Look.shared.icons == .tinted ? Classic.look.isFlat ? [Classic.look.detail, Classic.look.detail] : Array(Classic.look.main.suffix(2)) : colors
+    }
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.2)
-            .fill(LinearGradient(colors: colors.map(Classic.color), startPoint: .top, endPoint: .bottom))
+        RoundedRectangle(cornerRadius: corner)
+            .fill(LinearGradient(colors: shown.map(Classic.color), startPoint: .top, endPoint: .bottom))
             .overlay {
                 mark.foregroundStyle(.white)
                     .shadow(color: .black.opacity(isFlat ? 0 : 0.45), radius: 0.5, y: 1)
@@ -397,8 +574,8 @@ struct ClassicIcon: View {
                 if !isFlat { Ellipse().fill(LinearGradient(colors: [.white.opacity(0.6), .white.opacity(0.14)], startPoint: .top, endPoint: .bottom))
                     .frame(width: size * 1.7, height: size).offset(y: -size * 0.5) }
             }
-            .clipShape(RoundedRectangle(cornerRadius: size * 0.2))
-            .overlay { RoundedRectangle(cornerRadius: size * 0.2).strokeBorder(.black.opacity(isFlat ? 0 : 0.35), lineWidth: 0.7) }
+            .clipShape(RoundedRectangle(cornerRadius: corner))
+            .overlay { RoundedRectangle(cornerRadius: corner).strokeBorder(isFlat ? .white.opacity(Classic.look.style == .glass ? 0.35 : 0) : .black.opacity(0.35), lineWidth: 0.7) }
             .frame(width: size, height: size)
             .shadow(color: .black.opacity(isFlat ? 0 : 0.35), radius: 0.5, y: 1)
             .accessibilityHidden(true)
@@ -423,13 +600,21 @@ struct ClassicToggle: View {
     @Binding var isOn: Bool
 
     var body: some View {
-        HStack {
-            ClassicLabel(icon: icon, title: title)
-            ClassicSwitch(isOn: isOn)
+        if Classic.look.isModern {
+            HStack {
+                ClassicLabel(icon: icon, title: title).accessibilityHidden(true)
+                Toggle(title, isOn: $isOn).labelsHidden().tint(Classic.color(Classic.look.switchOn[0]))
+            }
+            .classicRow()
+        } else {
+            HStack {
+                ClassicLabel(icon: icon, title: title)
+                ClassicSwitch(isOn: isOn)
+            }
+            .classicRow().contentShape(Rectangle())
+            .onTapGesture { withAnimation(.easeInOut(duration: 0.18)) { isOn.toggle() } }
+            .accessibilityRepresentation { Toggle(title, isOn: $isOn) }
         }
-        .classicRow().contentShape(Rectangle())
-        .onTapGesture { withAnimation(.easeInOut(duration: 0.18)) { isOn.toggle() } }
-        .accessibilityRepresentation { Toggle(title, isOn: $isOn) }
     }
 }
 
@@ -487,12 +672,23 @@ struct ClassicSegments<Value: Hashable>: View {
     @Binding var selection: Value
 
     var body: some View {
+        if Classic.look.isModern {
+            Picker("", selection: $selection) {
+                ForEach(choices.indices, id: \.self) { Text(choices[$0].title).tag(choices[$0].value) }
+            }
+            .pickerStyle(.segmented).labelsHidden()
+        } else {
+            classic
+        }
+    }
+
+    private var classic: some View {
         let look = Classic.look
-        HStack(spacing: 0) {
+        return HStack(spacing: 0) {
             ForEach(choices.indices, id: \.self) { index in
                 let isSelected = choices[index].value == selection
                 Button { selection = choices[index].value } label: {
-                    Text(choices[index].title).font(.custom("HelveticaNeue-Bold", fixedSize: 14)).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(choices[index].title).font(Classic.fixed(14)).lineLimit(1).minimumScaleFactor(0.7)
                         .foregroundStyle(isSelected ? .white : Classic.color(look.unselectedText))
                         .shadow(color: look.isFlat ? .clear : isSelected ? .black.opacity(0.4) : look.headerLight, radius: 0, y: isSelected ? -1 : 1)
                         .frame(maxWidth: .infinity).frame(height: 38)
@@ -542,9 +738,11 @@ struct ClassicButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: isBig ? 10 : 5)
-        if Classic.look.isFlat {
+        if Classic.look.isModern {
+            modern(configuration)
+        } else if Classic.look.isFlat {
             configuration.label
-                .font(.custom("HelveticaNeue-Medium", fixedSize: isBig ? 18 : 14))
+                .font(Classic.fixed(isBig ? 18 : 14, .medium))
                 .foregroundStyle(configuration.isPressed ? .white : flatColor).lineLimit(1).minimumScaleFactor(0.7)
                 .padding(.horizontal, 12).frame(maxWidth: isBig ? .infinity : nil).frame(height: isBig ? 46 : 30)
                 .background { if configuration.isPressed { shape.fill(flatColor) } }
@@ -555,9 +753,28 @@ struct ClassicButtonStyle: ButtonStyle {
         }
     }
 
+    /// Filled, and round. Large ones are of glass where the theme is.
+    @ViewBuilder
+    private func modern(_ configuration: Configuration) -> some View {
+        let isGlass = Classic.look.style == .glass
+        let label = configuration.label.font(Classic.fixed(isBig ? 17 : 14, .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+        if isBig, isGlass {
+            label.foregroundStyle(.white).padding(.horizontal, 16).frame(maxWidth: .infinity).frame(height: 50)
+                .classicGlass(Capsule(), tint: flatColor, isButton: true).contentShape(Capsule())
+        } else if isBig {
+            label.foregroundStyle(.white).padding(.horizontal, 16).frame(maxWidth: .infinity).frame(height: 50)
+                .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(flatColor) }
+                .opacity(configuration.isPressed ? 0.6 : 1).contentShape(Rectangle())
+        } else {
+            label.foregroundStyle(flatColor).padding(.horizontal, 14).frame(height: 30)
+                .background { Capsule().fill(flatColor.opacity(Classic.look.scheme == .dark ? 0.24 : 0.14)) }
+                .opacity(configuration.isPressed ? 0.5 : 1).padding(.vertical, 7).contentShape(Rectangle())
+        }
+    }
+
     private func glossy(_ configuration: Configuration, _ shape: RoundedRectangle) -> some View {
         configuration.label
-            .font(.custom("HelveticaNeue-Bold", fixedSize: isBig ? 18 : 14)).foregroundStyle(.white)
+            .font(Classic.fixed(isBig ? 18 : 14)).foregroundStyle(.white)
             .shadow(color: .black.opacity(0.45), radius: 0, y: -1).lineLimit(1).minimumScaleFactor(0.7)
             .padding(.horizontal, 12).frame(maxWidth: isBig ? .infinity : nil).frame(height: isBig ? 46 : 30)
             .background { shape.fill(LinearGradient(colors: colors.map(Classic.color), startPoint: .top, endPoint: .bottom)) }
@@ -597,6 +814,7 @@ struct ClassicProgress: View {
 /// The black bar at the bottom
 struct ClassicTabBar: View {
     @Binding var selection: Int
+    @Namespace private var space
     static let items = [
         ("Home", "house.fill"),
         ("iOS Versions", "square.stack.3d.up.fill"),
@@ -604,8 +822,33 @@ struct ClassicTabBar: View {
     ]
 
     var body: some View {
+        if Classic.look.style == .glass { glass } else { classic }
+    }
+
+    /// It floats in front of the page.
+    private var glass: some View {
+        HStack(spacing: 0) {
+            ForEach(Self.items.indices, id: \.self) { index in
+                let isSelected = selection == index
+                Button { withAnimation(.snappy(duration: 0.25)) { selection = index } } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: Self.items[index].1).font(.system(size: 21)).frame(height: 26)
+                        Text(Self.items[index].0).font(Classic.fixed(10, .semibold)).lineLimit(1)
+                    }
+                    .foregroundStyle(isSelected ? Classic.detail : Classic.text.opacity(0.8))
+                    .frame(maxWidth: .infinity).frame(height: 54)
+                    .background { if isSelected { Capsule().fill(Classic.text.opacity(0.1)).matchedGeometryEffect(id: "selected", in: space) } }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(4).classicGlass(Capsule()).frame(maxWidth: 380).padding(.horizontal, 24).padding(.bottom, 2)
+    }
+
+    private var classic: some View {
         let look = Classic.look
-        HStack(spacing: 4) {
+        return HStack(spacing: 4) {
             ForEach(Self.items.indices, id: \.self) { index in
                 let isSelected = selection == index
                 Button { selection = index } label: {
@@ -614,7 +857,7 @@ struct ClassicTabBar: View {
                             .foregroundStyle(isSelected ? Classic.gradient(look.tab)
                                              : Classic.gradient(0x9A9A9A, 0x6E6E6E, 0x5A5A5A))
                             .shadow(color: look.isFlat ? .clear : isSelected ? Classic.color(look.tabGlow).opacity(0.6) : .black, radius: isSelected ? 4 : 0, y: isSelected ? 0 : -1)
-                        Text(Self.items[index].0).font(.custom("HelveticaNeue-Bold", fixedSize: 10))
+                        Text(Self.items[index].0).font(Classic.fixed(10))
                             .foregroundStyle(look.isFlat ? (isSelected ? Classic.detail : Color(white: 0.5)) : isSelected ? .white : Color(white: 0.6))
                     }
                     .frame(maxWidth: 180).frame(height: 45)

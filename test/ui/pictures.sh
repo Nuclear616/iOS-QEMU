@@ -46,12 +46,23 @@ print([d["udid"] for system in sorted(devices) if ".iOS-" in system for d in dev
     picture "$kind-7-settings-speed" "$device" -page 2 -settings speed
     picture "$kind-7-settings-cellular" "$device" -page 2 -settings cellular
     picture "$kind-13-themes" "$device" -page 2 -settings themes
-    for theme in red darkBlue ios7 ios7Dark; do
-        picture "$kind-13-$theme-home" "$device" -theme $theme
-        picture "$kind-13-$theme-versions" "$device" -page 1 -expanded 2 -theme $theme
-        picture "$kind-13-$theme-settings" "$device" -page 2 -theme $theme
-        picture "$kind-13-$theme-cellular" "$device" -page 2 -settings cellular -theme $theme
+    picture "$kind-13-customize" "$device" -page 2 -settings themes -customize 1
+    themes="liquidGlass ios18"
+    [ "$kind" = iPhone ] && themes="red darkBlue graphite forest wood aqua terminal ios7 ios18 liquidGlass"
+    for theme in $themes; do
+        picture "$kind-13-$theme-home" "$device" -theme $theme -appearance light
+        picture "$kind-13-$theme-versions" "$device" -page 1 -expanded 2 -theme $theme -appearance light
+        picture "$kind-13-$theme-settings" "$device" -page 2 -theme $theme -appearance light
+        case "$theme" in ios*|liquidGlass)
+            picture "$kind-13-$theme-customize" "$device" -page 2 -settings themes -customize 1 -theme $theme -appearance light
+            picture "$kind-13-$theme-dark-home" "$device" -theme $theme -appearance dark
+            picture "$kind-13-$theme-dark-cellular" "$device" -page 2 -settings cellular -theme $theme -appearance dark
+        esac
     done
+    picture "$kind-14-glass-sunset" "$device" -theme liquidGlass -backdrop sunset
+    picture "$kind-14-glass-aurora" "$device" -page 2 -theme liquidGlass -backdrop aurora -icons tinted -accent 16723285
+    picture "$kind-14-standard-purple" "$device" -page 2 -accent 11489758 -lettering rounded
+    picture "$kind-14-ios18-ocean" "$device" -page 1 -theme ios18 -backdrop ocean -lettering serif
     unset SIMCTL_CHILD_UI_TEST_JIT
     # The buttons around the screens of an iPhone 3G, 5 and 8
     for panel in 320x480 640x1136 750x1334; do

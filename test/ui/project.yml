@@ -39,7 +39,6 @@ targets:
         CFBundleShortVersionString: "0.6.3"
         UILaunchScreen: {}
         NSAppTransportSecurity: {NSAllowsArbitraryLoadsInWebContent: true}
-        UIDesignRequiresCompatibility: true
         UIRequiresFullScreen: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown,
@@ -54,6 +53,7 @@ targets:
         OTHER_LDFLAGS: -lz -lcompression
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
         CODE_SIGNING_ALLOWED: NO
   # Only knows the machines, which is enough to set a device up from version 1 to 3
   LightTouchEngine:
