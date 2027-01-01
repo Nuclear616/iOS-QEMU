@@ -23,9 +23,9 @@ enum Tweaks {
             ? program : nil
     }
 
-    /// SpringBoard, and the programs of all apps of iOS.
-    static func programs(list: (String) throws -> [String], read: (String) throws -> Data) throws -> [String] {
-        var programs = [springBoard]
+    /// SpringBoard, and the programs of all apps of iOS. From iOS 15 on, also what installs apps, for AppSync Unified.
+    static func programs(system: Int, list: (String) throws -> [String], read: (String) throws -> Data) throws -> [String] {
+        var programs = [springBoard] + (system < 15 ? [] : ["usr/libexec/installd"])
         for app in try list("Applications") where app.hasSuffix(".app") && !["Sileo.app", "Cydia.app"].contains(app) {
             guard let info = try? PropertyListSerialization.propertyList(from: read("Applications/\(app)/Info.plist"), format: nil),
                   let name = (info as? [String: Any])?["CFBundleExecutable"] as? String else { continue }
@@ -33,6 +33,9 @@ enum Tweaks {
         }
         return programs
     }
+
+    /// What installs apps that Apple hasn't signed: AppSync Unified, appinst, and what its script signs apps with (guest/make-sileo.py)
+    private static let installer = ["libplist3", "ldid", "zip", "unzip", "ai.akemi.appsyncunified", "ai.akemi.appinst"]
 
     /// Adds all of it to a device that was set up with Sileo or Cydia before the app had this. Nothing may use the disk.
     /// - Returns: Whether something was missing.
@@ -42,17 +45,21 @@ enum Tweaks {
         let volume = try HFSPlusWriter(disk)
         volume.owner = (0, 0)
         let root = root(system).volume, status = root + "Library/dpkg/status"
-        // Without one of them, there is nothing to install tweaks with. Somebody may have another program that loads them, too.
-        guard let known = try? String(decoding: volume.contents(at: status), as: UTF8.self),
-              !known.contains("\nProvides: mobilesubstrate"), !known.contains("Package: mobilesubstrate\n"),
-              try volume.item(at: root + "usr/lib/TweakInject.dylib") == nil else { return false }
-        let files = try entries(of: archive), packages = [system < 12 ? "mobilesubstrate" : "ellekit", "preferenceloader"]
+        // Without one of them, there is nothing to install tweaks with.
+        guard let known = try? String(decoding: volume.contents(at: status), as: UTF8.self) else { return false }
+        // Somebody may have another program that loads them, too.
+        let hasLoader = try known.contains("\nProvides: mobilesubstrate") || known.contains("Package: mobilesubstrate\n")
+            || volume.item(at: root + "usr/lib/TweakInject.dylib") != nil
+        let packages = ((hasLoader ? [] : [system < 12 ? "mobilesubstrate" : "ellekit", "preferenceloader"]) + (system < 15 ? [] : installer))
+            .filter { !known.contains("Package: \($0)\n") }
+        guard !packages.isEmpty else { return false }
+        let files = try entries(of: archive)
         func contents(_ name: String) -> Data? { files.first { $0.name == name }?.contents }
         guard let all = contents(status) else { throw VirtualPhone.Failure("The packages aren't complete.") }
         let added = String(decoding: all, as: UTF8.self).components(separatedBy: "\n\n").filter { entry in
             packages.contains { entry.hasPrefix("Package: \($0)\n") }
         }
-        var own = Set<String>()
+        var own = Set(packages.contains("ai.akemi.appinst") ? [root + "usr/libexec/ios-qemu-start"] : [])
         for package in packages {
             let list = "\(root)Library/dpkg/info/\(package).list"
             guard let names = contents(list) else { throw VirtualPhone.Failure("The packages aren't complete.") }
@@ -77,7 +84,7 @@ enum Tweaks {
             }
         }
         try volume.put(Data((known.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n" + added.joined(separator: "\n\n") + "\n\n").utf8), at: status)
-        for program in try programs(list: volume.contentsOfDirectory, read: volume.contents) {
+        for program in try programs(system: system, list: volume.contentsOfDirectory, read: volume.contents) {
             guard let old = try? volume.contents(at: program), let new = changed(old, system: system) else { continue }
             try volume.put(new, at: program)
         }

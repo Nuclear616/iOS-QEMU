@@ -153,7 +153,7 @@ struct VirtualPhone {
                                assistant: showsSetupAssistant)
             }
             if let cydia = parts.cydia {
-                for program in try Tweaks.programs(list: disk.list, read: disk.read) {
+                for program in try Tweaks.programs(system: system, list: disk.list, read: disk.read) {
                     guard let old = try? disk.read(program), let new = Tweaks.changed(old, system: system) else { continue }
                     try disk.replace(program, with: new)
                 }

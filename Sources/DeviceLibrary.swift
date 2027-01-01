@@ -728,8 +728,8 @@ final class DeviceLibrary: ObservableObject {
 
     /// Is there once the device has had the chance to get what loads tweaks, or to have it from the start
     nonisolated private static func tweaksMark(of id: String, _ phone: VirtualPhone) -> URL {
-        // Devices with iOS 11 got the first one before there were any for them.
-        folder(of: id).appendingPathComponent(phone.system < 12 ? "tweaks-11" : "tweaks")
+        // Devices with iOS 11 got the first one before there were any for them, and those with iOS 15 and 16 before AppSync Unified.
+        folder(of: id).appendingPathComponent(phone.system < 12 ? "tweaks-11" : phone.system < 15 ? "tweaks" : "tweaks-appsync")
     }
 
     /// Adds what loads tweaks to a device that got Sileo or Cydia from an earlier version of the app, then starts it.

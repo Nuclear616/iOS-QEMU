@@ -50,6 +50,17 @@ SILEO = {
     16: ("https://repo.getsileo.app/pool/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb",
          "8e3c90e5a7d32f4ca207a0ac30d3cfa8a13dca86a2b4e11cb3f9e5c68d7bc97a"),
 }
+# For apps whose signature lacks their identifier, or that have none: ldid, what it needs, and two tools for archives
+SIGNING = {
+    15: (("ldid/ldid_2.1.5-procursus7", "a0cced42e3b04c72cd1fb340a3d8197cafa6929f449a5c63e7a18920688833d6"),
+         ("libplist/libplist3_2.2.0+git20230130.4b50a5a", "0cefd3bbb8b8fdd4df92f1ce09a137fa39d6496a22a3e252a5a9784ad3ff4f4f"),
+         ("zip/zip_3.0-12", "a1ef9c4fab4b750d755ab2975518103e9fa0698d47efcfa945c4b75e206ed38e"),
+         ("unzip/unzip_6.0-28", "3619c68379592ce1b423f813ad89e9a9842ed5df8620c77aa2ac8f757e398e29")),
+    16: (("ldid/ldid_2.1.5-procursus7", "f0808557064279e2e4febe443ed1e4fed76de42abf3491a45caca14915fd0895"),
+         ("libplist/libplist3_2.2.0+git20230130.4b50a5a", "87f3e16108cc943d1c22a77a7f6bbcdef1d2f48bab0a23f867833e09dbd7d3ea"),
+         ("zip/zip_3.0-12", "c0d5973f96b118199055de777e1c4f73d2c9fea66688f3819e68fcd9c5479090"),
+         ("unzip/unzip_6.0-28", "bb99bb63e5f3a9cac1da17816ed401f3c85c0ad16742943e6f95565a41395da9")),
+}
 # Translations and manuals take a lot of space, and nothing here needs the service for timed commands.
 LEFT_OUT = "usr/share/locale/", "usr/share/man/", "usr/share/dict/", "Library/LaunchDaemons/com.apple.atrun.plist"
 # iOS has its own.
@@ -66,16 +77,27 @@ fi
 for service in {jb}/Library/LaunchDaemons/*.plist; do
     [ -e "$service" ] && launchctl bootstrap system "$service"
 done
-# What the app wants to have installed. iOS can do that only some time after the start. The file stays when it doesn't work, next to the reason.
+# What the app wants to have installed: files with the identifier of the app as their name. iOS can install them only some time
+# after the start. When it doesn't work, the file stays, next to the reason.
+sign() {{ # <file>: signs the app the way that every jailbreak does, with its identifier. Apple's own signature can't be made here.
+    work=/var/mobile/Install/.work
+    rm -rf "$work"
+    mkdir "$work"
+    printf '<plist version="1.0"><dict><key>application-identifier</key><string>%s</string></dict></plist>' "$(basename "$1" .ipa)" > "$work/entitlements"
+    (cd "$work" && unzip -q "$1" && ldid -Sentitlements Payload/*.app && zip -qry1 "$1.new" Payload) && mv "$1.new" "$1"
+    rm -rf "$work"
+}}
 for file in /var/mobile/Install/*.ipa; do
     [ -e "$file" ] && [ -e {jb}/usr/bin/appinst ] || continue
     for try in 1 2 3 4 5 6; do
         sleep 10
-        if {jb}/usr/bin/appinst "$file" > "$file.txt" 2>&1; then
+        if appinst "$file" > "$file.txt" 2>&1; then
             rm -f "$file" "$file.txt"
             break
         fi
+        grep -q "application-identifier entitlement" "$file.txt" && [ -z "$signed" ] && sign "$file" >> "$file.txt" 2>&1 && signed=1
     done
+    signed=
     [ -e "$file" ] && mv "$file" "$file.failed"
 done
 exit 0
@@ -265,6 +287,8 @@ def main(system, directory, tweaks, output_path, appsync=None):
         "usr/share/doc/preferenceloader/LICENSE": "LICENSE.PreferenceLoader"})
 
     if appsync:
+        for name, digest in SIGNING[system]:
+            add_deb(fetch(directory, f"{PROCURSUS}pool/main/iphoneos-arm64-rootless/{system * 100 + 300}/{name}_iphoneos-arm64.deb", digest))
         def control(name):
             with open(os.path.join(appsync, name)) as file:
                 lines = [line for line in file.read().strip().splitlines() if not line.startswith("Architecture:")]
