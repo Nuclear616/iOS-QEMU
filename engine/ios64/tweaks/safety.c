@@ -9,6 +9,11 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+/* iOS has this one, but the SDK keeps it to itself. */
+extern SInt32 display_alert(CFTimeInterval, CFOptionFlags level, CFURLRef, CFURLRef, CFURLRef, CFStringRef title, CFStringRef text,
+                            CFStringRef button, CFStringRef other, CFStringRef third, CFOptionFlags *answer)
+    __asm__("_CFUserNotificationDisplayAlert");
+
 static const char file[] = "/var/mobile/.eksafemode"; /* as the loader has it */
 static const int signals[] = {SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGSEGV, SIGSYS};
 enum { COUNT = sizeof(signals) / sizeof(*signals) };
@@ -28,10 +33,10 @@ static void *tell(void *unused)
     (void)unused;
     /* The window of SpringBoard has to be there. */
     sleep(6);
-    const SInt32 result = CFUserNotificationDisplayAlert(0, kCFUserNotificationNoteAlertLevel, 0, 0, 0, CFSTR("Safe Mode"),
+    const SInt32 result = display_alert(0, 1, 0, 0, 0, CFSTR("Safe Mode"),
         CFSTR("SpringBoard crashed, so it is running without tweaks now. In Cydia, you can remove the one that caused this."),
         CFSTR("Restart with Tweaks"), CFSTR("Stay Here"), 0, &answer);
-    if (!result && (answer & 3) == kCFUserNotificationDefaultResponse) {
+    if (!result && !(answer & 3)) {
         unlink(file);
         _exit(0); /* launchd starts it again. */
     }

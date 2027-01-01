@@ -266,7 +266,10 @@ final class Tour: XCTestCase {
             let button = app.buttons[name].firstMatch
             XCTAssertTrue(button.isHittable && window.contains(button.frame), "\(name) is not on the screen.")
         }
-        XCTAssertTrue(app.buttons[page].firstMatch.isSelected, "\(page) is not chosen.")
+        // A tap right after a turn takes a moment.
+        let chosen = app.buttons[page].firstMatch
+        for _ in 0..<5 where !chosen.isSelected { sleep(1) }
+        XCTAssertTrue(chosen.isSelected, "\(page) is not chosen.")
     }
 
     private func picture(_ name: String) {

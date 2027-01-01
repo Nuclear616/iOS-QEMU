@@ -70,8 +70,7 @@ jobs:
               -install_name "@rpath/$output" -rpath /usr/lib "$@" -o "out/ios11/$output"
           }
           build libsubstrate.dylib own/engine/ios64/tweaks/substrate.c -lobjc -compatibility_version 0.0.0
-          build MobileSafety.dylib own/engine/ios64/tweaks/safety.c -framework CoreFoundation
-          # This function is not in the SDK, and isn't in iOS 11's sandbox library under another name.
+          build MobileSafety.dylib own/engine/ios64/tweaks/safety.c -framework CoreFoundation -Wl,-U,_CFUserNotificationDisplayAlert
           build libinjector.dylib ellekit/injector/injector.c -w -lobjc -framework CoreFoundation -framework Foundation
 
       - name: Build PreferenceLoader

@@ -55,6 +55,8 @@ jobs:
           cp -R trollstore/TrollStoreLite/Resources app
           rm -rf out; mkdir -p out frameworks include; mv app out/TrollStoreLite.app
           cp libroot/src/libroot.h include/
+          # As Theos does: every file has these.
+          printf '#ifdef __OBJC__\n#import <Foundation/Foundation.h>\n#import <UIKit/UIKit.h>\n#endif\n' > include/prefix.h
           # IPHONEOS_ARM64 is for a jailbreak in /var/jb. No SDK has these frameworks. This only makes the programs load them, and what they use is looked up when they start.
           for name in Preferences MobileIcons MobileContainerManager SpringBoardServices BackBoardServices FrontBoardServices RunningBoardServices; do
             mkdir -p "frameworks/$name.framework"
@@ -68,7 +70,7 @@ jobs:
           done
           build() { # <output> <sources and options...>
             local output=$1; shift
-            xcrun clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=14.0 -O2 -fobjc-arc -w -DTROLLSTORE_LITE -DIPHONEOS_ARM64 -Iinclude -Itrollstore/Shared \
+            xcrun clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=14.0 -O2 -fobjc-arc -fmodules -w -include include/prefix.h -DTROLLSTORE_LITE -DIPHONEOS_ARM64 -Iinclude -Itrollstore/Shared \
               -I"$(brew --prefix libarchive)/include" -Iheaders -Fframeworks -Wl,-undefined,dynamic_lookup -Wl,-no_fixup_chains \
               -framework Foundation -framework CoreTelephony -framework Security -larchive "$@" libroot/src/dyn.c -o "out/TrollStoreLite.app/$output"
           }
@@ -90,7 +92,7 @@ jobs:
           cp TrollStoreLite ../main
           codesign --force --sign - --identifier com.opa334.TrollStoreLite --entitlements ../../trollstore/TrollStoreLite/entitlements.plist ../main
           mv ../main TrollStoreLite
-          for file in trollstorehelper TrollStoreLite; do echo "== $file"; otool -L $file; codesign -dv --entitlements - $file 2>&1 | head -n 20; done
+          for file in trollstorehelper TrollStoreLite; do echo "== $file"; otool -L $file; nm -m $file | grep "dynamically looked up" || true; codesign -dv --entitlements - $file 2>&1 | head -n 20; done
           plutil -p Info.plist; ls -la . ..
 
       - uses: actions/upload-artifact@v4
