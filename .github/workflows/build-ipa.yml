@@ -222,15 +222,15 @@ jobs:
           python guest/make-cydia.py build/cydia-packages build/guest/cydia-3.tar build/guest/cydia-repair-1.tar
           python guest/make-cydia.py --version-1 build/cydia-packages build/guest/cydia-1.tar.gz
           python guest/make-cydia.py --64-bit build/cydia-packages build/ios64-tools build/tweaks build/guest/cydia-64.tar.gz
-          for system in 12 13 14 16; do
-            python guest/make-sileo.py $system build/sileo-packages/$system build/tweaks build/guest/sileo-$system.tar.gz $([ $system = 16 ] && echo build/trollstore)
+          for system in 12 13 14 15 16; do
+            python guest/make-sileo.py $system build/sileo-packages/$system build/tweaks build/guest/sileo-$system.tar.gz $([ $system -ge 15 ] && echo build/trollstore)
           done
           cp build/ios64-kernel/ios64-kernel build/guest/
           cp engine/ios64/ios11/tree.bin build/guest/ios11-tree.bin # for iOS 12 too
-          cp engine/ios64/ios13/tree.bin build/guest/ios13-tree.bin # for iOS 14 too
+          cp engine/ios64/ios13/tree.bin build/guest/ios13-tree.bin # for iOS 14 and 15 too
           cp engine/ios64/ios16/tree.bin build/guest/ios16-tree.bin # for the iPhone 8, of who has it
           cp engine/ios64/ios16se/tree.bin build/guest/ios16se-tree.bin
-          for system in ios11 ios12 ios13 ios14 ios16; do
+          for system in ios11 ios12 ios13 ios14 ios15 ios16; do
             cp engine/ios64/$system/changes.bin build/guest/$system-changes.bin
           done
           LLD="xcrun ld" bash engine/ios64/sound/build.sh build/guest/ios11-sound
@@ -330,7 +330,7 @@ jobs:
             Frameworks/LightTouchEngine.framework/LightTouchEngine Frameworks/LightTouchEngine.framework/Info.plist \
             Frameworks/ANGLE.framework/ANGLE Frameworks/ANGLE.framework/Info.plist LICENSE.ANGLE \
             Frameworks/IPodEngine.framework/IPodEngine Frameworks/IPodEngine.framework/Info.plist \
-            ios64-kernel ios{11,13,16,16se}-tree.bin ios{11,12,13,14,16}-changes.bin ios11-sound ios11-sound.plist cydia-64.tar.gz sileo-{12,13,14,16}.tar.gz LICENSE.XNU LICENSE.XNU-patches \
+            ios64-kernel ios{11,13,16,16se}-tree.bin ios{11,12,13,14,15,16}-changes.bin ios11-sound ios11-sound.plist cydia-64.tar.gz sileo-{12,13,14,15,16}.tar.gz LICENSE.XNU LICENSE.XNU-patches \
             Frameworks/IOS64Engine.framework/{IOS64Engine,Info.plist} Frameworks/IOS64Engine4.framework/IOS64Engine4 \
             Frameworks/{LightTouchEngine{2..5},IOS64Engine{2..4},IPodEngine{2,3}}.framework/Info.plist \
             Frameworks/LightTouchEngine5.framework/LightTouchEngine5 Frameworks/IPodEngine3.framework/IPodEngine3; do

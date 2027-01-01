@@ -42,7 +42,7 @@ struct StartFiles {
         ]
         addLink("/private/var/db/timezone/localtime", to: "/usr/share/zoneinfo/" + (newer[zone.identifier] ?? zone.identifier))
         add("/private/var/mobile/Library/SpringBoard/statusBarOverrides",
-            Self.statusBar(cellular, symbol, system < 12 ? .ios11 : system < 13 ? .ios12 : system < 14 ? .ios13 : system < 16 ? .ios14 : .ios16), owner: 501)
+            Self.statusBar(cellular, symbol, system < 12 ? .ios11 : system < 13 ? .ios12 : system < 14 ? .ios13 : system < 15 ? .ios14 : system < 16 ? .ios15 : .ios16), owner: 501)
         if system >= 13 {
             let folder = "/private/var/db/com.apple.xpc.launchd"
             addFolder(folder)
@@ -72,15 +72,15 @@ struct StartFiles {
         static let ios11 = StatusBarLayout(
             size: 0xaa8, values: 48, barsItem: 3, nameItem: 4, networkItem: 5,
             bits: 35, barsBit: 2, nameBits: [3, 7], networkBit: 10, bars: 168, names: [172, 272], network: 1608)
-        /// As +[UIStatusBar getData:forRequestedData:withOverrides:] of 12.5.8, 13.7 and 16.7.16 reads it. Since 13, there is a
+        /// As +[UIStatusBar getData:forRequestedData:withOverrides:] of 12.5.8, 13.7, 14.8, 15.8.8 and 16.7.16 reads it. Since 13, there is a
         /// field for Low Data Mode after the bars of Wi-Fi.
         static let ios12 = StatusBarLayout(
             size: 0xd58, values: 56, barsItem: 4, nameItem: 6, networkItem: 9,
             bits: 41, barsBit: 4, nameBits: [6], networkBit: 15, bars: 0x1b4, names: [0x1bc], network: 0x824,
             wiFiBars: (0x820, bit: 14))
-        static let ios13 = like13(bits: 42), ios14 = like13(bits: 43)
-        private static func like13(bits: Int) -> Self { StatusBarLayout(
-            size: 0xd60, values: 56, barsItem: 4, nameItem: 6, networkItem: 9,
+        static let ios13 = like13(bits: 42), ios14 = like13(bits: 43), ios15 = like13(bits: 44, size: 0xf60)
+        private static func like13(bits: Int, size: Int = 0xd60) -> Self { StatusBarLayout(
+            size: size, values: 56, barsItem: 4, nameItem: 6, networkItem: 9,
             bits: bits, barsBit: 4, nameBits: [6, 11], networkBit: 15, bars: 0x1b4, names: [0x1bc], network: 0x82c,
             wiFiBars: (0x824, bit: 14)) }
         static let ios16 = StatusBarLayout(

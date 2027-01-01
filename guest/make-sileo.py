@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Packs Sileo and the tools it needs, for iOS 12, 13, 14 or 16. The app puts them on the disk of a new device.
+"""Packs Sileo and the tools it needs, for iOS 12 to 16. The app puts them on the disk of a new device.
 
 Usage: make-sileo.py <version of iOS> <directory for downloads> <directory with what loads tweaks> <output.tar.gz>
                      [directory with TrollStore Lite]
 
-Both come from their projects and stay as they are: the base system of Procursus for that version, and Sileo. For iOS 16,
-all their files are in /var/jb. For iOS 12 to 14, they are in the same places as those of the system. /etc/apt in there tells
+Both come from their projects and stay as they are: the base system of Procursus for that version, and Sileo. For iOS 15
+and 16, all their files are in /var/jb. For iOS 12 to 14, they are in the same places as those of the system. /etc/apt in there tells
 Sileo where to look for more packages.
 
 What this adds is what an installer for a real device does: Sileo is in the package database, and a script runs on each
@@ -33,6 +33,8 @@ BASE = {
          "f3e6f57660fc7da8f6987b5c1c9db5c4a237d8957e70f544b90ef5c206fa81a8"),
     14: (PROCURSUS + "bootstraps/iphoneos-arm64/1700/bootstrap-iphoneos-arm.tar.zst",
          "8913a49e2b27c433ede53a3f807f7d33d295b867f009134ff04a56dcc79a351b"),
+    15: (PROCURSUS + "bootstraps/1800/bootstrap-iphoneos-arm64.tar.zst",
+         "a99b39bb0344ee3b42bb961325038dceae7daaec500976f3b822cf36cccf020a"),
     16: (PROCURSUS + "bootstraps/1900/bootstrap-iphoneos-arm64.tar.zst",
          "8354c3aa1ecdad8ebc47d9a76dfca6f830a2b757278068bd33b98bf1d638a9cb"),
 }
@@ -43,11 +45,17 @@ SILEO = {
          "85f4d93ce78d2a84b776abf91adcbdac41746e751aa3506daaceddabfbf38599"),
     14: (PROCURSUS + "pool/main/iphoneos-arm64/1700/sileo/org.coolstar.sileo_2.5.1_iphoneos-arm.deb",
          "85f4d93ce78d2a84b776abf91adcbdac41746e751aa3506daaceddabfbf38599"),
+    15: ("https://repo.getsileo.app/pool/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb",
+         "8e3c90e5a7d32f4ca207a0ac30d3cfa8a13dca86a2b4e11cb3f9e5c68d7bc97a"),
     16: ("https://repo.getsileo.app/pool/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb",
          "8e3c90e5a7d32f4ca207a0ac30d3cfa8a13dca86a2b4e11cb3f9e5c68d7bc97a"),
 }
 # TrollStore Lite needs the first one, and that one the other.
 LDID = {
+    15: ((PROCURSUS + "pool/main/iphoneos-arm64-rootless/1800/ldid/ldid_2.1.5-procursus7_iphoneos-arm64.deb",
+          "a0cced42e3b04c72cd1fb340a3d8197cafa6929f449a5c63e7a18920688833d6"),
+         (PROCURSUS + "pool/main/iphoneos-arm64-rootless/1800/libplist/libplist3_2.2.0+git20230130.4b50a5a_iphoneos-arm64.deb",
+          "0cefd3bbb8b8fdd4df92f1ce09a137fa39d6496a22a3e252a5a9784ad3ff4f4f")),
     16: ((PROCURSUS + "pool/main/iphoneos-arm64-rootless/1900/ldid/ldid_2.1.5-procursus7_iphoneos-arm64.deb",
           "f0808557064279e2e4febe443ed1e4fed76de42abf3491a45caca14915fd0895"),
          (PROCURSUS + "pool/main/iphoneos-arm64-rootless/1900/libplist/libplist3_2.2.0+git20230130.4b50a5a_iphoneos-arm64.deb",

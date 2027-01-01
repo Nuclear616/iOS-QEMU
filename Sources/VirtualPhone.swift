@@ -746,7 +746,7 @@ enum Services {
         tvremoted
         """.split(separator: " ").map { "com.apple." + $0 })
 
-    /// More of them in iOS 16, and those that learn from what somebody does, which keep a slow phone busy.
+    /// More of them in iOS 15 and 16, and those that learn from what somebody does, which keep a slow phone busy.
     private static let unusable16 = unusable.union("""
         BluetoothUIService CarPlayApp PassbookUISceneService RemoteManagementAgent SensorKitALSHelper SyncAgent \
         ThreadCommissionerService abm-helper accessibility.heard accessoryupdaterd activityawardsd announced anomalydetectiond \
@@ -772,7 +772,7 @@ enum Services {
         transparencyd wifivelocityd
         """.split(separator: " ").map { "com.apple." + $0 })
 
-    /// They make iOS 16 busy for longer after each start, for iCloud, TV providers, organizations that manage phones, and
+    /// They make iOS 15 and 16 busy for longer after each start, for iCloud, TV providers, organizations that manage phones, and
     /// computers that sync. Not sleepd: the service for alarms asks for it again and again, without a pause.
     private static let busyAtStart16 = Set("""
         Maps.mapspushd Safari.passwordbreachd SafariBookmarksSyncAgent WebBookmarks.webbookmarksd accessibility.axassetsd atc \
@@ -794,14 +794,14 @@ enum Services {
         if system < 16 {
             // The first one ends again and again without a chip that restarts a phone that hangs, and the second one ends because
             // there is nothing to report. The last one asks for its lists again at once when it doesn't get them.
-            labels = unusable.union(["watchdogd", "osanalytics.osanalyticshelper", "mobileassetd"].map { "com.apple." + $0 })
+            labels = (system < 15 ? unusable : unusable16).union(["watchdogd", "osanalytics.osanalyticshelper", "mobileassetd"].map { "com.apple." + $0 })
             labels.remove("com.apple.DumpPanic")
             // sharingd and mediaserverd ask for it again and again, without a pause, unless it is there. On iOS 14, it ends
             // every ten seconds, and the setup assistant waits for it if it comes back.
-            if !assistant || system == 13 { labels.remove("com.apple.bluetoothd") }
+            if system < 15, !assistant || system == 13 { labels.remove("com.apple.bluetoothd") }
         }
         labels.formUnion(busy16)
-        if system == 16, !assistant { labels.formUnion(busyAtStart16) }
+        if system >= 15, !assistant { labels.formUnion(busyAtStart16) }
         if !widgets, system != 13 { labels.insert(widgets16) }
         labels.subtract(neededFrom12)
         if assistant { labels.subtract(neededByAssistant) }
