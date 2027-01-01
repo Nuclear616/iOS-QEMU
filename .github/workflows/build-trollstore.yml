@@ -55,8 +55,16 @@ jobs:
           cp -R trollstore/TrollStoreLite/Resources app
           rm -rf out; mkdir -p out frameworks include; mv app out/TrollStoreLite.app
           cp libroot/src/libroot.h include/
-          # As Theos does: every file has these.
-          printf '#ifdef __OBJC__\n#import <Foundation/Foundation.h>\n#import <UIKit/UIKit.h>\n#endif\n' > include/prefix.h
+          # As Theos does: every file has these, and a function that iOS has but the SDK keeps to itself.
+          cat > include/prefix.h <<'END'
+          #ifdef __OBJC__
+          #import <Foundation/Foundation.h>
+          #import <UIKit/UIKit.h>
+          #import <xpc/xpc.h>
+          extern xpc_connection_t xpc_mach_service(const char *, dispatch_queue_t, uint64_t) __asm__("_xpc_connection_create_mach_service");
+          #define xpc_connection_create_mach_service xpc_mach_service
+          #endif
+          END
           # IPHONEOS_ARM64 is for a jailbreak in /var/jb. No SDK has these frameworks. This only makes the programs load them, and what they use is looked up when they start.
           for name in Preferences MobileIcons MobileContainerManager SpringBoardServices BackBoardServices FrontBoardServices RunningBoardServices; do
             mkdir -p "frameworks/$name.framework"
@@ -75,7 +83,7 @@ jobs:
               -framework Foundation -framework CoreTelephony -framework Security -larchive "$@" libroot/src/dyn.c -o "out/TrollStoreLite.app/$output"
           }
           use() { for name in "$@"; do echo "-framework $name"; done; }
-          build trollstorehelper trollstore/RootHelper/*.m trollstore/Shared/*.m trollstore/ChOma/src/*.c -DDISABLE_SIGNING=1 -Itrollstore/ChOma/src \
+          build trollstorehelper trollstore/RootHelper/*.m trollstore/Shared/*.m trollstore/ChOma/src/*.c -DDISABLE_SIGNING=1 -Itrollstore/ChOma/src -Itrollstore/Exploits/fastPathSign/src \
             -framework CoreServices $(use SpringBoardServices BackBoardServices MobileContainerManager FrontBoardServices RunningBoardServices)
           build TrollStoreLite trollstore/TrollStore/*.m trollstore/Shared/*.m -framework UIKit -framework CoreGraphics -framework CoreServices \
             $(use Preferences MobileIcons MobileContainerManager)
