@@ -534,6 +534,28 @@ struct VirtualPhone {
         return own
     }
 
+    /// From iOS 15 on, mount asks Apple's file system for the disk that the device started from. That isn't there, and it asks
+    /// 24 times in each start, with a second of sleep after each. Without the sleep, it knows at once that it isn't there.
+    /// Nothing may use the disk.
+    static func mountWithoutWaiting(_ disk: URL) throws {
+        try HFSPlusJournal.replay(disk)
+        let volume = try HFSPlusWriter(disk), path = "sbin/mount"
+        var program = try volume.contents(at: path)
+        let isChanged = program.withUnsafeMutableBytes { bytes -> Bool in
+            func word(_ i: Int) -> UInt32 { UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: i, as: UInt32.self)) }
+            // mov w0, #1; bl _sleep; cmp w…, #2; b.lo
+            let places = stride(from: 0, to: bytes.count & ~3 - 16, by: 4).filter {
+                word($0) == 0x52800020 && word($0 + 4) >> 26 == 0x25 && word($0 + 8) & 0xFFFFFC1F == 0x7100081F && word($0 + 12) & 0xFF00001F == 0x54000003
+            }
+            guard places.count == 1 else { return false }
+            bytes.storeBytes(of: UInt32(0x52800000).littleEndian, toByteOffset: places[0], as: UInt32.self)
+            return i64_sign(bytes.baseAddress, bytes.count)
+        }
+        guard isChanged else { return }
+        try volume.put(program, at: path)
+        try volume.close()
+    }
+
     /// The arguments that start the device in the folder at base. What it saves goes to the folder at changes, or to the
     /// base itself without one. work is for files that this start needs.
     func arguments(
@@ -546,6 +568,7 @@ struct VirtualPhone {
         if !i64_grow(disk.path, diskSize, nil, 0), (try? HFSPlusJournal.replay(disk)) != nil {
             _ = i64_grow(disk.path, diskSize, nil, 0)
         }
+        if system >= 15 { try? Self.mountWithoutWaiting(disk) }
         let image = work.appendingPathComponent(File.image), start = work.appendingPathComponent(File.start)
         try manager.createDirectory(at: work, withIntermediateDirectories: true)
         let line = bootArguments(processors: processors)
