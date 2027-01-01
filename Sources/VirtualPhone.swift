@@ -734,10 +734,10 @@ enum Services {
         """.split(separator: " ").map { "com.apple." + $0 })
 
     /// The setup assistant asks these whether its pages for updates, Screen Time, Siri, Apple Pay and Find My are needed. It
-    /// waits for the answer forever.
+    /// waits for the answer forever. Siri asks the last one again and again, without a pause, unless it is there.
     private static let neededByAssistant = Set("""
         softwareupdateservicesd mobile.softwareupdated ScreenTimeAgent UsageTrackingAgent icloud.findmydeviced passd seld nfcd \
-        assistantd assistant_service
+        assistantd assistant_service rapportd
         """.split(separator: " ").map { "com.apple." + $0 })
 
     /// The file with which launchd leaves out services, from iOS 13 on. It counts for devices that were set up before, too.
@@ -749,8 +749,8 @@ enum Services {
             // there is nothing to report. The last one asks for its lists again at once when it doesn't get them.
             labels = unusable.union(["watchdogd", "osanalytics.osanalyticshelper", "mobileassetd"].map { "com.apple." + $0 })
             labels.remove("com.apple.DumpPanic")
-            // sharingd asks for it again and again, without a pause, unless it is there.
-            labels.remove("com.apple.bluetoothd")
+            // sharingd asks for it again and again, without a pause, unless it is there. On iOS 14, it ends each time.
+            if system == 13 { labels.remove("com.apple.bluetoothd") }
         }
         labels.formUnion(busy16)
         if !widgets, system != 13 { labels.insert(widgets16) }
