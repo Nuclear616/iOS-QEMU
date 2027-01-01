@@ -111,7 +111,7 @@ jobs:
             strip -x $folder/*.dylib $folder/appinst
             codesign --force --sign - $folder/*.dylib
             codesign --force --sign - --identifier ai.akemi.appinst --entitlements appsync/appinst/appinst_entitlements.plist $folder/appinst
-            for file in $folder/*.dylib $folder/appinst; do echo "== $file"; otool -L $file; strings $file | grep "dpkg/info"; done
+            for file in $folder/*.dylib $folder/appinst; do echo "== $file"; otool -L $file; strings $file | grep "dpkg/info" || true; done
           done
           codesign -dv --entitlements - out/appinst 2>&1 | head -n 20
           ls -la out out/rootless

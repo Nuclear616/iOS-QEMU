@@ -1,0 +1,70 @@
+From: iOS QEMU
+Subject: [PATCH] apps for 64-bit devices
+
+Whether an app can run on one of them: it needs a part for their processor that is not encrypted.
+---
+
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/AppPackage.swift b/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/AppPackage.swift
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/AppPackage.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/AppPackage.swift
+@@ -20,6 +20,8 @@
+     private let files: [(path: String, entry: Archive.Entry)]
+     private let folder: String, executable: String
+     private let slices: [AppBinary.Slice]?
++    /// Whether the part of the program for 64-bit devices is encrypted, or nil without such a part
++    private let isEncryptedFor64Bit: Bool?
+ 
+     public init(_ file: URL) throws {
+         guard let archive = try? Archive(url: file, accessMode: .read) else {
+@@ -56,7 +58,9 @@
+             .first { !$0.isEmpty } ?? String(folder.dropLast(4))
+         version = plist["CFBundleShortVersionString"] as? String ?? plist["CFBundleVersion"] as? String
+         minimumVersion = plist["MinimumOSVersion"] as? String
+-        slices = AppBinary.slices(try Self.data(binary.entry, in: archive))
++        let program = try Self.data(binary.entry, in: archive)
++        slices = AppBinary.slices(program)
++        isEncryptedFor64Bit = Self.isEncryptedFor64Bit(program)
+     }
+ 
+     private static func data(_ entry: Archive.Entry, in archive: Archive) throws -> Data {
+@@ -81,6 +85,40 @@
+             .replacingOccurrences(of: "open in Light Touch", with: "be opened here")
+     }
+ 
++    /// Why the app can't run on a 64-bit device with this version, or nil.
++    public func problem(on64BitVersion version: String) -> String? {
++        if let minimumVersion, minimumVersion.compare(version, options: .numeric) == .orderedDescending {
++            return "“\(name)” needs iOS \(minimumVersion) or later, and this device has \(version)."
++        }
++        guard let isEncryptedFor64Bit else { return "“\(name)” has no 64-bit version, and this device runs only 64-bit apps." }
++        return isEncryptedFor64Bit ? "“\(name)” is still encrypted, so it can’t be opened here. Use a decrypted copy of the app." : nil
++    }
++
++    private static func isEncryptedFor64Bit(_ program: Data) -> Bool? {
++        func word(_ place: Int) -> UInt32? {
++            guard place >= 0, place + 4 <= program.count else { return nil }
++            let start = program.startIndex + place
++            return (0..<4).reduce(0) { $0 | UInt32(program[start + $1]) << (8 * UInt32($1)) }
++        }
++        let arm64: UInt32 = 0x100_000c, oneProgram: UInt32 = 0xfeed_facf, several: UInt32 = 0xbeba_feca
++        var base = 0
++        if word(0) == several {
++            let count = Int(min(word(4)?.byteSwapped ?? 0, 20))
++            guard let part = (0..<count).first(where: { word(8 + 20 * $0)?.byteSwapped == arm64 }),
++                let place = word(16 + 20 * part)?.byteSwapped
++            else { return nil }
++            base = Int(place)
++        }
++        guard word(base) == oneProgram, word(base + 4) == arm64, let commands = word(base + 16) else { return nil }
++        var place = base + 32
++        for _ in 0..<min(commands, 1000) {
++            guard let command = word(place), let size = word(place + 4), size >= 8 else { break }
++            if command == 0x2c { return word(place + 16) != 0 }  // LC_ENCRYPTION_INFO_64
++            place += Int(size)
++        }
++        return false
++    }
++
+     static let systemApps = "/Applications", storeApps = "/private/var/mobile/Applications"
+ 
+     /// Whether imported apps go where the apps of the device itself are: version 1 has no other place, and version 2 opens

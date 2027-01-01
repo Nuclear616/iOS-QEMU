@@ -20,8 +20,11 @@ final class DeviceFiles: ObservableObject, Identifiable {
     @Published private(set) var revision = 0
     @Published var message: String?
     let savesAtOnce: Bool
-    /// Not on the 64-bit devices, which only take apps that were made for them
-    var takesApps: Bool { board != nil }
+    /// A 64-bit device installs apps itself when it starts, if it has appinst.
+    @Published private(set) var installsAtStart = false
+    var takesApps: Bool { board != nil || installsAtStart }
+    /// Where its script looks for IPA files (guest/make-sileo.py)
+    private static let installFolder = "/private/var/mobile/Install", installer = "/private/var/jb/usr/bin/appinst"
     private let board: Board?
     private let disk: any DiskAccess
     /// What the device wrote during its last start, if there is such a file
@@ -36,6 +39,7 @@ final class DeviceFiles: ObservableObject, Identifiable {
         do {
             try await disk.open()
             try await findApps()
+            if board == nil { installsAtStart = (try? await disk.item(at: Self.installer, followsLast: true)) != nil }
             hasChanges = false
             phase = .open
         } catch {
@@ -88,10 +92,11 @@ final class DeviceFiles: ObservableObject, Identifiable {
         defer { if isOutside { file.stopAccessingSecurityScopedResource() } }
         // If the app can't be installed, these must not go with it.
         if hasChanges { await save() }
-        guard phase == .open, let board else { return }
+        guard phase == .open, takesApps else { return }
         phase = .working("Reading \(file.lastPathComponent)", nil)
         do {
             let app = try await Task.detached { try AppPackage(file) }.value
+            guard let board else { return try await leave(app, file) }
             if let problem = app.problem(version: version, board: board) { throw LightTouchDevices.Failure(problem) }
             phase = .working("Installing \(app.name)", 0)
             try await disk.install(app, from: file) { fraction in
@@ -108,6 +113,19 @@ final class DeviceFiles: ObservableObject, Identifiable {
             // Part of the app may be there already.
             await open()
         }
+    }
+
+    /// Puts the app where a 64-bit device finds it at its next start.
+    private func leave(_ app: AppPackage, _ file: URL) async throws {
+        if let problem = app.problem(on64BitVersion: version) { throw LightTouchDevices.Failure(problem) }
+        phase = .working("Copying \(app.name)", nil)
+        if try await disk.item(at: Self.installFolder, followsLast: true) == nil { try await disk.makeFolder(Self.installFolder) }
+        let place = "\(Self.installFolder)/\(app.bundleID.replacingOccurrences(of: "/", with: "-")).ipa"
+        if try await disk.item(at: place, followsLast: false) != nil { try await disk.remove(place) }
+        try await disk.write(contentsOf: file, to: place)
+        await save()
+        guard phase == .open else { return }
+        message = "\(app.name) is on the device. iOS installs it about a minute after the next start."
     }
 
     func uninstall(_ app: AppPackage.Installed) async {

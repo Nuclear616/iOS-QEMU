@@ -94,7 +94,8 @@ struct DevicePage: View {
     }
 
     private var apps: some View {
-        ClassicGroup(header: "Apps", footer: "From an IPA file. It has to be made for this iOS version or an older one, and it must not be encrypted: apps right from the App Store are, and only open on the device that they were bought for.") {
+        ClassicGroup(header: "Apps", footer: "From an IPA file. It has to be made for this iOS version or an older one, and it must not be encrypted: apps right from the App Store are, and only open on the device that they were bought for."
+                     + (files.installsAtStart ? " iOS installs it with AppSync Unified when the device starts. If that doesn't work, the reason is in /var/mobile/Install." : "")) {
             ForEach(files.apps) { app in
                 HStack {
                     ClassicLabel(icon: .app, title: app.name, detail: app.version.map { "Version \($0)" })
