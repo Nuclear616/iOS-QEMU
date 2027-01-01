@@ -19,6 +19,10 @@ enum YouTubeLook {
         guard !look.isFlat else { return pages }
         let text = color(look.text), edge = color(look.line), cell = color(look.cell)
         return pages + """
+            ytm-browse ytm-rich-grid-renderer::before {
+                content: ""; display: block; height: 64px; margin: 14px 0 2px;
+                background: url("data:image/svg+xml;base64,\(Data(OldYouTubeLogo.svg(text).utf8).base64EncodedString())") center / contain no-repeat;
+            }
             html, body, #app, ytm-app, ytm-browse, ytm-search, ytm-watch, .page-container {
                 font-family: "Helvetica Neue", Helvetica, sans-serif !important;
                 --yt-spec-base-background: transparent; --yt-spec-general-background-a: transparent;
@@ -95,10 +99,9 @@ struct YouTubeTopBar: View {
                 .buttonStyle(BarButtonStyle(shape: BackArrow(), colors: look.back)).accessibilityLabel("Back")
             }
             if tab == .search { field } else {
-                Text(tab == .home ? "YouTube" : tab.title)
-                    .font(.custom(look.isFlat ? "HelveticaNeue-Medium" : "HelveticaNeue-Bold", fixedSize: look.isFlat ? 17 : 20))
+                title.font(.custom(look.isFlat ? "HelveticaNeue-Medium" : "HelveticaNeue-Bold", fixedSize: look.isFlat ? 17 : 20))
                     .foregroundStyle(look.isFlat ? Classic.text : .white)
-                    .shadow(color: .black.opacity(look.isFlat ? 0 : 0.5), radius: 0, y: -1)
+                    .shadow(color: .black.opacity(look.isFlat || tab == .home ? 0 : 0.5), radius: 0, y: -1)
                     .frame(maxWidth: .infinity).padding(.trailing, page.canGoBack ? 52 : 0)
                     .accessibilityAddTraits(.isHeader)
             }
@@ -109,6 +112,11 @@ struct YouTubeTopBar: View {
                 .overlay(alignment: .bottom) { Classic.color(look.barLine).frame(height: look.isFlat ? 0.5 : 1) }
         }
         .overlay(alignment: .bottom) { if page.isLoading { ProgressView().controlSize(.mini).padding(4).opacity(0) } }
+    }
+
+    @ViewBuilder
+    private var title: some View {
+        if tab == .home { OldYouTubeLogo(isOnDark: Classic.look.isFlat && Classic.look.scheme == .dark) } else { Text(tab.title) }
     }
 
     private var field: some View {
@@ -129,5 +137,46 @@ struct YouTubeTopBar: View {
             }
         }
         .overlay { Capsule().strokeBorder(.black.opacity(0.35), lineWidth: 1) }
+    }
+}
+
+/// YouTube's logo as it was until 2011: Tube in a glossy red tube
+private struct OldYouTubeLogo: View {
+    var isOnDark = false
+    private static let red = [0xF0544A, 0xD3201A, 0xA80D0A]
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Text("You").foregroundStyle(isOnDark ? .white : .black)
+                .shadow(color: .white.opacity(Classic.look.isFlat ? 0 : 0.5), radius: 0, y: 1)
+            Text("Tube").foregroundStyle(.white).shadow(color: .black.opacity(0.45), radius: 0, y: -1)
+                .padding(.horizontal, 5).padding(.vertical, 1)
+                .background {
+                    let tube = RoundedRectangle(cornerRadius: 8)
+                    tube.fill(Classic.gradient(Self.red))
+                        .overlay(alignment: .top) {
+                            // The light on the upper half
+                            tube.fill(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.1)], startPoint: .top, endPoint: .bottom))
+                                .padding(.horizontal, 2).padding(.top, 1.5).frame(height: 13)
+                        }
+                        .overlay { tube.strokeBorder(.black.opacity(0.35), lineWidth: 1) }
+                }
+        }
+        .font(.custom("HelveticaNeue-CondensedBold", fixedSize: 23))
+        .accessibilityElement().accessibilityLabel("YouTube")
+    }
+
+    /// The same for a page, with the color of its text
+    static func svg(_ text: String) -> String {
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 70">
+        <defs><linearGradient id="r" x2="0" y2="1"><stop stop-color="#f0544a"/><stop offset=".5" stop-color="#d3201a"/><stop offset="1" stop-color="#a80d0a"/></linearGradient>
+        <linearGradient id="l" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".6"/><stop offset="1" stop-color="#fff" stop-opacity=".08"/></linearGradient></defs>
+        <g font-family="HelveticaNeue-CondensedBold, Helvetica Neue" font-weight="bold" font-size="52">
+        <text x="82" y="53" text-anchor="end" textLength="76" lengthAdjust="spacingAndGlyphs" fill="\(text)">You</text>
+        <rect x="87" y="5" width="116" height="60" rx="17" fill="url(#r)" stroke="#7d0a07"/>
+        <rect x="91" y="8" width="108" height="28" rx="14" fill="url(#l)"/>
+        <text x="145" y="53" text-anchor="middle" textLength="98" lengthAdjust="spacingAndGlyphs" fill="#fff">Tube</text></g></svg>
+        """
     }
 }
