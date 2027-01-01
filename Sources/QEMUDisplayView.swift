@@ -109,7 +109,9 @@ final class GuestScreenView: UIView {
         screenLayer.position = CGPoint(x: rect.midX, y: rect.midY)
         screenLayer.bounds.size = isTurned ? CGSize(width: rect.height, height: rect.width) : rect.size
         cover?.frame = rect
-        meter?.frame = CGRect(x: rect.minX + 4, y: rect.maxY - 20, width: rect.width - 8, height: 16)
+        // Below the picture if there is room, else on the bar with the time: many apps have their buttons at the bottom.
+        let hasRoom = bounds.maxY - rect.maxY >= 18
+        meter?.frame = CGRect(x: rect.minX + 4, y: hasRoom ? rect.maxY + 2 : rect.minY + 1, width: rect.width - 8, height: 16)
     }
 
     /// The guest picture, centred and as large as fits without distortion.

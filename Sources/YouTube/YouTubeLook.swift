@@ -15,14 +15,11 @@ enum YouTubeLook {
             html { --ytm-topbar-height: 0px; --header-bar-height: 0px }
             #app, ytm-app { padding-top: 0 !important }
             #player-container-id, .player-container { top: 0 !important }
+            .ios-qemu-topics { top: 0 !important; margin-top: 0 !important }
             """
         guard !look.isFlat else { return pages }
         let text = color(look.text), edge = color(look.line), cell = color(look.cell)
         return pages + """
-            ytm-browse ytm-rich-grid-renderer::before {
-                content: ""; display: block; height: 64px; margin: 14px 0 2px;
-                background: url("data:image/svg+xml;base64,\(Data(OldYouTubeLogo.svg(text).utf8).base64EncodedString())") center / contain no-repeat;
-            }
             html, body, #app, ytm-app, ytm-browse, ytm-search, ytm-watch, .page-container {
                 font-family: "Helvetica Neue", Helvetica, sans-serif !important;
                 --yt-spec-base-background: transparent; --yt-spec-general-background-a: transparent;
@@ -49,13 +46,20 @@ enum YouTubeLook {
                 border: 1px solid rgba(0, 0, 0, .45) !important; border-radius: 6px !important;
                 text-shadow: 0 -1px 0 rgba(0, 0, 0, .45); box-shadow: 0 1px 0 rgba(255, 255, 255, .5);
             }
-            ytm-chip-cloud-chip-renderer .chip-container, ytm-chip-cloud-chip-renderer, chip-shape button {
+            /* The topics above the videos: only the button itself has a frame, not what is around and in it. */
+            .ios-qemu-topics, .ios-qemu-topics :not(.ios-qemu-topic, .ios-qemu-topic *) { background: none !important; border: 0 !important; box-shadow: none !important }
+            .ios-qemu-topics {
+                background: repeating-linear-gradient(90deg, \(color(look.stripes)) 0 2px, \(color(look.background)) 2px 7px) !important;
+                box-shadow: 0 1px 3px rgba(0, 0, 0, .35) !important;
+            }
+            .ios-qemu-topic {
                 background: \(gradient(look.unselected)) !important; color: \(color(look.unselectedText)) !important;
-                border: 1px solid #8c8c8c !important; border-radius: 6px !important; font-weight: bold !important;
+                border: 1px solid #8c8c8c !important; border-radius: 6px !important; box-sizing: border-box !important;
             }
-            ytm-chip-cloud-chip-renderer[selected="true"] .chip-container, chip-shape button[aria-selected="true"] {
-                background: \(gradient(look.selected)) !important; color: #fff !important;
+            .ios-qemu-topic * {
+                background: none !important; border: 0 !important; color: inherit !important; fill: currentColor; font-weight: bold !important;
             }
+            .ios-qemu-topic.ios-qemu-on { background: \(gradient(look.selected)) !important; color: #fff !important }
             """
     }
 
@@ -74,6 +78,26 @@ enum YouTubeLook {
                 const style = document.getElementById('ios-qemu') || document.documentElement.appendChild(document.createElement('style'));
                 style.id = 'ios-qemu';
                 style.textContent = \(text);
+                // The bar with the topics stays at the top, where YouTube's own header was above it. Its names change, so it
+                // is found by what it is: the last thing around a topic that doesn't move with the page.
+                const topics = () => {
+                    for (const chip of document.querySelectorAll('chip-shape, ytm-chip-cloud-chip-renderer')) {
+                        if (chip.querySelector('chip-shape')) continue;
+                        const button = chip.querySelector('button, a, .chip-container') || chip;
+                        const on = [chip, ...chip.querySelectorAll('*'), chip.closest('ytm-chip-cloud-chip-renderer')].some(one => one &&
+                            (/ChipActive|ChipShapeActive|chip-shape--active/.test(one.className) || one.getAttribute('aria-selected') === 'true'
+                             || one.getAttribute('selected') === 'true' || one.getAttribute('chip-style') === 'STYLE_HOME_FILTER_SELECTED'));
+                        button.classList.add('ios-qemu-topic');
+                        button.classList.toggle('ios-qemu-on', on);
+                        let bar = null;
+                        for (let one = chip.parentElement; one && one !== document.body; one = one.parentElement) {
+                            if (['fixed', 'sticky'].includes(getComputedStyle(one).position)) bar = one;
+                        }
+                        if (bar) bar.classList.add('ios-qemu-topics');
+                    }
+                };
+                if (!window.iosQEMU) window.iosQEMU = setInterval(topics, 400);
+                topics();
             })();
             """
     }
@@ -165,19 +189,5 @@ private struct OldYouTubeLogo: View {
         }
         .font(.custom("HelveticaNeue-CondensedBold", fixedSize: 23))
         .accessibilityElement().accessibilityLabel("YouTube")
-    }
-
-    /// The same for a page, with the color of its text
-    static func svg(_ text: String) -> String {
-        """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 70">
-        <defs><linearGradient id="r" x2="0" y2="1"><stop stop-color="#f0544a"/><stop offset=".5" stop-color="#d3201a"/><stop offset="1" stop-color="#a80d0a"/></linearGradient>
-        <linearGradient id="l" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".6"/><stop offset="1" stop-color="#fff" stop-opacity=".08"/></linearGradient></defs>
-        <g font-family="HelveticaNeue-CondensedBold, Helvetica Neue" font-weight="bold" font-size="52">
-        <text x="82" y="53" text-anchor="end" textLength="76" lengthAdjust="spacingAndGlyphs" fill="\(text)">You</text>
-        <rect x="87" y="5" width="116" height="60" rx="17" fill="url(#r)" stroke="#7d0a07"/>
-        <rect x="91" y="8" width="108" height="28" rx="14" fill="url(#l)"/>
-        <text x="145" y="53" text-anchor="middle" textLength="98" lengthAdjust="spacingAndGlyphs" fill="#fff">Tube</text></g></svg>
-        """
     }
 }

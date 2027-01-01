@@ -176,6 +176,7 @@ private struct YouTubeVideoBar: View {
 private struct YouTubeAccountPage: View {
     private let account = YouTubeAccount.shared
     @State private var subscriptions: [YouTubeAccount.Item] = []
+    @State private var isCopied = false
 
     var body: some View {
         ClassicPage(title: account.profile?.name ?? "You") {
@@ -220,28 +221,56 @@ private struct YouTubeAccountPage: View {
     @ViewBuilder
     private var signedOut: some View {
         @Bindable var account = account
-        ClassicGroup(footer: "With your account, you can like, save and comment on videos, and see your subscriptions, playlists and liked videos. Google’s page for it opens in a window of this \(BuiltInJIT.device), and the app never sees your password.") {
+        let isReady = YouTubeAccount.isValid(clientID: account.clientID)
+        if isReady {
+            ClassicGroup { signIn.classicRow() }
+        } else {
+            ClassicGroup(footer: "With your account, you can like, save and comment on videos, upload your own, and see your subscriptions and playlists.") {
+                Text("Google only lets an app use an account with a client ID. You make it once, for free.")
+                    .font(Classic.font(14)).foregroundStyle(Classic.text).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).classicRow()
+            }
+        }
+        if !isReady {
+            ClassicGroup(header: "Get a Client ID") {
+                step(1, "Make a project in Google’s console:").classicRow()
+                open("Open the Console", "https://console.cloud.google.com/projectcreate")
+                step(2, "Turn on the YouTube Data API for it:").classicRow()
+                open("Open the API’s Page", "https://console.cloud.google.com/apis/library/youtube.googleapis.com")
+                step(3, "Press Get Started and choose External. Then add your own address under Audience → Test users:").classicRow()
+                open("Open the Audience Page", "https://console.cloud.google.com/auth/audience")
+                step(4, "Create a client of the type iOS, with this Bundle ID:").classicRow()
+                Button { UIPasteboard.general.string = Bundle.main.bundleIdentifier; isCopied = true } label: {
+                    ClassicLabel(title: isCopied ? "Copied" : "Copy the Bundle ID")
+                }
+                .buttonStyle(ClassicRowStyle())
+                open("Open the Clients Page", "https://console.cloud.google.com/auth/clients")
+                step(5, "Copy the client ID that you get, and paste it below.").classicRow()
+            }
+        }
+        ClassicGroup(header: "Client ID", footer: isReady ? "Google’s page opens in a window of this \(BuiltInJIT.device), and the app never sees your password."
+                     : account.clientID.isEmpty ? nil : "A client ID ends with .apps.googleusercontent.com") {
             HStack {
-                ClassicLabel(title: "Client ID")
-                TextField("…apps.googleusercontent.com", text: $account.clientID).multilineTextAlignment(.trailing)
-                    .autocorrectionDisabled().textInputAutocapitalization(.never).font(Classic.font(13)).foregroundStyle(Classic.detail)
+                TextField("Paste it here", text: $account.clientID).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .font(Classic.font(13)).foregroundStyle(Classic.detail)
+                PasteButton(payloadType: String.self) { words in
+                    Task { @MainActor in account.clientID = (words.first ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+                }
+                .labelStyle(.titleOnly).controlSize(.small).tint(.gray)
             }
             .classicRow()
-            Button(account.isBusy ? "Wait…" : "Sign In with Google") { Task { await account.signIn() } }
-                .buttonStyle(ClassicButtonStyle(tint: .blue, isBig: true))
-                .disabled(account.isBusy || account.clientID.isEmpty).classicRow()
+            if !isReady { signIn.disabled(true).classicRow() }
         }
-        ClassicGroup(header: "Where to Get a Client ID", footer: "You need this once. It is free, and yours alone.") {
-            step(1, "Open console.cloud.google.com in Safari and make a project.").classicRow()
-            step(2, "Look for “YouTube Data API v3” there, and enable it.").classicRow()
-            step(3, "Under “Google Auth Platform”, get started: choose External. Under Audience, add yourself as a test user.").classicRow()
-            step(4, "Under Clients, create one of the type iOS. For the Bundle ID, take this:").classicRow()
-            Button { UIPasteboard.general.string = Bundle.main.bundleIdentifier } label: {
-                ClassicLabel(title: Bundle.main.bundleIdentifier ?? "", detail: "Tap to copy")
-            }
+    }
+
+    private var signIn: some View {
+        Button(account.isBusy ? "Wait…" : "Sign In with Google") { Task { await account.signIn() } }
+            .buttonStyle(ClassicButtonStyle(tint: .blue, isBig: true)).disabled(account.isBusy)
+    }
+
+    private func open(_ title: String, _ address: String) -> some View {
+        Button { if let url = URL(string: address) { UIApplication.shared.open(url) } } label: { ClassicLabel(title: title, detail: "Safari") }
             .buttonStyle(ClassicRowStyle())
-            step(5, "Copy its client ID to the top of this page.").classicRow()
-        }
     }
 }
 
