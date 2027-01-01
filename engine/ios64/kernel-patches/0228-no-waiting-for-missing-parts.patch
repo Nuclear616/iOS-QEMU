@@ -1,0 +1,126 @@
+No waiting for parts of a phone that are not there
+
+- backboardd looks for the driver of the graphics chip for 30 seconds before it opens the display, and the Home
+  screen waits for it. Now there is a service of its name, without a plug-in for Metal or OpenGL ES.
+- CoreBrightness waits 5 seconds for the sensor of the light around the phone. Now there is one, which reports nothing.
+
+diff --git a/iokit/Kernel/arm/SweetAccelerator.cpp b/iokit/Kernel/arm/SweetAccelerator.cpp
+new file mode 100644
+index 0000000..47f0ee0
+--- /dev/null
++++ b/iokit/Kernel/arm/SweetAccelerator.cpp
+@@ -0,0 +1,40 @@
++/*
++ * The name of a graphics chip's driver, for SWEET, which has no such chip.
++ *
++ * backboardd looks for an IOAcceleratorES before it opens the display: up to
++ * 300 times, a tenth of a second apart. Everything that shows something waits
++ * for it, so each start took half a minute longer. With a service of that name
++ * it goes on at once, and draws in software as it does without one. Metal and
++ * OpenGL ES want the name of a plug-in from the service, and find none.
++ *
++ * The boot argument sweetaccel=0 leaves it out.
++ */
++#include <pexpert/arm64/board_config.h>
++
++#if defined(SWEET)
++#include <IOKit/IOService.h>
++#include <IOKit/IOLib.h>
++#include <pexpert/pexpert.h>
++
++class IOAcceleratorES : public IOService {
++	OSDeclareDefaultStructors(IOAcceleratorES);
++
++public:
++	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++};
++
++OSDefineMetaClassAndStructors(IOAcceleratorES, IOService);
++
++bool
++IOAcceleratorES::start(IOService *provider)
++{
++	uint32_t wanted = 1;
++
++	PE_parse_boot_argn("sweetaccel", &wanted, sizeof(wanted));
++	if (!wanted || !IOService::start(provider)) {
++		return false;
++	}
++	registerService();
++	return true;
++}
++#endif /* SWEET */
+diff --git a/iokit/Kernel/arm/hid/SweetHID.cpp b/iokit/Kernel/arm/hid/SweetHID.cpp
+index c7e5d8a..8e3ae3c 100644
+--- a/iokit/Kernel/arm/hid/SweetHID.cpp
++++ b/iokit/Kernel/arm/hid/SweetHID.cpp
+@@ -401,6 +401,36 @@ private:
+ };
+ OSDefineMetaClassAndStructors(SweetHIDKeyboard, IOHIDEventService);
+ 
++/*
++ * The sensor of the light around the phone. CoreBrightness waits five seconds
++ * for it at each start, and the display with it. This one never reports any
++ * light, so the brightness stays as it is. sweetals=0 leaves it out.
++ */
++class SweetHIDLight : public IOHIDEventService {
++	OSDeclareDefaultStructors(SweetHIDLight);
++
++public:
++	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++	virtual UInt32 getPrimaryUsagePage() APPLE_KEXT_OVERRIDE { return 0xff00; }     /* Apple's own */
++	virtual UInt32 getPrimaryUsage() APPLE_KEXT_OVERRIDE { return 4; }              /* ambient light */
++	virtual UInt32 getProductID() APPLE_KEXT_OVERRIDE { return 9; }
++};
++
++OSDefineMetaClassAndStructors(SweetHIDLight, IOHIDEventService);
++
++bool
++SweetHIDLight::start(IOService *provider)
++{
++	uint32_t wanted = 1;
++
++	PE_parse_boot_argn("sweetals", &wanted, sizeof(wanted));
++	if (!wanted || !IOHIDEventService::start(provider)) {
++		return false;
++	}
++	registerService();
++	return true;
++}
++
+ /*
+  * Touch screen: digitizer collection events with finger children,
+  * coordinates normalized to 0..1 like IOHIDEventDriver produces for
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index 479ed79..dd0f93d 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -83,6 +83,16 @@ const char * gIOKernelConfigTables =
+     "     'IOMatchCategory' = SweetHIDKeyboard;"
+     "   },"
+     "   {"
++    "     'IOClass'         = SweetHIDLight;"
++    "     'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = SweetHIDLight;"
++    "   },"
++    "   {"
++    "     'IOClass'         = IOAcceleratorES;"
++    "     'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = IOAcceleratorES;"
++    "   },"
++    "   {"
+     "     'IOClass'         = SweetBattery;"
+     "     'IOProviderClass' = IOResources;"
+     "     'IOMatchCategory' = SweetBattery;"
+diff --git a/iokit/conf/files.arm64 b/iokit/conf/files.arm64
+index d1c76f3..d584e22 100644
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -13,6 +13,7 @@ iokit/Kernel/arm/SweetCPU.cpp                                    optional iokitc
+ iokit/Kernel/arm/SweetEntitlements.cpp                           optional iokitcpp
+ iokit/Kernel/arm/SweetKeyStore.cpp                               optional iokitcpp
+ iokit/Kernel/arm/SweetWatchdog.cpp                               optional iokitcpp
++iokit/Kernel/arm/SweetAccelerator.cpp                            optional iokitcpp
+ iokit/Kernel/arm/SweetSurface.cpp                                optional iokitcpp
+ iokit/Kernel/arm/SweetFramebuffer.cpp                            optional iokitcpp
+ iokit/Kernel/arm/SweetBattery.cpp                                optional iokitcpp
