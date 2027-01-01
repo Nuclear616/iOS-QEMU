@@ -170,6 +170,15 @@ build_iphone5_tools() {
   then take "$p/it_packages" "$p/libiconv.2.dylib"
   else missed it-packages "$WORK/it-packages.log"
   fi
+  # The library of Substrate for iOS 7 to 9, which the tweaks there load
+  if { cc6 "$HERE/guest/substrate.c" "$p/substrate.o" -D_FORTIFY_SOURCE=0 -fvisibility=hidden &&
+       link6 -dylib "$p/CydiaSubstrate" "$p/substrate.o" -undefined dynamic_lookup -not_for_dyld_shared_cache \
+         -install_name /Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate &&
+       ldid -S "$p/CydiaSubstrate" && xcrun nm -gU "$p/CydiaSubstrate"
+     } >"$WORK/substrate.log" 2>&1
+  then take "$p/CydiaSubstrate"; cat "$WORK/substrate.log"
+  else missed substrate "$WORK/substrate.log"
+  fi
   recipe launchd-cache "$OUTPUT/launchd-cache-template" || true
   recipe it-agent && take "$CONTRIB/it-agent/it_agent"
 
