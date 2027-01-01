@@ -17,6 +17,8 @@ on:
       - ".github/workflows/build-ios64-tools.yml"
       - ".github/workflows/build-ipa.yml"
       - ".github/workflows/build-lighttouch-engine.yml"
+      - ".github/workflows/build-trollstore.yml"
+      - ".github/workflows/build-tweaks.yml"
   workflow_dispatch:
 
 # Keep only one iOS QEMU runtime workflow active per branch; newer runs cancel older runs.
