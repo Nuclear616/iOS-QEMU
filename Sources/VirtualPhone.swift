@@ -706,7 +706,7 @@ enum Services {
     /// The file with which launchd leaves out services, from iOS 13 on. It counts for devices that were set up before, too.
     static func disabled(system: Int, widgets: Bool) -> Data {
         // Before iOS 16, the last one ends again and again without a chip that restarts a phone that hangs.
-        let labels = (system < 16 ? unusable.union(["com.apple.watchdogd"]).subtracting(["com.apple.DumpPanic"] + (system == 14 ? ["com.apple.bluetoothd"] : [])) : unusable16.union(busy16).union(widgets ? [] : [widgets16])).subtracting(neededFrom12)
+        let labels = (system < 16 ? unusable.union(["com.apple.watchdogd"]).subtracting(["com.apple.DumpPanic"] + (system == 14 ? ["com.apple.bluetoothd"] : [])).union(system == 14 && !widgets ? [widgets16] : []) : unusable16.union(busy16).union(widgets ? [] : [widgets16])).subtracting(neededFrom12)
         return (try? VirtualPhone.plist(Dictionary(uniqueKeysWithValues: labels.map { ($0, true) }), .xml)) ?? Data()
     }
 

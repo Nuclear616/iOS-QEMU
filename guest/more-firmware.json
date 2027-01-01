@@ -2721,6 +2721,39 @@
   }
  },
  {
+  "id": "n69ap-18H17",
+  "board": "n69ap",
+  "product_type": "iPhone8,4",
+  "version": "14.8",
+  "build": "18H17",
+  "released": "2021-09-13",
+  "status": "untested",
+  "media": [],
+  "source": {
+   "bytes": 4708604845,
+   "kind": "ipsw",
+   "sha1": "e3973f47a6596b3a467249d06eb605ea3b8ae0df",
+   "url": "https://updates.cdn-apple.com/2021FallFCS/fullrestores/071-98012/0DFDF326-8C56-4C26-BFE9-EF5CF29EF8E1/iPhone_4.0_64bit_14.8_18H17_Restore.ipsw"
+  },
+  "keys": {},
+  "recipe": {
+   "name": "n69",
+   "version": 1,
+   "storage": "16g",
+   "system_mib": 16384,
+   "data_size": "none",
+   "options": {}
+  },
+  "emulator": {
+   "min_protocol": 1
+  },
+  "estimates": {
+   "peak_bytes": 14000000000,
+   "prepared_bytes": 9500000000,
+   "seconds": 1500
+  }
+ },
+ {
   "id": "d201ap-20H392",
   "board": "d201ap",
   "product_type": "iPhone10,4",

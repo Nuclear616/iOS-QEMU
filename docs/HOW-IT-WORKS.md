@@ -95,7 +95,11 @@ Its sound goes through an own driver in iOS's `mediaserverd` (`engine/ios64/soun
 - Its `mount` takes the list of volumes from the device tree, so the tree has one, without volumes: there is only the disk that it started from.
 - Apple signed the list of its services, `mrm.plist`, so the set-up leaves it as it is and turns services off with launchd's own `disabled.plist`. The program that hands the list to launchd checks that signature, and then asks a part of Apple's kernel whether it trusts it, which isn't there. This one question is left out; for the other versions, Apple's boot argument `launchd_unsecure_cache` does the same.
 - Without a new service in that list, the script for Sileo takes the place of `DumpPanic`, which writes down what the kernel said before a crash.
-- The wallpapers are HEIC pictures, as in iOS 16, and become PNGs.
+- The wallpapers are HEIC pictures, as in iOS 16, and become PNGs. iOS would store them as ASTC textures and change their brightness with Metal, so two places in its libraries keep them as plain pixels.
+
+**iOS 14.8** is for the same phone (`0226-programs-of-ios14.patch`, `engine/ios64/ios14`). Its list of services is an ordinary file, so the set-up changes it as for iOS 16. Two folders are there for what `mount` wants to have in `/private/preboot` and `/private/var/hardware`, and the device tree has the name of the chip, which CoreVideo compares. Apple's service for Bluetooth stays on, as `mediaserverd` and others ask for it without a pause when it is missing.
+
+All 64-bit devices have a disk of 64 GB, in a file with holes, so that only what is stored takes space. Devices from earlier versions of the app had 8 to 32 GB. `engine/ios64/disk/grow.c` makes their volume larger before the next start, without touching a file. When the device restarts itself, the emulator ends and says so (`0020-ios-app-tell-when-the-device-wants-to-start-again.patch`), and the app starts it again.
 
 The App Store has no content. This was tried on iOS 12, in a closed network that plays back Apple's own answers: the app opens and shows its tabs, as Apple still has the store's program for iOS 12, but each tab says "Cannot Connect to App Store". What they show needs a guest's token. The device asks for it without a signature, and Apple's server answers such a request with 401, `verificationFailure`. The signature would have to come from FairPlay. Its service, `fairplayd.H2`, is among those that the set-up turns off: it ends right after its start, again and again, and while it does, the store only shows that it is loading. FairPlay is Apple's copy protection, so this project does not take it apart, imitate it, or get a token in another way.
 
@@ -117,7 +121,7 @@ The folder button next to a device, and the one above the screen of a running iP
 
 The devices up to the iPhone 4 and the iPad have to be shut down for that, as the app then changes their disk itself (`Sources/DiskAccess.swift`, and the converter's own code for the file system). The iPhone 4S and 5 encrypt their data, so they have to run, and a small program in them does the work (`Sources/GuestAgent.swift`, `engine/lighttouch/guest`), so an iPhone 5 that was set up before version 0.16 has to be set up again.
 
-The iPhone 5s and 8 have to be shut down as well, and only their files can be changed, as their apps need more than a copy (`Sources/DiskAccess.swift`).
+The iPhone 5s, SE and 8 have to be shut down as well, and only their files can be changed, as their apps need more than a copy (`Sources/DiskAccess.swift`).
 
 **Share the Log** on the same page hands on what a device wrote since its last start (`console.log` in its folder). On 64-bit devices that includes which app closed, and where.
 
@@ -131,7 +135,9 @@ iOS 7 to 9 can't write to their system volume while they run. There, a script ta
 
 iOS 11 gets Cydia 1.1.30, the last one, which has 64-bit code. The tools under it in Saurik's repository are 32-bit, which these can't run, so the app brings its own: `.github/workflows/build-ios64-tools.yml` builds `dpkg`, `bash` and the others from their sources, and `guest/apt-methods.m` takes the place of APT's helpers for downloads and signatures. `guest/make-cydia.py --64-bit` puts them together. Packages install as on a real device, but only those with 64-bit code work, and there are no tweaks.
 
-From iOS 12 on, Sileo takes its place. `guest/make-sileo.py` packs it with the packages of [Procursus](https://github.com/ProcursusTeam/Procursus) that it needs, both as their makers build them. On iOS 12, their files are in the usual places. On iOS 16, they are in `/var/jb`, as on “rootless” jailbreaks. A script lets Procursus set itself up on the first start, and starts the services of packages on each. There are no tweaks here either, as nothing loads them into other apps.
+From iOS 12 on, Sileo takes its place. `guest/make-sileo.py` packs it with the packages of [Procursus](https://github.com/ProcursusTeam/Procursus) that it needs, both as their makers build them. On iOS 12, their files are in the usual places. On iOS 16, they are in `/var/jb`, as on “rootless” jailbreaks. A script lets Procursus set itself up on the first start, and starts the services of packages on each. 
+
+Tweaks work from iOS 12 on. `.github/workflows/build-tweaks.yml` builds [ElleKit](https://github.com/tealbathingsuit/ellekit), which has Substrate's functions, and [PreferenceLoader](https://github.com/dhinakg/PreferenceLoader), and both are in the package database under Sileo. On a real device, ElleKit gets into launchd and from there into every program. Here, SpringBoard and Apple's apps have one more library to load, `TweakInject.dylib` (`Sources/Tweaks.swift`), and start as usual without it. Hooks of Objective-C methods and of C functions were tried. Tweaks for background services don't load, as only the apps have that library. Devices that were set up before get all of this before their next start.
 
 The iPhone 5, the iPhone 4S, the iPhone 4 and the iPod touch 4G use the cameras of the iPhone that the app runs on, while a camera app is open in them (`Sources/GuestCamera.swift`, `engine/lighttouch/patches/0010-cameras-show-what-the-host-sees.patch`). Without permission for the camera, they see a test picture. Photos were tried with both cameras of the iPhone 5 and the iPhone 4, videos were not. The small preview of the last photo stays black on the iPhone 4.
 
