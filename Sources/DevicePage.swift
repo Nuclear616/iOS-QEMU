@@ -28,7 +28,7 @@ struct DevicePage: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(Classic.look.scheme)
         .interactiveDismissDisabled()
         .task { if files.phase == .opening { await files.open() } }
         .alert("Files", isPresented: Binding { files.message != nil } set: { if !$0 { files.message = nil } }) {
@@ -59,8 +59,8 @@ struct DevicePage: View {
                     ClassicProgress(value: fraction)
                     Text("\(Int(fraction * 100))%").font(Classic.font(13).monospacedDigit()).foregroundStyle(Classic.detail)
                 } else {
-                    ProgressView().tint(Color(white: 0.4))
-                    Text(step).font(Classic.font(17, bold: true)).foregroundStyle(.black).lineLimit(1)
+                    ProgressView().tint(Classic.secondary)
+                    Text(step).font(Classic.font(17, bold: true)).foregroundStyle(Classic.text).lineLimit(1)
                 }
             }
             .classicRow()
@@ -99,7 +99,7 @@ struct DevicePage: View {
                 HStack {
                     ClassicLabel(icon: .app, title: app.name, detail: app.version.map { "Version \($0)" })
                     Button { removed = app } label: {
-                        Image(systemName: "trash.fill").font(.system(size: 16)).foregroundStyle(Color(white: 0.55))
+                        Image(systemName: "trash.fill").font(.system(size: 16)).foregroundStyle(Classic.symbols)
                             .frame(width: 34, height: 34).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).accessibilityLabel("Delete \(app.name)")
@@ -364,7 +364,7 @@ private struct TextPage: View {
             if original != nil {
                 ClassicGroup(footer: isBinaryList ? "This is a property list. It is shown as text, and kept as the device has it." : nil) {
                     TextEditor(text: $text)
-                        .font(.system(size: 13, design: .monospaced)).foregroundStyle(.black)
+                        .font(.system(size: 13, design: .monospaced)).foregroundStyle(Classic.text)
                         .scrollContentBackground(.hidden).environment(\.colorScheme, .light)
                         // This keyboard doesn't put in curly quotes, which no property list may have.
                         .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.asciiCapable)

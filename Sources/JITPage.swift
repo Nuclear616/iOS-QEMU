@@ -24,7 +24,7 @@ struct JITPage: View {
                 enabling
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(Classic.look.scheme)
         .onAppear { jit.lookForPairing() }
     }
 

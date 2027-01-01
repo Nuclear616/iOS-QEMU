@@ -12,7 +12,6 @@ struct EmulatorApp: App {
                 .environmentObject(fileStore)
                 .environmentObject(library)
                 .environmentObject(builtInJIT)
-                .preferredColorScheme(.dark)
         }
     }
 }
@@ -34,6 +33,7 @@ struct ClassicRootView: View {
                 pages
             }
         }
+        .preferredColorScheme(fileStore.engine == nil ? Classic.look.scheme : .dark)
         .onAppear { fileStore.waitForJIT() }
         .onChange(of: scenePhase) { _, phase in
             fileStore.setInBackground(phase == .background)

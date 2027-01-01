@@ -45,6 +45,13 @@ print([d["udid"] for system in sorted(devices) if ".iOS-" in system for d in dev
     picture "$kind-7-settings" "$device" -page 2
     picture "$kind-7-settings-speed" "$device" -page 2 -settings speed
     picture "$kind-7-settings-cellular" "$device" -page 2 -settings cellular
+    picture "$kind-13-themes" "$device" -page 2 -settings themes
+    for theme in red darkBlue ios7; do
+        picture "$kind-13-$theme-home" "$device" -theme $theme
+        picture "$kind-13-$theme-versions" "$device" -page 1 -expanded 2 -theme $theme
+        picture "$kind-13-$theme-settings" "$device" -page 2 -theme $theme
+        picture "$kind-13-$theme-cellular" "$device" -page 2 -settings cellular -theme $theme
+    done
     unset SIMCTL_CHILD_UI_TEST_JIT
     # The buttons around the screens of an iPhone 3G, 5 and 8
     for panel in 320x480 640x1136 750x1334; do

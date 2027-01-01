@@ -24,13 +24,13 @@ struct ReleaseRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 7) {
                         Text(release.name)
-                            .font(Classic.font(17, bold: true)).foregroundStyle(.black).lineLimit(1).minimumScaleFactor(0.7)
+                            .font(Classic.font(17, bold: true)).foregroundStyle(Classic.text).lineLimit(1).minimumScaleFactor(0.7)
                         if place != .home { Badge(of: release).label }
                         if release.isBuiltIn || release.version.id.map(library.jailbroken.contains) == true {
                             (release.version.usesSileo ? Badge.sileo : .cydia).label
                         }
                     }
-                    Text(details).font(Classic.font(13)).foregroundStyle(Color(white: 0.45)).lineLimit(1)
+                    Text(details).font(Classic.font(13)).foregroundStyle(Classic.secondary).lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
                 Spacer(minLength: 4)
@@ -92,7 +92,7 @@ struct ReleaseRow: View {
                     guard DeviceLibrary.canOpenFiles(board: release.device.board) else { return isTellingWhere = true }
                     files = library.files(of: id, version: release.version.version, board: release.device.board)
                 } label: {
-                    Image(systemName: "folder.fill").font(.system(size: 17)).foregroundStyle(Color(white: 0.55))
+                    Image(systemName: "folder.fill").font(.system(size: 17)).foregroundStyle(Classic.symbols)
                         .frame(width: 34, height: 34).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).accessibilityLabel("Apps and files of \(release.name)")
@@ -105,7 +105,7 @@ struct ReleaseRow: View {
                 }
             }
             Button { isDeleting = true } label: {
-                Image(systemName: "trash.fill").font(.system(size: 16)).foregroundStyle(Color(white: 0.55))
+                Image(systemName: "trash.fill").font(.system(size: 16)).foregroundStyle(Classic.symbols)
                     .frame(width: 34, height: 34).contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityLabel("Delete or erase \(release.name)")
@@ -133,7 +133,7 @@ struct ReleaseRow: View {
         } else if let setup = release.version.setup {
             if paused != nil, let id = release.version.id {
                 Button { library.forgetDownload(of: id) } label: {
-                    Image(systemName: "trash.fill").font(.system(size: 16)).foregroundStyle(Color(white: 0.55))
+                    Image(systemName: "trash.fill").font(.system(size: 16)).foregroundStyle(Classic.symbols)
                         .frame(width: 34, height: 34).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).accessibilityLabel("Delete the download of \(release.name)").disabled(isBusy)

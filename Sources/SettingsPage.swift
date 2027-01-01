@@ -3,9 +3,10 @@ import UniformTypeIdentifiers
 
 struct SettingsPage: View {
     @EnvironmentObject private var fileStore: QEMUFileStore
-    /// Can be shown with the launch arguments -settings speed and -settings cellular, for test/ui.
+    /// Can be shown with the launch arguments -settings speed, -settings cellular and -settings themes, for test/ui.
     @State private var showsSpeed = UserDefaults.standard.string(forKey: "settings") == "speed"
     @State private var showsCellular = UserDefaults.standard.string(forKey: "settings") == "cellular"
+    @State private var showsThemes = UserDefaults.standard.string(forKey: "settings") == "themes"
 
     var body: some View {
         ClassicPage(title: "Settings") {
@@ -29,13 +30,32 @@ struct SettingsPage: View {
                 ClassicToggle(icon: .setup, title: "Start with “Hello”", isOn: $fileStore.showsSetupAssistant)
             }
             ClassicGroup {
+                Button { showsThemes = true } label: {
+                    ClassicLabel(icon: ClassicIcon(symbol: "paintbrush.fill", colors: Look.shared.theme.colors),
+                                 title: "Theme", value: Look.shared.theme.title, leads: true)
+                }
+                .buttonStyle(ClassicRowStyle())
                 ClassicLink(icon: .storage, title: "Storage", value: fileStore.availableStorage) { StoragePage() }
                 ClassicLink(icon: .about, title: "About", value: AboutPage.version) { AboutPage() }
             }
         }
         .navigationDestination(isPresented: $showsSpeed) { SpeedPage() }
         .navigationDestination(isPresented: $showsCellular) { CellularPage() }
+        .navigationDestination(isPresented: $showsThemes) { ThemePage() }
         .onAppear { fileStore.refreshAvailableStorage() }
+    }
+}
+
+private struct ThemePage: View {
+    var body: some View {
+        ClassicPage(title: "Theme", back: "Settings") {
+            ClassicGroup(footer: "It changes this app, not the emulated devices.") {
+                ForEach(Theme.allCases, id: \.self) { theme in
+                    ClassicChoice(icon: ClassicIcon(symbol: "paintbrush.fill", colors: theme.colors), title: theme.title,
+                                  detail: theme.explanation, isChosen: Look.shared.theme == theme) { Look.shared.theme = theme }
+                }
+            }
+        }
     }
 }
 
@@ -207,10 +227,10 @@ struct ImagesPage: View {
                 if fileStore.files.isEmpty { note("No files yet").classicRow() }
                 ForEach(Array(fileStore.files.enumerated()), id: \.element) { index, file in
                     HStack(spacing: 10) {
-                        Text(file.lastPathComponent).font(Classic.font(15)).foregroundStyle(.black).lineLimit(1)
+                        Text(file.lastPathComponent).font(Classic.font(15)).foregroundStyle(Classic.text).lineLimit(1)
                         Spacer()
                         Button { fileStore.removeFile(at: index) } label: {
-                            Image(systemName: "trash.fill").font(.system(size: 16)).foregroundStyle(Color(white: 0.55))
+                            Image(systemName: "trash.fill").font(.system(size: 16)).foregroundStyle(Classic.symbols)
                                 .frame(width: 34, height: 30).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).accessibilityLabel("Delete \(file.lastPathComponent)")
@@ -230,7 +250,7 @@ struct ImagesPage: View {
             }
             .buttonStyle(ClassicButtonStyle(tint: .blue, isBig: true)).disabled(fileStore.importProgress != nil)
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(Classic.look.scheme)
     }
 
     private func add(_ result: Result<[URL], Error>) {
