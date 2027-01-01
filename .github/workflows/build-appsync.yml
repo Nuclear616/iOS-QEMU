@@ -1,0 +1,121 @@
+name: Build AppSync Unified
+
+# AppSync Unified and appinst (https://github.com/akemin-dayo/AppSync, GPL 3) let 64-bit iOS install IPA files that Apple hasn't signed:
+# the first one is two tweaks, and the second one a command that installs a file. guest/make-sileo.py puts them next to Sileo.
+
+# build-ipa.yml runs this. It keeps the result until this file changes.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  appsync:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      APPSYNC: 235aca6cddfbdc9fa87fcb5b2aec2df37ed6d65a
+      LIBZIP: v1.7.3  # the version whose header is in there
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: own
+          sparse-checkout: .github/workflows
+
+      - name: Restore the result
+        id: appsync
+        uses: actions/cache@v4
+        with:
+          path: out
+          key: appsync-${{ hashFiles('own/.github/workflows/build-appsync.yml') }}
+
+      - name: Get the sources
+        if: steps.appsync.outputs.cache-hit != 'true'
+        run: |
+          git init -q appsync
+          git -C appsync fetch -q --depth 1 https://github.com/akemin-dayo/AppSync "$APPSYNC"
+          git -C appsync checkout -q FETCH_HEAD
+          git clone -q --depth 1 --branch "$LIBZIP" https://github.com/nih-at/libzip
+          for part in logos headers; do git clone -q --depth 1 https://github.com/theos/$part; done
+          rm -rf out; mkdir -p out/rootless include
+
+      - name: Build libzip
+        if: steps.appsync.outputs.cache-hit != 'true'
+        run: |
+          cmake -S libzip -B libzip/build -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_SHARED_LIBS=OFF -DBUILD_TOOLS=OFF -DBUILD_REGRESS=OFF \
+            -DBUILD_EXAMPLES=OFF -DBUILD_DOC=OFF -DENABLE_COMMONCRYPTO=OFF -DENABLE_GNUTLS=OFF -DENABLE_MBEDTLS=OFF -DENABLE_OPENSSL=OFF \
+            -DENABLE_BZIP2=OFF -DENABLE_LZMA=OFF -DENABLE_ZSTD=OFF > configure.log || { cat configure.log; exit 1; }
+          cmake --build libzip/build --target zip -j 3 | tail -n 3
+          find libzip/build -name libzip.a
+
+      - name: Build AppSync Unified and appinst
+        if: steps.appsync.outputs.cache-hit != 'true'
+        run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          # What they use of Substrate. ElleKit has the functions.
+          cat > include/substrate.h <<'END'
+          #include <objc/runtime.h>
+          void MSHookMessageEx(Class type, SEL selector, IMP replacement, IMP *original);
+          END
+          cat > substrate.tbd <<'END'
+          --- !tapi-tbd
+          tbd-version: 4
+          targets: [ arm64-ios ]
+          install-name: '@rpath/libsubstrate.dylib'
+          exports:
+            - targets: [ arm64-ios ]
+              symbols: [ _MSHookMessageEx, _MSHookFunction, _MSGetImageByName, _MSFindSymbol ]
+          ...
+          END
+          for name in installd FrontBoard; do
+            perl logos/bin/logos.pl -c generator=MobileSubstrate "appsync/AppSyncUnified-$name/AppSyncUnified-$name.x" > "appsync/AppSyncUnified-$name/Tweak.m"
+          done
+          # Makes them for a place: what is before /usr and /var on the disk, and where the result goes
+          make() { # <place> <folder>
+            local place=$1 folder=$2
+            build() { # <output> <options and sources...>
+              local output=$1; shift
+              xcrun clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=12.0 -O2 -w -fvisibility=hidden -include Foundation/Foundation.h \
+                "-DTHEOS_PACKAGE_INSTALL_PREFIX=\"$place\"" -Iinclude -Iheaders -framework Foundation "$@" -o "$folder/$output"
+            }
+            tweak() { # <name> <options and sources...>
+              local name=$1; shift
+              build "$name.dylib" -dynamiclib -install_name "@rpath/$name.dylib" -rpath /usr/lib -rpath /var/jb/usr/lib substrate.tbd "$@"
+            }
+            # The part in C++ goes on its own, as the options above are those of Objective-C.
+            xcrun clang++ -arch arm64 -isysroot "$SDK" -miphoneos-version-min=12.0 -O2 -w -fvisibility=hidden -std=c++17 \
+              -c appsync/AppSyncUnified-installd/dump.cpp -o dump.o
+            tweak AppSyncUnified-installd appsync/AppSyncUnified-installd/{Tweak,cdhash}.m dump.o -Iappsync/AppSyncUnified-installd \
+              -framework Security -framework CoreFoundation -lc++
+            tweak AppSyncUnified-FrontBoard -fobjc-arc appsync/AppSyncUnified-FrontBoard/Tweak.m
+            build appinst -fobjc-arc -include appsync/appinst/zip.h -Iappsync/appinst appsync/appinst/appinst.m "$(find libzip/build -name libzip.a | head -n 1)" \
+              -framework ImageIO -framework CoreGraphics -framework MobileCoreServices -lz
+          }
+          make "" out
+          make /var/jb out/rootless
+          for name in installd FrontBoard; do
+            plutil -convert binary1 -o "out/AppSyncUnified-$name.plist" "appsync/AppSyncUnified-$name/AppSyncUnified-$name.plist"
+          done
+          cp appsync/control out/control.appsync; cp appsync/appinst/control out/control.appinst
+          cp appsync/LICENSE out/LICENSE.AppSync; cp libzip/LICENSE out/LICENSE.libzip
+
+      - name: Sign them, and look at the result
+        if: steps.appsync.outputs.cache-hit != 'true'
+        run: |
+          for folder in out out/rootless; do
+            strip -x $folder/*.dylib $folder/appinst
+            codesign --force --sign - $folder/*.dylib
+            codesign --force --sign - --identifier ai.akemi.appinst --entitlements appsync/appinst/appinst_entitlements.plist $folder/appinst
+            for file in $folder/*.dylib $folder/appinst; do echo "== $file"; otool -L $file; strings $file | grep "dpkg/info"; done
+          done
+          codesign -dv --entitlements - out/appinst 2>&1 | head -n 20
+          ls -la out out/rootless
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appsync
+          path: out
+          if-no-files-found: error

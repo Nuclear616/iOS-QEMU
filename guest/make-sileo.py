@@ -2,7 +2,7 @@
 """Packs Sileo and the tools it needs, for iOS 12 to 16. The app puts them on the disk of a new device.
 
 Usage: make-sileo.py <version of iOS> <directory for downloads> <directory with what loads tweaks> <output.tar.gz>
-                     [directory with TrollStore Lite]
+                     [directory with AppSync Unified]
 
 Both come from their projects and stay as they are: the base system of Procursus for that version, and Sileo. For iOS 15
 and 16, all their files are in /var/jb. For iOS 12 to 14, they are in the same places as those of the system. /etc/apt in there tells
@@ -14,8 +14,8 @@ start. The first time, it lets Procursus set itself up. Then it starts the servi
 ElleKit and PreferenceLoader come from .github/workflows/build-tweaks.yml, and are in the package database as well. ElleKit's own
 loader isn't there, as it would change launchd. The app has the programs of iOS load usr/lib/TweakInject.dylib instead.
 
-TrollStore Lite, which installs IPA files, comes from .github/workflows/build-trollstore.yml, and what it signs them with from
-Procursus.
+AppSync Unified, which lets iOS install apps that Apple hasn't signed, and its command appinst come from
+.github/workflows/build-appsync.yml. On each start, the script installs the IPA files that the app has put in /var/mobile/Install.
 """
 import gzip
 import hashlib
@@ -50,17 +50,6 @@ SILEO = {
     16: ("https://repo.getsileo.app/pool/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb",
          "8e3c90e5a7d32f4ca207a0ac30d3cfa8a13dca86a2b4e11cb3f9e5c68d7bc97a"),
 }
-# TrollStore Lite needs the first one, and that one the other.
-LDID = {
-    15: ((PROCURSUS + "pool/main/iphoneos-arm64-rootless/1800/ldid/ldid_2.1.5-procursus7_iphoneos-arm64.deb",
-          "a0cced42e3b04c72cd1fb340a3d8197cafa6929f449a5c63e7a18920688833d6"),
-         (PROCURSUS + "pool/main/iphoneos-arm64-rootless/1800/libplist/libplist3_2.2.0+git20230130.4b50a5a_iphoneos-arm64.deb",
-          "0cefd3bbb8b8fdd4df92f1ce09a137fa39d6496a22a3e252a5a9784ad3ff4f4f")),
-    16: ((PROCURSUS + "pool/main/iphoneos-arm64-rootless/1900/ldid/ldid_2.1.5-procursus7_iphoneos-arm64.deb",
-          "f0808557064279e2e4febe443ed1e4fed76de42abf3491a45caca14915fd0895"),
-         (PROCURSUS + "pool/main/iphoneos-arm64-rootless/1900/libplist/libplist3_2.2.0+git20230130.4b50a5a_iphoneos-arm64.deb",
-          "87f3e16108cc943d1c22a77a7f6bbcdef1d2f48bab0a23f867833e09dbd7d3ea")),
-}
 # Translations and manuals take a lot of space, and nothing here needs the service for timed commands.
 LEFT_OUT = "usr/share/locale/", "usr/share/man/", "usr/share/dict/", "Library/LaunchDaemons/com.apple.atrun.plist"
 # iOS has its own.
@@ -76,6 +65,18 @@ if [ -e {jb}/prep_bootstrap.sh ]; then
 fi
 for service in {jb}/Library/LaunchDaemons/*.plist; do
     [ -e "$service" ] && launchctl bootstrap system "$service"
+done
+# What the app wants to have installed. iOS can do that only some time after the start. The file stays when it doesn't work, next to the reason.
+for file in /var/mobile/Install/*.ipa; do
+    [ -e "$file" ] && [ -e {jb}/usr/bin/appinst ] || continue
+    for try in 1 2 3 4 5 6; do
+        sleep 10
+        if {jb}/usr/bin/appinst "$file" > "$file.txt" 2>&1; then
+            rm -f "$file" "$file.txt"
+            break
+        fi
+    done
+    [ -e "$file" ] && mv "$file" "$file.failed"
 done
 exit 0
 """
@@ -135,7 +136,7 @@ def members(data):
         offset += 60 + size + size % 2
 
 
-def main(system, directory, tweaks, output_path, trollstore=None):
+def main(system, directory, tweaks, output_path, appsync=None):
     os.makedirs(directory, exist_ok=True)
     jailbreak = "/var/jb" if system >= 15 else ""
     root = "private/var/jb/" if jailbreak else ""
@@ -263,20 +264,25 @@ def main(system, directory, tweaks, output_path, trollstore=None):
         "Library/PreferenceLoader/Preferences": None,
         "usr/share/doc/preferenceloader/LICENSE": "LICENSE.PreferenceLoader"})
 
-    if trollstore:
-        for package in LDID[system]:
-            add_deb(fetch(directory, *package))
-        app, names = "Applications/TrollStoreLite.app", set()
-        for folder, _, contents in os.walk(os.path.join(trollstore, "TrollStoreLite.app")):
-            place = os.path.normpath(os.path.join(app, os.path.relpath(folder, os.path.join(trollstore, "TrollStoreLite.app"))))
-            add(place, kind=tarfile.DIRTYPE, mode=0o755)
-            for name in contents:
-                with open(os.path.join(folder, name), "rb") as file:
-                    add(f"{place}/{name}", file.read(), 0o755 if name in ("TrollStoreLite", "trollstorehelper") else 0o644)
-        add(root + app, kind=tarfile.SYMTYPE, mode=0o755, target="/" + app)
-        with open(os.path.join(trollstore, "control")) as file:
-            control = file.read().strip().replace("Architecture: iphoneos-arm\n", "Architecture: {architecture}\n")
-        add_package(control, {"usr/share/doc/trollstorelite/LICENSE": os.path.abspath(os.path.join(trollstore, "LICENSE.TrollStore"))})
+    if appsync:
+        def control(name):
+            with open(os.path.join(appsync, name)) as file:
+                lines = [line for line in file.read().strip().splitlines() if not line.startswith("Architecture:")]
+            lines.sort(key=lambda line: not line.startswith("Package:"))  # comes first here
+            return "\n".join(lines[:1] + ["Architecture: {architecture}"] + lines[1:])
+
+        def built(name):
+            return os.path.abspath(os.path.join(appsync, name))
+
+        add_package(control("control.appsync"), {
+            **{f"{TWEAKS}AppSyncUnified-{name}.dylib": built(f"{kind}AppSyncUnified-{name}.dylib") for name in ("installd", "FrontBoard")},
+            **{f"{TWEAKS}AppSyncUnified-{name}.plist": built(f"AppSyncUnified-{name}.plist") for name in ("installd", "FrontBoard")},
+            "usr/share/doc/ai.akemi.appsyncunified/LICENSE": built("LICENSE.AppSync")})
+        add_package(control("control.appinst"), {
+            "usr/bin/appinst": built(kind + "appinst"),
+            "usr/share/doc/ai.akemi.appinst/LICENSE": built("LICENSE.AppSync"),
+            "usr/share/doc/ai.akemi.appinst/LICENSE.libzip": built("LICENSE.libzip")})
+        files[root + "usr/bin/appinst"][0].mode = 0o755
 
     folders = [f"{part}/{name}" for part in ("/usr/local", "/usr", "") for name in ("sbin", "bin")]
     path = ":".join([jailbreak + name for name in folders] + (folders[2:] if jailbreak else []))

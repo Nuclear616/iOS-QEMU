@@ -17,7 +17,7 @@ on:
       - ".github/workflows/build-ios64-tools.yml"
       - ".github/workflows/build-ipa.yml"
       - ".github/workflows/build-lighttouch-engine.yml"
-      - ".github/workflows/build-trollstore.yml"
+      - ".github/workflows/build-appsync.yml"
       - ".github/workflows/build-tweaks.yml"
   workflow_dispatch:
 
@@ -40,11 +40,11 @@ jobs:
     uses: ./.github/workflows/build-ios64-tools.yml
   tweaks:
     uses: ./.github/workflows/build-tweaks.yml
-  trollstore:
-    uses: ./.github/workflows/build-trollstore.yml
+  appsync:
+    uses: ./.github/workflows/build-appsync.yml
 
   build:
-    needs: [lighttouch, ios64-kernel, ios64-tools, tweaks, trollstore]
+    needs: [lighttouch, ios64-kernel, ios64-tools, tweaks, appsync]
     runs-on: macos-15
     timeout-minutes: 180
     steps:
@@ -133,11 +133,11 @@ jobs:
         with:
           name: tweaks
           path: build/tweaks
-      - name: Get TrollStore Lite
+      - name: Get AppSync Unified
         uses: actions/download-artifact@v4
         with:
-          name: trollstore
-          path: build/trollstore
+          name: appsync
+          path: build/appsync
 
       - name: Checkout UTM iOS dependency build helpers
         if: steps.engine.outputs.cache-hit != 'true'
@@ -223,7 +223,7 @@ jobs:
           python guest/make-cydia.py --version-1 build/cydia-packages build/guest/cydia-1.tar.gz
           python guest/make-cydia.py --64-bit build/cydia-packages build/ios64-tools build/tweaks build/guest/cydia-64.tar.gz
           for system in 12 13 14 15 16; do
-            python guest/make-sileo.py $system build/sileo-packages/$system build/tweaks build/guest/sileo-$system.tar.gz $([ $system -ge 15 ] && echo build/trollstore)
+            python guest/make-sileo.py $system build/sileo-packages/$system build/tweaks build/guest/sileo-$system.tar.gz $([ $system -ge 15 ] && echo build/appsync)
           done
           cp build/ios64-kernel/ios64-kernel build/guest/
           cp engine/ios64/ios11/tree.bin build/guest/ios11-tree.bin # for iOS 12 too
