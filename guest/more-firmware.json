@@ -2785,5 +2785,38 @@
    "prepared_bytes": 11500000000,
    "seconds": 1800
   }
+ },
+ {
+  "id": "n69ap-20H392",
+  "board": "n69ap",
+  "product_type": "iPhone10,4",
+  "version": "16.7.16",
+  "build": "20H392",
+  "released": "2026-05-11",
+  "status": "untested",
+  "media": [],
+  "source": {
+   "bytes": 6035280776,
+   "kind": "ipsw",
+   "sha1": "0309e0e624abdf88e0e536bf06733f9fb9107984",
+   "url": "https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77002/0281BFC6-38ED-485A-A8BE-8871861174B1/iPhone_4.7_P3_16.7.16_20H392_Restore.ipsw"
+  },
+  "keys": {},
+  "recipe": {
+   "name": "n69",
+   "version": 1,
+   "storage": "32g",
+   "system_mib": 32768,
+   "data_size": "none",
+   "options": {}
+  },
+  "emulator": {
+   "min_protocol": 1
+  },
+  "estimates": {
+   "peak_bytes": 12000000000,
+   "prepared_bytes": 11500000000,
+   "seconds": 1800
+  }
  }
 ]

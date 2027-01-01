@@ -219,7 +219,8 @@ jobs:
           cp build/ios64-kernel/ios64-kernel build/guest/
           cp engine/ios64/ios11/tree.bin build/guest/ios11-tree.bin # for iOS 12 too
           cp engine/ios64/ios13/tree.bin build/guest/ios13-tree.bin # for iOS 14 too
-          cp engine/ios64/ios16/tree.bin build/guest/ios16-tree.bin
+          cp engine/ios64/ios16/tree.bin build/guest/ios16-tree.bin # for the iPhone 8, of who has it
+          cp engine/ios64/ios16se/tree.bin build/guest/ios16se-tree.bin
           for system in ios11 ios12 ios13 ios14 ios16; do
             cp engine/ios64/$system/changes.bin build/guest/$system-changes.bin
           done

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes the device tree of an emulated iPhone with 64-bit iOS: what a kernel gets to know about its machine.
 
-Usage: ASOFT_TOOLS=<asoft-ios>/tools make-tree.py n51ap|n69ap|d201ap <output>
+Usage: ASOFT_TOOLS=<asoft-ios>/tools make-tree.py n51ap|n69ap|n69ap-16|d201ap <output>
 
 It is asoft-ios's tree for QEMU's machine "virt" (mkadt.py, MIT) with the device's identity, screen and network adapters.
 Apple's description of the product isn't in it: the app adds it from the firmware file, see disk/boot.c.
@@ -18,6 +18,7 @@ SCALE = 2
 DEVICES = {  # width, height, model, chip
     "n51ap": (640, 1136, "iPhone6,1", 0x8960),  # iPhone 5s, iOS 11
     "n69ap": (640, 1136, "iPhone8,4", 0x8003),  # iPhone SE, iOS 13 to 15
+    "n69ap-16": (640, 1136, "iPhone8,4", 0x8003),  # the same with iOS 16, which Apple only made for the iPhone 8
     "d201ap": (750, 1334, "iPhone10,4", 0x8015),  # iPhone 8, iOS 16
 }
 WIFI, BLUETOOTH = b"\x02QEMU\x01", b"\x02QEMU\x02"
@@ -25,6 +26,7 @@ WIFI, BLUETOOTH = b"\x02QEMU\x01", b"\x02QEMU\x02"
 
 def main(board, output):
     width, height, model, chip = DEVICES[board]
+    board, _, system = board.partition("-")
     mkadt.FB, mkadt.FB_W, mkadt.FB_H, mkadt.FB_STRIDE = 0x44000000, width, height, width * 4 + 63 & ~63
     mkadt.HIGH_PHYS_BASE, mkadt.HIGH_MEM_SIZE = 0x48000000, 2 << 30
     mkadt.d22ap_product = lambda: [("PLACE", b"")]
@@ -67,6 +69,12 @@ def main(board, output):
     put(find("buttons"), "home-button-type", number(0))
     product = find("product")
     product.props = [prop for prop in product.props if prop[0] != "PLACE"]
+    if system == "16":
+        # These count instead of what the iPhone 8's firmware says.
+        put(product, "product-name", text("iPhone SE"))
+        put(product, "product-description", text("iPhone SE (1st generation)"))
+        put(product, "compatible-device-fallback", text("iPhone8,1"))
+        put(product, "artwork-device-subtype", number(568))
     put(root, "serial-number", b"QEMU00000001".ljust(32, b"\0"))
     put(root, "compatible", b"".join(map(text, (board.upper(), model, "xiaomi,sweet", "qcom,sm7150", "AppleARM"))))
     put(root, "model", text(model))

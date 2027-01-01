@@ -67,7 +67,7 @@ struct Release: Identifiable {
     /// Whether the engine in the app itself runs it, see QEMUFileStore. DeviceLibrary has all others.
     var isBuiltIn: Bool { device.board == "n72ap" && version.build == "5F138" }
     /// Whether the app offers it. The iPod touches are only here for those who already have one.
-    var isOffered: Bool { version.prerelease == nil && !device.name.hasPrefix("iPod") }
+    var isOffered: Bool { version.prerelease == nil && !device.name.hasPrefix("iPod") && device.board != "d201ap" }
 
     static let all = SupportedDevice.all.flatMap { device in
         device.versions.map { Release(device: device, version: $0) }

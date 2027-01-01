@@ -89,6 +89,13 @@ static bool save(const char *path, const uint8_t *b, size_t size) {
     return ok;
 }
 
+// Whether the node whose number of properties is at `node` has one with the same name
+static bool has(const uint8_t *tree, size_t size, size_t node, const uint8_t *name) {
+    size_t p = node + 8;
+    for (uint32_t i = le32(tree + node); i-- && p; p = property(tree, size, p)) if (!memcmp(tree + p, name, 32)) return true;
+    return false;
+}
+
 // The app's tree with the product's properties from Apple's
 static uint8_t *join(const uint8_t *tree, size_t size, const uint8_t *apple, size_t apple_size, size_t *out_size) {
     size_t next, from = 0, from_end = 0, to = 0, to_end = 0;
@@ -103,6 +110,7 @@ static uint8_t *join(const uint8_t *tree, size_t size, const uint8_t *apple, siz
         q = property(apple, apple_size, p);
         if (!q) { free(o); return NULL; }
         if (le32(apple + p + 32) >> 31 || named(apple + p, "name") || named(apple + p, "AAPL,phandle")) continue; // filled in by the boot loader
+        if (has(tree, size, to, apple + p)) continue; // iOS 16 comes from another iPhone than the one that it runs on
         memcpy(o + n, apple + p, q - p);
         if (named(apple + p, "artwork-display-gamut")) { // the emulated display has plain sRGB
             static const char SRGB[8] = "sRGB";

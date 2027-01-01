@@ -23,8 +23,15 @@ struct VirtualPhone {
         VirtualPhone(board: "n51ap", name: "iPhone 5s", system: 12, width: 640, height: 1136, memory: 2 << 30, diskSize: 64 << 30),
         VirtualPhone(board: "n69ap", name: "iPhone SE", system: 13, width: 640, height: 1136, memory: 2 << 30, diskSize: 64 << 30),
         VirtualPhone(board: "n69ap", name: "iPhone SE", system: 14, width: 640, height: 1136, memory: 2 << 30, diskSize: 64 << 30),
+        VirtualPhone(board: "n69ap", name: "iPhone SE", system: 16, width: 640, height: 1136, memory: 3 << 30, diskSize: 64 << 30),
         VirtualPhone(board: "d201ap", name: "iPhone 8", system: 16, width: 750, height: 1334, memory: 3 << 30, diskSize: 64 << 30)
     ]
+    /// Apple never made iOS 16 for the iPhone SE, so it comes from the firmware of the iPhone 8. The emulated devices have our own
+    /// kernel and drivers, and the rest of iOS 16 takes what the device tree says: a smaller screen, with fewer pixels to draw.
+    private var firmwareBoard: String { board == "n69ap" && system == 16 ? "d201ap" : board }
+    /// The name of its device tree among the app's files
+    var tree: String { firmwareBoard != board ? "ios16se" : "ios\([12: 11, 14: 13][system] ?? system)" }
+
     /// The one for a version like 11.4.1
     static func board(_ board: String, version: String) -> VirtualPhone? {
         all.first { $0.board == board && String($0.system) == version.prefix { $0 != "." } }
@@ -189,7 +196,7 @@ struct VirtualPhone {
         let manifest = try PropertyListSerialization.propertyList(from: archive.read("BuildManifest.plist"), format: nil)
         let identities = (manifest as? [String: Any])?["BuildIdentities"] as? [[String: Any]] ?? []
         for identity in identities {
-            guard ((identity["Info"] as? [String: Any])?["DeviceClass"] as? String)?.lowercased() == board,
+            guard ((identity["Info"] as? [String: Any])?["DeviceClass"] as? String)?.lowercased() == firmwareBoard,
                   let parts = identity["Manifest"] as? [String: Any],
                   let system = Self.path(of: "OS", in: parts), let tree = Self.path(of: "DeviceTree", in: parts) else { continue }
             let more = [("Cryptex1,SystemOS", "OS"), ("Cryptex1,AppOS", "App")].compactMap { part, folder in
@@ -319,6 +326,7 @@ struct VirtualPhone {
             }
         }
         try usePlainPictures(on: disk, in: "Library/Wallpaper/Collections")
+        if firmwareBoard != board { try fitScreen(of: disk) }
         // The Home screen and the page to its left start without widgets. It takes minutes to draw them all, after each
         // start, and the others wait for the weather. Apps from the second page take their places.
         let springBoard = "System/Library/CoreServices/SpringBoard.app"
@@ -341,6 +349,27 @@ struct VirtualPhone {
             "LockdownActivationIndicatesCloudConfigurationAvailable": false
         ])
         try addNetwork(to: disk)
+    }
+
+    /// What iOS 16 only has for the iPhone 8: wallpapers are for a size of the screen, and limits of memory for a device. Which
+    /// files these are is known from https://github.com/pwnerblu/iphonese-ios16.
+    private func fitScreen(of disk: SystemDisk) throws {
+        let collections = "Library/Wallpaper/Collections", key = "logicalScreenClass"
+        for collection in try disk.list(collections) where collection.hasSuffix(".wallpaperCollection") {
+            let folder = "\(collections)/\(collection)/Wallpapers"
+            for wallpaper in (try? disk.list(folder)) ?? [] where wallpaper.contains("375w-667h@2x") {
+                try disk.change("\(folder)/\(wallpaper)/Wallpaper.plist") {
+                    guard var about = try PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any], about[key] != nil else { return $0 }
+                    about[key] = "\(width / Self.scale)w-\(height / Self.scale)h@2x~iphone"
+                    return try Self.plist(about)
+                }
+            }
+        }
+        let limits = "System/Library/LaunchDaemons/com.apple.jetsamproperties."
+        let name = board.dropLast(2).uppercased()
+        if (try? disk.read("\(limits)\(name).plist")) == nil {
+            try disk.put("\(limits)\(name).plist", disk.read(limits + "D20.plist"), mode: 0o644)
+        }
     }
 
     /// A service that ends must not end the whole system, and some need parts of a real phone. From iOS 14 on, the list of them
