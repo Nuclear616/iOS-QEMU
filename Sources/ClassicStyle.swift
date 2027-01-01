@@ -168,7 +168,7 @@ private struct PagesForVoiceOver: UIViewRepresentable {
     func updateUIView(_ view: Finder, context: Context) { view.hidesPages = isHidden }
 }
 
-private struct BackArrow: InsettableShape {
+struct BackArrow: InsettableShape {
     var inset: CGFloat = 0
 
     func path(in rect: CGRect) -> Path {
@@ -191,7 +191,7 @@ private struct BackArrow: InsettableShape {
     func inset(by amount: CGFloat) -> BackArrow { BackArrow(inset: inset + amount) }
 }
 
-private struct BarButtonStyle<S: InsettableShape>: ButtonStyle {
+struct BarButtonStyle<S: InsettableShape>: ButtonStyle {
     let shape: S
     let colors: [Int]
 

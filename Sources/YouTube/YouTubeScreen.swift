@@ -7,6 +7,7 @@ struct YouTubeScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let page = app.page { YouTubeTopBar(tab: app.tab, page: page).id(app.tab) }
             ZStack {
                 // What is typed there stays while another tab is shown.
                 NavigationStack { YouTubeCreatePage() }.environment(\.isTabShown, app.tab == .create).opacity(app.tab == .create ? 1 : 0).allowsHitTesting(app.tab == .create)

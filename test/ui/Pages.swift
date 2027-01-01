@@ -105,6 +105,16 @@ private func watch() throws {
                     + (video ? (video.paused ? 'stands' : 'plays') + ' at ' + video.currentTime.toFixed(1) : 'no video');
                 """, contentWorld: .defaultClient) as? String
             print("PAGES_TEST    \(app.tab): \(page?.url?.absoluteString ?? "-") | video \(app.video ?? "-") | \(state ?? "-") | \(page?.problem ?? "")")
+            // What the page is made of, for the style in YouTubeLook
+            let parts = try? await page?.view.callAsyncJavaScript("""
+                const names = {}, all = [...document.querySelectorAll('body *')];
+                for (const one of all) if (one.localName.includes('-') && one.offsetHeight) names[one.localName] = (names[one.localName] || 0) + 1;
+                const places = all.filter(one => ['fixed', 'sticky'].includes(getComputedStyle(one).position) && one.offsetHeight)
+                    .map(one => one.localName + '#' + one.id + '.' + one.className + ' ' + JSON.stringify(one.getBoundingClientRect().toJSON()));
+                const buttons = new Set([...document.querySelectorAll('button')].filter(one => one.offsetHeight).map(one => one.className));
+                return JSON.stringify([names, places.slice(0, 8), [...buttons].slice(0, 12), getComputedStyle(document.querySelector('#app') || document.body).paddingTop]);
+                """, contentWorld: .defaultClient) as? String
+            print("PAGES_PARTS \(name) \(parts ?? "-")")
             done.signal()
         }
         _ = done.wait(timeout: .now() + 10)

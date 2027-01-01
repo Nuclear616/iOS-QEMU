@@ -44,6 +44,7 @@ final class YouTubeApp {
         let cover = cover ?? YouTubeCover()
         self.cover = cover
         screen.cover = cover
+        for page in pages.values { page.restyle() }
         select(tab)
     }
 
@@ -87,6 +88,7 @@ final class YouTubeApp {
 final class YouTubePage: NSObject {
     private(set) var url: URL?
     private(set) var isLoading = true
+    private(set) var canGoBack = false
     private(set) var problem: String?
     private(set) var isPlaying = true
     @ObservationIgnored let view: WKWebView
@@ -101,11 +103,9 @@ final class YouTubePage: NSObject {
         configuration.allowsInlineMediaPlayback = true
         // Shorts go on by themselves.
         configuration.mediaTypesRequiringUserActionForPlayback = []
-        // This app has its own tabs at the bottom.
-        let style = "const style = document.createElement('style');"
-            + "style.textContent = 'ytm-pivot-bar-renderer { display: none !important }'; document.documentElement.append(style);"
+        // This app has its own bars.
         configuration.userContentController.addUserScript(
-            WKUserScript(source: style, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+            WKUserScript(source: YouTubeLook.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         view = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 400), configuration: configuration)
         super.init()
         view.navigationDelegate = self
@@ -122,6 +122,7 @@ final class YouTubePage: NSObject {
         if start.path != "/shorts" { view.scrollView.refreshControl = refresh }
         watches = [
             view.observe(\.url) { [weak self] view, _ in MainActor.assumeIsolated { self?.url = view.url } },
+            view.observe(\.canGoBack) { [weak self] view, _ in MainActor.assumeIsolated { self?.canGoBack = view.canGoBack } },
             view.observe(\.isLoading) { [weak self] view, _ in MainActor.assumeIsolated { self?.isLoading = view.isLoading } }
         ]
         load(start)
@@ -147,6 +148,17 @@ final class YouTubePage: NSObject {
     }
 
     func restart() { load(start) }
+
+    func search(_ words: String) {
+        var address = URLComponents(string: "https://m.youtube.com/results")!
+        address.queryItems = [URLQueryItem(name: "search_query", value: words)]
+        // The website takes a + for a space.
+        address.percentEncodedQuery = address.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        if !words.isEmpty, let url = address.url { load(url) }
+    }
+
+    /// The theme has changed.
+    func restyle() { view.evaluateJavaScript(YouTubeLook.script, in: nil, in: .defaultClient) }
 
     /// Nothing plays behind another tab.
     func setPlaying(_ plays: Bool) {

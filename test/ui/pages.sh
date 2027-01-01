@@ -23,5 +23,5 @@ done
 kill "$launch" 2> /dev/null || true
 cp "$(xcrun simctl get_app_container "$device" test.ui data)"/Documents/Pages/* "$OUT/" || true
 xcrun simctl delete "$device"
-grep -a "PAGES_TEST" build/pages.log || true
+grep -a "PAGES_TEST\|PAGES_PARTS" build/pages.log || true
 grep -aq "PAGES_TEST passed" build/pages.log || { tail -n 40 build/pages.log | cut -c1-300; exit 1; }
