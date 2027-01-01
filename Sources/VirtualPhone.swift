@@ -141,7 +141,8 @@ struct VirtualPhone {
             if system >= 16 {
                 try prepare16(disk, more: more, build: entry.build, changes: changes, hasSileo: parts.cydia != nil)
             } else {
-                try prepareOld(disk, build: entry.build, changes: changes, hasSileo: system >= 12 && parts.cydia != nil)
+                try prepareOld(disk, build: entry.build, changes: changes, hasSileo: system >= 12 && parts.cydia != nil,
+                               assistant: showsSetupAssistant)
             }
             if let cydia = parts.cydia {
                 if system >= 12 {
@@ -204,7 +205,7 @@ struct VirtualPhone {
     }
 
     /// Everything that is different from the system in the firmware
-    private func prepareOld(_ disk: SystemDisk, build: String, changes: Data, hasSileo: Bool) throws {
+    private func prepareOld(_ disk: SystemDisk, build: String, changes: Data, hasSileo: Bool, assistant: Bool) throws {
         try prepare(disk, build: build)
         if system < 12 {
             // Depending on the country, there is either Videos or TV. A step of the first start removes the other one, and would
@@ -224,7 +225,7 @@ struct VirtualPhone {
         try disk.changeCache("System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64", changes)
         if system < 13 {
             try disk.change("System/Library/Caches/com.apple.xpcd/xpcd_cache.dylib") {
-                try Services.withoutUnusable($0, system: system, hasSileo: hasSileo)
+                try Services.withoutUnusable($0, system: system, hasSileo: hasSileo, assistant: assistant)
             }
         } else {
             if system == 13 {
@@ -414,6 +415,14 @@ struct VirtualPhone {
             if try volume.item(at: path) != nil { try volume.put(plist([String: Any]()), at: path) }
         }
         try volume.close()
+    }
+
+    /// Whether the setup assistant still has to be finished on the device in these folders. Nothing may use it.
+    static func hasAssistant(base: URL, changes: URL?) -> Bool {
+        guard let disk = try? changes.map({ try Self.disk(base: base, changes: $0) }) ?? base.appendingPathComponent(File.disk),
+              (try? HFSPlusJournal.replay(disk)) != nil, let volume = try? HFSPlusWriter(disk),
+              let list = volume.plist(at: "private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist") else { return false }
+        return list["SetupDone"] as? Bool != true
     }
 
     /// What is the same for all versions
@@ -724,8 +733,16 @@ enum Services {
         transparencyd wifivelocityd
         """.split(separator: " ").map { "com.apple." + $0 })
 
+    /// The setup assistant asks these whether its pages for updates, Screen Time, Siri, Apple Pay and Find My are needed. It
+    /// waits for the answer forever.
+    private static let neededByAssistant = Set("""
+        softwareupdateservicesd mobile.softwareupdated ScreenTimeAgent UsageTrackingAgent icloud.findmydeviced passd seld nfcd \
+        assistantd assistant_service
+        """.split(separator: " ").map { "com.apple." + $0 })
+
     /// The file with which launchd leaves out services, from iOS 13 on. It counts for devices that were set up before, too.
-    static func disabled(system: Int, widgets: Bool) -> Data {
+    /// assistant is whether the setup assistant comes, which needs more of them. The next start is without these again.
+    static func disabled(system: Int, widgets: Bool, assistant: Bool) -> Data {
         var labels = unusable16
         if system < 16 {
             // The first one ends again and again without a chip that restarts a phone that hangs, and the second one ends because
@@ -738,6 +755,7 @@ enum Services {
         labels.formUnion(busy16)
         if !widgets, system != 13 { labels.insert(widgets16) }
         labels.subtract(neededFrom12)
+        if assistant { labels.subtract(neededByAssistant) }
         return (try? VirtualPhone.plist(Dictionary(uniqueKeysWithValues: labels.map { ($0, true) }), .xml)) ?? Data()
     }
 
@@ -765,8 +783,8 @@ enum Services {
         }
     }
 
-    static func withoutUnusable(_ library: Data, system: Int, hasSileo: Bool) throws -> Data {
-        let unusable = system < 12 ? unusable : unusable.subtracting(neededFrom12)
+    static func withoutUnusable(_ library: Data, system: Int, hasSileo: Bool, assistant: Bool) throws -> Data {
+        let unusable = unusable.subtracting(system < 12 ? [] : neededFrom12).subtracting(assistant ? neededByAssistant : [])
         var library = library
         var offset = 0, size = 0
         guard library.withUnsafeBytes({ i64_section($0.baseAddress, $0.count, "__xpcd_cache", &offset, &size) }),

@@ -650,13 +650,13 @@ final class DeviceLibrary: ObservableObject {
         let folder = Self.folder(of: id)
         // Unlike the others, it has nothing to look at in there. The start files are as large as the kernel.
         try LightTouchDevices.remove(Self.workFolder)
+        let base = folder.appendingPathComponent("base", isDirectory: true), changes = folder.appendingPathComponent("changes", isDirectory: true)
         let arguments = try phone.arguments(
-            base: folder.appendingPathComponent("base", isDirectory: true),
-            changes: folder.appendingPathComponent("changes", isDirectory: true),
+            base: base, changes: changes,
             parts: Self.parts(of: phone), serial: Self.console(of: id),
             work: Self.workFolder.appendingPathComponent("start", isDirectory: true),
             files: StartFiles(system: phone.system, cellular: store.cellular, symbol: store.cellularSymbol,
-                              fullLook: store.speed == .quality))
+                              fullLook: store.speed == .quality, assistant: VirtualPhone.hasAssistant(base: base, changes: changes)))
         try Self.start(arguments, log: folder.appendingPathComponent("emulator.log"), is64Bit: true)
         message = nil
         let engine = LightTouchGuestEngine(panelSize: phone.screen, turnsOffWithin: 25)

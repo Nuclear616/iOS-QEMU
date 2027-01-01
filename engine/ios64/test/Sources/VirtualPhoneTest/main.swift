@@ -105,11 +105,13 @@ case "setup" where command.count == 7:
     } boot: { try boot($0, engine: engine) }
     try FileManager.default.removeItem(at: work)
 case "arguments" where command.count == 6:
+    let base = url(4).appendingPathComponent("base", isDirectory: true)
+    let changes = inPlace ? nil : url(4).appendingPathComponent("changes", isDirectory: true)
     print(try phone.arguments(
-        base: url(4).appendingPathComponent("base", isDirectory: true),
-        changes: inPlace ? nil : url(4).appendingPathComponent("changes", isDirectory: true), parts: parts(1), serial: url(5),
+        base: base, changes: changes, parts: parts(1), serial: url(5),
         work: url(4).appendingPathComponent("start", isDirectory: true),
-        files: StartFiles(system: phone.system, cellular: Cellular(), symbol: symbol)).joined(separator: "\n"))
+        files: StartFiles(system: phone.system, cellular: Cellular(), symbol: symbol,
+                          assistant: VirtualPhone.hasAssistant(base: base, changes: changes))).joined(separator: "\n"))
 case "hello" where command.count == 2:
     // hello <disk>: the next start begins with the setup assistant
     try VirtualPhone.showSetupAssistant(on: url(1))
