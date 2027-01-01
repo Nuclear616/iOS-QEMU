@@ -4,7 +4,8 @@
  * mediaserverd loads drivers of the kind that Apple describes for the Mac in CoreAudio/AudioServerPlugIn.h. Its own plug-in
  * for routes, VirtualAudio, knows the parts of an iPhone by the identifiers of their devices: "Codec" is the chip for
  * headphones and microphone, and "Speaker" the amplifier of the speaker. This driver has both. What they play goes through a
- * system register to the machine (engine-patches/0004), and the microphone hears nothing.
+ * system register to the machine (engine-patches/0004), and the microphone hears nothing. iOS 16 plays nothing at all without
+ * another input, "Hawking", next to the speaker. So there is that one too, as silent as the microphone.
  *
  * The SDK of iOS lacks that header, so what is needed from it is here.
  */
@@ -31,6 +32,7 @@ Boolean CFEqual(CFTypeRef a, CFTypeRef b);
 void CFRelease(CFTypeRef object);
 UInt64 mach_absolute_time(void);
 int mach_timebase_info(UInt32 *info);
+UInt32 dyld_get_program_sdk_version(void);
 int sysctlbyname(const char *name, void *value, UInt64 *size, const void *new_value, UInt64 new_size);
 int memcmp(const void *a, const void *b, UInt64 size);
 void *memcpy(void *to, const void *from, UInt64 size);
@@ -38,7 +40,7 @@ void *memset(void *to, int value, UInt64 size);
 
 enum { RATE = 44100, PERIOD = 16384, CHUNK = 1024 };
 enum { NOT_KNOWN = 'who?', BAD_SIZE = '!siz', BAD_OBJECT = '!obj', NOT_ALLOWED = 'nope' };
-enum { PLUG_IN = 1, CODEC, CODEC_OUT, CODEC_IN, SPEAKER, SPEAKER_OUT, SPEAKER_TAP, MICROPHONE, TAP_SWITCH, OBJECTS };
+enum { PLUG_IN = 1, CODEC, CODEC_OUT, CODEC_IN, SPEAKER, SPEAKER_OUT, SPEAKER_TAP, MICROPHONE, TAP_SWITCH, HAWKING, HAWKING_IN, OBJECTS };
 #define GLOBAL 'glob'
 #define INPUT 'inpt'
 #define OUTPUT 'outp'
@@ -47,15 +49,22 @@ static struct { int running; UInt64 start; } devices[OBJECTS];
 static Float64 ticks_per_frame;
 /* Whether iOS expects the parts of an iPhone SE: a stream that tells what the speaker plays, and a choice of microphones */
 static Boolean is_newer, tap_is_shown;
+/* iOS 16 and later */
+static Boolean has_hawking;
 
-static inline Boolean is_device(ID object) { return object == CODEC || object == SPEAKER; }
+static inline Boolean is_device(ID object) { return object == CODEC || object == SPEAKER || (object == HAWKING && has_hawking); }
 static inline Boolean is_stream(ID object)
 {
-    return object == CODEC_OUT || object == CODEC_IN || object == SPEAKER_OUT || (object == SPEAKER_TAP && is_newer);
+    return object == CODEC_OUT || object == CODEC_IN || object == SPEAKER_OUT || (object == SPEAKER_TAP && is_newer)
+        || (object == HAWKING_IN && has_hawking);
 }
 static inline Boolean is_control(ID object) { return is_newer && (object == MICROPHONE || object == TAP_SWITCH); }
-static inline Boolean is_input(ID object) { return object == CODEC_IN || object == SPEAKER_TAP; }
-static inline ID device_of(ID object) { return object == SPEAKER_OUT || object == SPEAKER_TAP ? SPEAKER : CODEC; }
+static inline Boolean is_input(ID object) { return object == CODEC_IN || object == SPEAKER_TAP || object == HAWKING_IN; }
+static inline ID device_of(ID object)
+{
+    return object == SPEAKER_OUT || object == SPEAKER_TAP ? SPEAKER : object == HAWKING_IN ? HAWKING : CODEC;
+}
+static inline const char *name_of(ID device) { return device == CODEC ? "Codec" : device == SPEAKER ? "Speaker" : "Hawking"; }
 
 /* MARK: The machine */
 
@@ -131,7 +140,8 @@ static OSStatus put_list(const ID *list, UInt32 count, UInt32 room, UInt32 *size
 static OSStatus plug_in_property(const Address *address, UInt32 qualifier_size, const void *qualifier, UInt32 room, UInt32 *size,
                                  void *data)
 {
-    static const ID list[] = { CODEC, SPEAKER };
+    static const ID list[] = { CODEC, SPEAKER, HAWKING };
+    const int count = has_hawking ? 3 : 2;
     switch (address->selector) {
     case 'bcls': return put_number('aobj', room, size, data);
     case 'clas': return put_number('aplg', room, size, data);
@@ -139,7 +149,7 @@ static OSStatus plug_in_property(const Address *address, UInt32 qualifier_size, 
     case 'lmak': return put_text("QEMU", room, size, data);
     case 'rsrc': return put_text("", room, size, data);
     case 'ownd':
-    case 'dev#': return put_list(list, 2, room, size, data);
+    case 'dev#': return put_list(list, count, room, size, data);
     case 'box#':
     case 'clk#': return put_list(list, 0, room, size, data);
     case 'uidd': {
@@ -148,8 +158,8 @@ static OSStatus plug_in_property(const Address *address, UInt32 qualifier_size, 
             if (qualifier_size != sizeof(CFStringRef) || !qualifier) {
                 return BAD_SIZE;
             }
-            for (int i = 0; i < 2; i++) {
-                CFStringRef name = CFStringCreateWithCString(kCFAllocatorDefault, i ? "Speaker" : "Codec", 0x08000100);
+            for (int i = 0; i < count; i++) {
+                CFStringRef name = CFStringCreateWithCString(kCFAllocatorDefault, name_of(list[i]), 0x08000100);
                 if (CFEqual(name, *(const CFStringRef *)qualifier)) {
                     found = list[i];
                 }
@@ -165,10 +175,13 @@ static OSStatus plug_in_property(const Address *address, UInt32 qualifier_size, 
 static OSStatus device_property(ID device, const Address *address, UInt32 room, UInt32 *size, void *data)
 {
     static const ID codec_objects[] = { CODEC_OUT, CODEC_IN, MICROPHONE }, speaker_objects[] = { SPEAKER_OUT, SPEAKER_TAP, TAP_SWITCH };
-    const ID *objects = device == CODEC ? codec_objects : speaker_objects, *streams = objects;
-    const char *name = device == CODEC ? "Codec" : "Speaker";
+    static const ID hawking_objects[] = { HAWKING_IN };
+    const ID *objects = device == CODEC ? codec_objects : device == SPEAKER ? speaker_objects : hawking_objects, *streams = objects;
     UInt32 count = device == CODEC || is_newer ? 2 : 1, controls = is_newer ? 1 : 0;
-    if (address->scope == INPUT) {
+    if (device == HAWKING) {
+        count = address->scope != OUTPUT;
+        controls = 0;
+    } else if (address->scope == INPUT) {
         streams++;
         count--;
     } else if (address->scope == OUTPUT) {
@@ -181,7 +194,7 @@ static OSStatus device_property(ID device, const Address *address, UInt32 room, 
     case 'lmak': return put_text("QEMU", room, size, data);
     case 'lnam':
     case 'uid ':
-    case 'muid': return put_text(name, room, size, data);
+    case 'muid': return put_text(name_of(device), room, size, data);
     case 'tran': return put_number('bltn', room, size, data);
     case 'akin': return put_list(&device, 1, room, size, data);
     case 'ownd': return put_list(streams, count + (address->scope == OUTPUT ? 0 : controls), room, size, data);
@@ -226,7 +239,7 @@ static OSStatus stream_property(ID stream, const Address *address, UInt32 room, 
     case 'sact': return put_number(1, room, size, data);
     case 'sdir': return put_number(is_input(stream), room, size, data);
     case 'taps': return stream == SPEAKER_TAP ? put_number(1, room, size, data) : NOT_KNOWN;
-    case 'term': return put_number(stream == CODEC_IN ? 'micr' : stream != CODEC_OUT ? 'spkr' : 'hdph', room, size, data);
+    case 'term': return put_number(stream == CODEC_IN || stream == HAWKING_IN ? 'micr' : stream != CODEC_OUT ? 'spkr' : 'hdph', room, size, data);
     case 'schn': return put_number(1, room, size, data);
     case 'ltnc': return put_number(0, room, size, data);
     case 'sfmt':
@@ -375,7 +388,7 @@ static OSStatus time_stamp(void *driver, ID device, UInt32 client, Float64 *samp
 
 static OSStatus will_do(void *driver, ID device, UInt32 client, UInt32 operation, Boolean *will, Boolean *in_place)
 {
-    *will = operation == 'rite' || (operation == 'read' && (device == CODEC || is_newer));
+    *will = (operation == 'rite' && device != HAWKING) || (operation == 'read' && (device != SPEAKER || is_newer));
     *in_place = 1;
     return 0;
 }
@@ -444,5 +457,6 @@ __attribute__((visibility("default"))) void *make_sound_driver(const void *alloc
     char model[16] = { 0 };
     UInt64 size = sizeof(model);
     is_newer = sysctlbyname("hw.machine", model, &size, 0, 0) == 0 && !memcmp(model, "iPhone8,4", 10);
+    has_hawking = dyld_get_program_sdk_version() >= 0x100000;
     return CFEqual(type, own) ? &driver : 0;
 }

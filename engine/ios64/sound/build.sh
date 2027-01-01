@@ -7,7 +7,7 @@ trap 'rm -rf "$WORK"' EXIT
 library() { # <install name> <symbols>: what the linker has to know of one of the system's
   printf -- "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-ios ]\ninstall-name: '%s'\nexports:\n  - targets: [ arm64-ios ]\n    symbols: [ %s ]\n...\n" "$1" "$2"
 }
-library /usr/lib/libSystem.B.dylib "_mach_absolute_time, _mach_timebase_info, _memcmp, _memcpy, _memset, _sysctlbyname, dyld_stub_binder" > "$WORK/libSystem.tbd"
+library /usr/lib/libSystem.B.dylib "_mach_absolute_time, _mach_timebase_info, _memcmp, _memcpy, _memset, _sysctlbyname, _dyld_get_program_sdk_version, dyld_stub_binder" > "$WORK/libSystem.tbd"
 library /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation \
   "_kCFAllocatorDefault, _CFStringCreateWithCString, _CFUUIDGetConstantUUIDWithBytes, _CFEqual, _CFRelease" > "$WORK/CoreFoundation.tbd"
 clang -target arm64-apple-ios9.0 -Os -std=gnu11 -ffreestanding -fno-stack-protector -fvisibility=hidden -Wall -Wno-multichar -c "$HERE/sound.c" -o "$WORK/sound.o"

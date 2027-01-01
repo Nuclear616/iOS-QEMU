@@ -524,12 +524,15 @@ final class Look {
     }
 
     private func update() {
-        var new = theme.palette(isDark: appearance == .automatic ? isSystemDark : appearance == .dark)
+        let isOnPicture = backdrop == .photo ? picture != nil : backdrop.colors != nil
+        // A picture shines through glass, which is dark there, as its letters have to be light.
+        let isDark = appearance == .automatic ? isSystemDark : appearance == .dark
+        var new = theme.palette(isDark: isDark || (isOnPicture && theme == .liquidGlass))
         if let accent { new = new.tinted(accent) }
         if lettering != .automatic { new.lettering = lettering }
         if backdrop == .plain { new.stripes = new.background }
-        new.isOnPicture = backdrop == .photo ? picture != nil : backdrop.colors != nil
-        if new.isOnPicture {
+        new.isOnPicture = isOnPicture
+        if isOnPicture {
             new.header = 0xFFFFFF
             new.headerLight = .black.opacity(0.5)
             if new.isModern { new.scheme = .dark }

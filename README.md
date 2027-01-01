@@ -30,8 +30,8 @@ It is not a theme or a remake. The original system runs on an emulated iPhone, f
 | **iOS 12.5.8** | iPhone 5s | ✅ experimental, drawn by your graphics chip, on the same kernel as iOS 11 |
 | **iOS 13.7** | iPhone SE (the first one) | ✅ experimental, drawn by your graphics chip, with Sileo |
 | **iOS 14.8** | iPhone SE (the first one) | ✅ experimental, drawn by your graphics chip, with Sileo |
-| **iOS 15.8.8** | iPhone SE (the first one) | ✅ experimental, drawn by your graphics chip, with Sileo and TrollStore Lite; no sound yet |
-| **iOS 16.6** | iPhone SE (the first one) | ✅ experimental, drawn by your graphics chip, with Sileo and TrollStore Lite; no sound yet |
+| **iOS 15.8.8** | iPhone SE (the first one) | ✅ experimental, drawn by your graphics chip, with Sileo and AppSync Unified |
+| **iOS 16.6** | iPhone SE (the first one) | ✅ experimental, drawn by your graphics chip, with Sileo and AppSync Unified |
 | iOS 5 and 7 to 9 | iPhone 4S | 💡 the device is there, each version needs its own work |
 | iOS 17 and later | iPhone XR and later | ❌ for now: needs a newer kernel and a much faster iPhone |
 
@@ -50,10 +50,11 @@ Each version that you get is a device of its own, with its own apps, settings an
 - **Touch, Home button, volume, power and sound**, with haptics for the Home button
 - **Internet over Wi-Fi.** Secure connections work with the certificates of today, and Safari shows modern pages that it couldn't open any more
 - **Cydia** on almost every version up to iOS 11, and **Sileo** on iOS 12 and later, each with tweaks (Substrate or ElleKit) and a safe mode
-- **Your own apps**, from `.ipa` files that aren't encrypted, up to iOS 10, and a **file editor** for the device's file system
+- **Your own apps**, from `.ipa` files that aren't encrypted (up to iOS 10, and on iOS 15 and 16, where AppSync Unified installs them), and a **file editor** for the device's file system
 - **Your iPhone's camera, battery level and charger**, seen by the emulated device
 - **A simulated cellular network** in the status bar, with the name and the bars that you choose. It can't make calls
 - **Performance, Balanced or Quality**, depending on what matters to you
+- **Themes**: iOS 6, iOS 7, iOS 18, Liquid Glass and seven more, with your own colors, background, letters and app icon
 
 ## What you need
 

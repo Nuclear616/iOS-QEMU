@@ -13,6 +13,11 @@ picture() {  # <name> <device> <arguments for the app>...
     xcrun simctl launch "$device" test.ui "$@" > /dev/null
     sleep 4
     xcrun simctl io "$device" screenshot "$OUT/$name.png" > /dev/null 2>&1
+    # Still the empty launch screen
+    if [ "$(stat -f %z "$OUT/$name.png")" -lt 60000 ]; then
+        sleep 8
+        xcrun simctl io "$device" screenshot "$OUT/$name.png" > /dev/null 2>&1
+    fi
 }
 
 for kind in iPhone iPad; do

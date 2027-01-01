@@ -43,6 +43,8 @@ struct StartFiles {
         addLink("/private/var/db/timezone/localtime", to: "/usr/share/zoneinfo/" + (newer[zone.identifier] ?? zone.identifier))
         add("/private/var/mobile/Library/SpringBoard/statusBarOverrides",
             Self.statusBar(cellular, symbol, system < 12 ? .ios11 : system < 13 ? .ios12 : system < 14 ? .ios13 : system < 15 ? .ios14 : system < 16 ? .ios15 : .ios16), owner: 501)
+        // It looks for the iPhone SE's settings of the sound, and only has those of the iPhone 8.
+        if system >= 16 { addLink("/Library/Audio/Tunings/N69", to: "D20") }
         if system >= 13 {
             let folder = "/private/var/db/com.apple.xpc.launchd"
             addFolder(folder)
