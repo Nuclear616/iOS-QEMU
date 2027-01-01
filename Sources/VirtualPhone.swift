@@ -732,7 +732,8 @@ enum Services {
             // there is nothing to report. The last one asks for its lists again at once when it doesn't get them.
             labels = unusable.union(["watchdogd", "osanalytics.osanalyticshelper", "mobileassetd"].map { "com.apple." + $0 })
             labels.remove("com.apple.DumpPanic")
-            if system == 14 { labels.remove("com.apple.bluetoothd") }
+            // sharingd asks for it again and again, without a pause, unless it is there.
+            labels.remove("com.apple.bluetoothd")
         }
         labels.formUnion(busy16)
         if !widgets, system != 13 { labels.insert(widgets16) }
