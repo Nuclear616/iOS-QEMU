@@ -18,6 +18,7 @@ struct GuestScreen: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ view: GuestScreenView, coordinator: ()) {
+        YouTubeApp.shared.end()
         view.stop()
     }
 }
@@ -239,8 +240,8 @@ struct HardwareButton<Label: View>: View {
     private func setPressed(_ pressed: Bool) {
         guard pressed != isPressed else { return }
         isPressed = pressed
-        // Both lead away from what plays.
-        if pressed, button == QEMU_IOS_BUTTON_HOME || button == QEMU_IOS_BUTTON_POWER { VideoPlayer.current?.close() }
+        // Both lead away from the new YouTube app, which lies over the old one.
+        if pressed, button == QEMU_IOS_BUTTON_HOME || button == QEMU_IOS_BUTTON_POWER { YouTubeApp.shared.close() }
         engine.send(button, down: pressed)
         if clicks { ButtonClick.play(down: pressed) }
     }

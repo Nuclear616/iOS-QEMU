@@ -15,13 +15,9 @@ targets:
     platform: iOS
     sources:
       - path: Sources
-        excludes: [Pages/PageMap.js, Pages/YouTube.js, Pages/YouTube.mp4]
+        excludes: [Pages/PageMap.js]
       - path: engine/ios64/disk
       - path: Sources/Pages/PageMap.js
-        buildPhase: resources
-      - path: Sources/Pages/YouTube.js
-        buildPhase: resources
-      - path: Sources/Pages/YouTube.mp4
         buildPhase: resources
       # Made by .github/workflows/build-ipa.yml
       - path: build/guest

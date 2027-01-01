@@ -38,8 +38,7 @@ private struct Problem: Error, CustomStringConvertible {
 
 /// address is one of a page. After a +, there is what to search for with the first field of the page.
 private func visit(_ address: String, _ file: URL) throws {
-    if address == "youtube" { return try watch(file) }
-    if address.hasPrefix("youtube:") { return list(String(address.dropFirst(8)), file) }
+    if address == "youtube" { return try watch() }
     let parts = address.components(separatedBy: "+"), start = Date()
     guard let url = URL(string: parts[0]) else { throw Problem("no address") }
     var (page, html) = try open(url)
@@ -79,88 +78,55 @@ private func visit(_ address: String, _ file: URL) throws {
     try html.write(to: file.appendingPathExtension("html"), atomically: true, encoding: .utf8)
 }
 
-/// What the YouTube app of a device does
-private func watch(_ file: URL) throws {
+/// The new YouTube app, which comes when the one of a device asks its server for something
+private func watch() throws {
     DispatchQueue.main.async { MainActor.assumeIsolated { showDevice() } }
+    sleep(2)
     let server = URL(string: "http://gdata.youtube.com/")!
-    func feed(_ target: String) throws -> [Substring] {
-        let start = Date(), answer = text(try ask(server, target))
-        guard XMLParser(data: Data(answer.utf8)).parse() else { throw Problem("\(target) is no XML") }
-        let videos = answer.components(separatedBy: "<entry").dropFirst().map { $0[...] }
-        print("PAGES_TEST \(target): \(videos.count) videos in " + String(format: "%.1f s", Date().timeIntervalSince(start)))
-        for video in videos.prefix(4) {
-            print("PAGES_TEST    " + ["<title type='text'>[^<]*", "<name>[^<]*", "seconds='[0-9]*", "viewCount='[0-9]*", "<published>[^<]*"].map {
-                video.range(of: $0, options: .regularExpression).map { String(video[$0].split(whereSeparator: { ">'".contains($0) }).last ?? "") } ?? "-"
-            }.joined(separator: " | "))
-        }
-        guard !videos.isEmpty else { throw Problem("\(target) has no videos") }
-        return videos
+    func isOpen() -> Bool {
+        DispatchQueue.main.sync { MainActor.assumeIsolated { GuestScreenView.current?.cover is YouTubeCover } }
     }
-    _ = try feed("/feeds/api/videos/?start-index=1&max-results=25&orderby=updated")
-    _ = try feed("/feeds/standardfeeds/top_rated?start-index=1&max-results=25")
-    _ = try feed("/feeds/api/standardfeeds/US/recently_featured?start-index=1&max-results=25")
-    let found = try feed("/feeds/videos?vq=me+at+the+zoo&start-index=1&max-results=25")
-    guard let place = found[0].range(of: "ios-qemu/[^.]*", options: .regularExpression),
-          let name = found[0].range(of: "<name>[^<]*", options: .regularExpression),
-          let author = found[0][name].dropFirst(6).addingPercentEncoding(withAllowedCharacters: .alphanumerics)
-    else { throw Problem("the video has no name") }
-    let id = found[0][place].dropFirst(9)
-    _ = try feed("/feeds/videos/\(id)/related?max-results=10")
-    _ = try feed("/feeds/users/\(author)/uploads?max-results=10")
-    let picture = try ask(server, "/ios-qemu/\(id).jpg").body
-    guard UIImage(data: picture)?.size == CGSize(width: 360, height: 270) else { throw Problem("the picture is wrong") }
-    try picture.write(to: file.appendingPathExtension("jpg"))
-    guard try ask(server, "/ios-qemu/\(id).mp4").body.count > 1000 else { throw Problem("no clip") }
+    guard !isOpen() else { throw Problem("it is open already") }
+    for target in ["/feeds/api/videos/?start-index=1&max-results=25&orderby=updated", "/schemas/2007/categories.cat"] {
+        guard XMLParser(data: try ask(server, target).body).parse() else { throw Problem("\(target) is no XML") }
+    }
+    guard isOpen() else { throw Problem("it doesn't open") }
     // pages.sh takes a picture for each of these.
-    func show(_ name: String, _ change: @escaping @MainActor () -> Void) {
+    func show(_ name: String, after seconds: UInt32 = 12, _ change: @escaping @MainActor () -> Void) {
         DispatchQueue.main.async { MainActor.assumeIsolated(change) }
-        sleep(12)
+        sleep(seconds)
         print("PAGES_TEST shows \(name)")
-        sleep(6)
-    }
-    show("upright") {}
-    show("turned") { VideoPlayer.current?.turn(x: -1, y: 0) }
-    show("closed") { VideoPlayer.current?.close() }
-    print("PAGES_TEST YouTube's player said \(states()), and it wants a sign-in from GitHub's computers instead of playing")
-    guard states().contains("ready") else { throw Problem("YouTube's player doesn't come") }
-    // One that plays for 25 seconds, to see what the app does then
-    DispatchQueue.main.sync {
-        MainActor.assumeIsolated {
-            VideoPlayer.states = []
-            VideoPlayer.api = "data:text/javascript;base64," + Data("""
-                window.YT = { Player: class {
-                    constructor(id, options) {
-                        document.getElementById(id).innerHTML = '<h1 style="color: white; font: 40px Helvetica">Plays ' + options.videoId;
-                        this.tell = options.events;
-                        setTimeout(() => this.tell.onReady({ target: this }), 500);
-                    }
-                    unMute() {}
-                    playVideo() {
-                        setTimeout(() => this.tell.onStateChange({ data: 1 }), 500);
-                        setTimeout(() => this.tell.onStateChange({ data: 0 }), 25000);
-                    }
-                } };
-                onYouTubeIframeAPIReady();
-                """.utf8).base64EncodedString()
+        let done = DispatchSemaphore(value: 0)
+        Task { @MainActor in
+            let app = YouTubeApp.shared, page = app.page
+            let state = try? await page?.view.callAsyncJavaScript("""
+                const video = document.querySelector('video');
+                return document.title + ' | ' + document.links.length + ' links | ' + document.body.innerText.length + ' letters | '
+                    + (video ? (video.paused ? 'stands' : 'plays') + ' at ' + video.currentTime.toFixed(1) : 'no video');
+                """, contentWorld: .defaultClient) as? String
+            print("PAGES_TEST    \(app.tab): \(page?.url?.absoluteString ?? "-") | video \(app.video ?? "-") | \(state ?? "-") | \(page?.problem ?? "")")
+            done.signal()
         }
+        _ = done.wait(timeout: .now() + 10)
+        sleep(5)
     }
-    // The app gives the page of YouTube back to the device once somebody closes it. Only a Short is left to test.
-    let shorts = try feed("/feeds/standardfeeds/most_viewed?start-index=1&max-results=25&time=this_week")
-    guard let place = shorts[0].range(of: "ios-qemu/[^.]*", options: .regularExpression) else { throw Problem("no Short") }
-    guard try ask(server, "/\(shorts[0][place]).mp4").body.count > 1000 else { throw Problem("no clip for the Short") }
-    show("short") {}
-    guard states() == ["ready", "plays"], isOpen() else { throw Problem("the Short doesn't play: \(states())") }
-    show("ended") {}
-    guard states() == ["ready", "plays", "ended"], !isOpen() else { throw Problem("the player stays: \(states())") }
-}
-
-/// What the player said
-private func states() -> [String] {
-    DispatchQueue.main.sync { MainActor.assumeIsolated { VideoPlayer.states } }
-}
-
-private func isOpen() -> Bool {
-    DispatchQueue.main.sync { MainActor.assumeIsolated { VideoPlayer.current != nil } }
+    let app = { @MainActor in YouTubeApp.shared }
+    show("home") {}
+    show("video") { app().show("/watch?v=jNQXAC9IVRw") }
+    show("shorts") { app().select(.shorts) }
+    show("nextshort") {
+        app().page?.view.evaluateJavaScript("""
+            [...document.querySelectorAll('*')].filter(one => one.scrollHeight > one.clientHeight * 1.5 && one.clientHeight > 300)
+                .concat(document.scrollingElement).forEach(one => one.scrollBy(0, innerHeight));
+            """)
+    }
+    show("search") { app().show("/results?search_query=ipod") }
+    show("create") { app().select(.create) }
+    show("account", after: 4) { app().select(.you) }
+    show("closed", after: 3) { app().close() }
+    guard !isOpen() else { throw Problem("it stays") }
+    _ = try ask(server, "/feeds/api/standardfeeds/recently_featured")
+    guard isOpen() else { throw Problem("it doesn't come back") }
 }
 
 /// Shows a device, for what plays on it. It is as wide as an iPhone, and only shows a color.
@@ -182,29 +148,6 @@ private func showDevice(_ size: CGSize = CGSize(width: 320, height: 480)) {
     }
     let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
     window?.rootViewController = UIHostingController(rootView: EmulatorScreen(engine: Device(size)).environmentObject(QEMUFileStore()))
-}
-
-/// The videos on a page of YouTube. Saves what the page has about them, too.
-private func list(_ address: String, _ file: URL) {
-    let done = DispatchSemaphore(value: 0)
-    Task {
-        let script = try! String(contentsOf: Bundle.main.url(forResource: "YouTube", withExtension: "js")!, encoding: .utf8)
-        let page = { @Sendable () async -> OpenPage in
-            await WebPage(size: CGSize(width: 390, height: 700), scale: 1, quality: 0.5)
-        }
-        let videos = await YouTube(script: script, clip: Data(), getPicture: { _ in nil }, makePage: page, show: { _, _, _ in }).read(URL(string: address)!)
-        print("PAGES_TEST \(address): \(videos.count) videos, " + videos.prefix(5).map(\.title).joined(separator: " | "))
-        if let video = videos.first { print("PAGES_TEST    \(video)") }
-        if let short = videos.first(where: \.isShort) { print("PAGES_TEST    \(short)") }
-        let content = await page()
-        if await content.open(URL(string: address)!),
-           let data = try? await content.run("return [...document.scripts].map(one => one.textContent).find(one => one.includes('ytInitialData =')) || ''") {
-            try? data.write(to: file.appendingPathExtension("txt"), atomically: true, encoding: .utf8)
-        }
-        await content.close()
-        done.signal()
-    }
-    done.wait()
 }
 
 private func pictures(in html: String) -> [String] {

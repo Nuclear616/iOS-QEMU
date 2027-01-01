@@ -6,6 +6,7 @@ on:
     paths:
       - "Sources/*.swift"
       - "Sources/Pages/**"
+      - "Sources/YouTube/**"
       - "Sources/HelperLauncher.*"
       - "JITHelper/**"
       - "engine/lighttouch/converter-patches/**"
@@ -16,9 +17,6 @@ on:
       parts:
         description: Which tests to run
         default: helper pages youtube pictures files pad tour setups
-      youtube:
-        description: Pages of YouTube to look for videos on, each after "youtube:"
-        default: ""
       devices:
         description: What to set up
         default: n88ap-7E18 k48ap-7B500 m68ap-1A543a n82ap-7E18
@@ -119,15 +117,12 @@ jobs:
 
       - name: Open YouTube for a device
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (!inputs.parts || contains(inputs.parts, 'youtube')) }}
-        env:
-          MORE: ${{ inputs.youtube }}
         run: |
-          set -f
           for name in gdata.youtube.com iphone-wu.apple.com music.youtube.com developer.apple.com; do
             echo "$name: $(dig +short "$name" A | tr '\n' ' ')"
           done
           bash test/ui/pages.sh build/DerivedData/Build/Products/Release-iphonesimulator/UITest.app build/pictures/youtube \
-            youtube $MORE
+            youtube
 
       - name: Take the pictures
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (!inputs.parts || contains(inputs.parts, 'pictures')) }}

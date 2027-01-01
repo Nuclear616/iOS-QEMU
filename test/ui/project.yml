@@ -14,13 +14,9 @@ targets:
     platform: iOS
     sources:
       - path: ../../Sources
-        excludes: [QEMURuntime.c, JIT.c, PairingHost.m, Pages/PageMap.js, Pages/YouTube.js, Pages/YouTube.mp4]
+        excludes: [QEMURuntime.c, JIT.c, PairingHost.m, Pages/PageMap.js]
       - path: ../../engine/ios64/disk
       - path: ../../Sources/Pages/PageMap.js
-        buildPhase: resources
-      - path: ../../Sources/Pages/YouTube.js
-        buildPhase: resources
-      - path: ../../Sources/Pages/YouTube.mp4
         buildPhase: resources
       - path: stubs.c
       - path: Setup.swift

@@ -16,9 +16,9 @@ enum Speed: String, CaseIterable {
 
     var explanation: String {
         switch self {
-        case .performance: "The best choice if a device lags. Web pages have smaller pictures. Devices up to the iPhone 4 have one processor, and draw 30 pictures per second at most, which leaves more time for everything else. iOS 16 looks the same as with Balanced."
-        case .balanced: "Up to 60 pictures per second, and fewer while the device can’t keep up. iOS 16 has no widgets and plain backgrounds, as it is a lot faster without them."
-        case .quality: "Up to 60 pictures per second, and the sharpest pictures of web pages. They take longer to load. iOS 16 has its widgets and see-through backgrounds, and is a lot slower."
+        case .performance: "The best choice if a device lags. Web pages have smaller pictures. Devices up to the iPhone 4 have one processor, and draw 30 pictures per second at most, which leaves more time for everything else. From iOS 13 on, it looks the same as Balanced."
+        case .balanced: "Up to 60 pictures per second, and fewer while the device can’t keep up. iOS 13 and later have no blur and no widgets, as they are a lot faster without them."
+        case .quality: "Up to 60 pictures per second, and the sharpest pictures of web pages. They take longer to load. iOS 13 and later have their blurred backgrounds and widgets, and are a lot slower."
         }
     }
 
