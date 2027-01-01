@@ -42,6 +42,8 @@ enum YouTubeLook {
                 box-shadow: 0 1px 0 rgba(255, 255, 255, \(look.scheme == .dark && look.text == 0 ? ".9" : ".15"));
             }
             h1, h2, h3, h4, .media-item-headline, .slim-video-information-title { font-weight: bold !important; color: \(text) !important }
+            ytm-shorts-lockup-view-model h3, ytm-shorts-lockup-view-model h3 * { color: #fff !important }
+            yt-video-metadata-carousel-view-model { padding: 8px !important }
             a { color: \(color(look.detail)) }
             .ytSpecButtonShapeNextHost:not(.ytSpecButtonShapeNextIconButton), c3-material-button button {
                 background: \(gradient(look.main)) !important; color: #fff !important; fill: #fff !important;
