@@ -75,6 +75,9 @@ bool i64_change_caches(i64_disk *disk, const char *folder, const void *changes, 
 bool i64_section(const void *file, size_t size, const char *name, size_t *offset, size_t *length);
 // Calculates the hashes in a Mach-O file's signature again, after changes to the file
 bool i64_sign(void *file, size_t size);
+// Has a Mach-O program load one more library, if that is there when it starts. false when it has no room for the command,
+// or is no such program. Call i64_sign afterwards.
+bool i64_load_library(void *file, size_t size, const char *library);
 
 typedef struct {
     uint64_t files, folders, bytes, decompressed;

@@ -98,6 +98,8 @@ jobs:
         run: |
           for file in out/*.dylib; do
             strip -x "$file"
+            # The places that tweaks look in, with and without /var/jb
+            install_name_tool -id "@rpath/$(basename "$file")" -change /usr/local/lib/libellekit.dylib @rpath/libsubstrate.dylib "$file"
             codesign --force --sign - "$file"
             echo "== $file"; otool -L "$file"; otool -l "$file" | grep -A4 "LC_RPATH\|LC_BUILD_VERSION\|LC_VERSION_MIN" | grep "path\|minos\|version"
           done

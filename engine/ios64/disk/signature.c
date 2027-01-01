@@ -231,3 +231,32 @@ bool i64_change_caches(i64_disk *d, const char *folder, const void *changes, siz
     }
     return true;
 }
+
+bool i64_load_library(void *file, size_t size, const char *library) {
+    enum { SEGMENT = 0x19, WEAK = 0x80000018, ID = 24 };
+    uint8_t *b = file;
+    size_t name = strlen(library) + 1, length = (ID + name + 7) & ~(size_t)7;
+    if (size < 32 || le32(b) != 0xfeedfacf) return false;
+    uint32_t count = le32(b + 16), all = le32(b + 20);
+    size_t at = 32, first = size;
+    if (all > size - 32) return false;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t kind, step;
+        if (at + 8 > 32 + (size_t)all || (step = le32(b + at + 4)) < 8 || step > 32 + (size_t)all - at) return false;
+        kind = le32(b + at);
+        if (kind == WEAK && step > ID && le32(b + at + 8) < step && !strncmp((char *)b + at + le32(b + at + 8), library, step - le32(b + at + 8))) return true;
+        if (kind == SEGMENT && step >= 72) for (uint32_t k = 0, n = le32(b + at + 64); k < n && 72 + 80 * (size_t)(k + 1) <= step; k++) {
+            size_t section = le32(b + at + 72 + 80 * (size_t)k + 48);
+            if (section && section < first) first = section;
+        }
+        at += step;
+    }
+    if (at != 32 + (size_t)all || at + length > first) return false;
+    for (size_t i = 0; i < length; i++) if (b[at + i]) return false; // Something uses the space.
+    const uint32_t command[6] = { WEAK, (uint32_t)length, ID, 2, 0x10000, 0x10000 };
+    for (int i = 0; i < 6; i++) for (int k = 0; k < 4; k++) b[at + 4 * (size_t)i + (size_t)k] = (uint8_t)(command[i] >> 8 * k);
+    memcpy(b + at + ID, library, name);
+    count++; all += (uint32_t)length;
+    for (int k = 0; k < 4; k++) { b[16 + k] = (uint8_t)(count >> 8 * k); b[20 + k] = (uint8_t)(all >> 8 * k); }
+    return true;
+}
