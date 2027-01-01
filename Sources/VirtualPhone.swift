@@ -796,6 +796,9 @@ enum Services {
         peopled ptpd symptomsd symptomsd.helper tzlinkd
         """.split(separator: " ").map { "com.apple." + $0 })
 
+    /// configd of iOS 13 ends again and again without the first two, and others ask for the last two all the time.
+    private static let neededBefore15 = Set(["symptomsd", "symptomsd.helper", "identityservicesd", "imagent"].map { "com.apple." + $0 })
+
     /// The setup assistant asks these whether its pages for updates, Screen Time, Siri, Apple Pay and Find My are needed. It
     /// waits for the answer forever. Siri asks the last one again and again, without a pause, unless it is there.
     private static let neededByAssistant = Set("""
@@ -817,7 +820,7 @@ enum Services {
             if system < 15, !assistant || system == 13 { labels.remove("com.apple.bluetoothd") }
         }
         labels.formUnion(busy16)
-        if system >= 15, !assistant { labels.formUnion(busyAtStart16) }
+        if !assistant { labels.formUnion(system < 15 ? busyAtStart16.subtracting(neededBefore15) : busyAtStart16) }
         if !widgets, system != 13 { labels.insert(widgets16) }
         labels.subtract(neededFrom12)
         if assistant { labels.subtract(neededByAssistant) }
