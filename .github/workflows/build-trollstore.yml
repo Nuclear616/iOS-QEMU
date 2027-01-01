@@ -84,7 +84,7 @@ jobs:
           }
           use() { for name in "$@"; do echo "-framework $name"; done; }
           build trollstorehelper trollstore/RootHelper/*.m trollstore/Shared/*.m trollstore/ChOma/src/*.c -DDISABLE_SIGNING=1 -Itrollstore/ChOma/src -Itrollstore/Exploits/fastPathSign/src \
-            -framework CoreServices $(use SpringBoardServices BackBoardServices MobileContainerManager FrontBoardServices RunningBoardServices)
+            -framework CoreServices $(use Preferences SpringBoardServices BackBoardServices MobileContainerManager FrontBoardServices RunningBoardServices)
           build TrollStoreLite trollstore/TrollStore/*.m trollstore/Shared/*.m -framework UIKit -framework CoreGraphics -framework CoreServices \
             $(use Preferences MobileIcons MobileContainerManager)
           cp trollstore/LICENSE out/LICENSE.TrollStore
