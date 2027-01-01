@@ -52,7 +52,7 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +#endif
 --- a/net/guest-tls.c
 +++ b/net/guest-tls.c
-@@ -0,0 +1,1380 @@
+@@ -0,0 +1,1382 @@
 +/*
 + * Secure connections for old guests
 + *
@@ -155,6 +155,8 @@ With qemu_ios_set_page_opener, the app gets the requests of the guest's browser 
 +} app_servers[] = {
 +    { "gdata.youtube.com", "music.youtube.com" },
 +    { "iphone-wu.apple.com", "developer.apple.com" },
++    /* iPhone OS 1.0 signs in here. */
++    { "dm5.google.com", "www.google.com" },
 +};
 +/* The YouTube app signs in here. */
 +#define ACCOUNT_SERVER       "www.google.com"

@@ -45,7 +45,7 @@ actor YouTube {
     /// On iPhone OS 1, the app goes through a server of Apple that is gone as well. Other apps there did too.
     static func wants(_ request: PageServer.Request) -> Bool {
         [server, "iphone-wu.apple.com"].contains(request.name)
-            || (request.name == "www.google.com" && request.target.hasPrefix("/youtube/accounts/"))
+            || (["www.google.com", "dm5.google.com"].contains(request.name) && request.target.hasPrefix("/youtube/accounts/"))
     }
 
     func answer(_ request: PageServer.Request) async -> PageServer.Answer {
