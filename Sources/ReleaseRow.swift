@@ -27,7 +27,7 @@ struct ReleaseRow: View {
                             .font(Classic.font(17, bold: true)).foregroundStyle(.black).lineLimit(1).minimumScaleFactor(0.7)
                         if place != .home { Badge(of: release).label }
                         if release.isBuiltIn || release.version.id.map(library.jailbroken.contains) == true {
-                            Badge.cydia.label
+                            (release.version.usesSileo ? Badge.sileo : .cydia).label
                         }
                     }
                     Text(details).font(Classic.font(13)).foregroundStyle(Color(white: 0.45)).lineLimit(1)
@@ -161,7 +161,7 @@ struct ReleaseRow: View {
 
     /// How sure it is that a version works
     enum Badge {
-        case tested, new, untested, planned, cydia
+        case tested, new, untested, planned, cydia, sileo
 
         init(of release: Release) {
             if release.version.tried == true || release.isBuiltIn {
@@ -182,6 +182,7 @@ struct ReleaseRow: View {
             case .untested: "UNTESTED"
             case .planned: "PLANNED"
             case .cydia: "CYDIA"
+            case .sileo: "SILEO"
             }
         }
 
@@ -190,6 +191,7 @@ struct ReleaseRow: View {
             case .tested: Classic.color(0x3B8412)
             case .new: Classic.color(0xC46200)
             case .cydia: Classic.color(0x7A4F26)
+            case .sileo: Classic.color(0x1E8C93)
             case .untested, .planned: Color(white: 0.45)
             }
         }

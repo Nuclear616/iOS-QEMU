@@ -41,6 +41,7 @@ void free(void *p);
 void os_unfair_lock_lock(u32 *l);
 void os_unfair_lock_unlock(u32 *l);
 void CFRelease(const void *o);
+const char *getprogname(void);
 void *IOSurfaceLookup(u32 id);
 u32 IOSurfaceGetID(void *s);
 i32 IOSurfaceLock(void *s, u32 options, u32 *seed);
@@ -524,12 +525,21 @@ __attribute__((used)) i32 my_gliChoosePixelFormat(struct pixel_format **out, i32
 
 
     G->format.renderer = 0x01026200;
-    G->format.flags = 0x100 | (IOS >= 16 ? 0x20000 : 0);       /* has a renderer; can do ES 3 */
+    G->format.flags = 0x100 | (IOS >= 13 ? 0x20000 : 0);       /* has a renderer; can do ES 3 */
     *out = &G->format;
     if (n) *n = 1;
     return 0;
 }
 __attribute__((used)) i32 my_gliDestroyPixelFormat(void *format) { return 0; }
+
+/* Whether this is backboardd, where CoreAnimation draws what is on the screen */
+static __attribute__((unused)) int draws_screen(void)
+{
+    const char *name = getprogname(), *own = "backboardd";
+
+    while (*own && *name == *own) { name++; own++; }
+    return *name == *own;
+}
 
 __attribute__((used)) i32 my_gliCreateContextWithShared(GC **out, void *format, void *shared, void **front, void **back,
                                                         u32 apis)
@@ -541,9 +551,9 @@ __attribute__((used)) i32 my_gliCreateContextWithShared(GC **out, void *format, 
 
     *out = NULL;
     say(apis == 0x10 ? "[gles] context 1\n" : apis == 0x20 ? "[gles] context 2\n" : "[gles] context 3 asked\n");
-    /* CoreAnimation of iOS 16 draws with an ES 3 context alone, but uses next to nothing that ES 2 doesn't have. For
-     * programs of iOS 11 ES 3 isn't there: they then ask for 2. */
-    if (apis != 0x10 && apis != 0x20 && (IOS < 16 || apis != 0x40)) return 0x2710;
+    /* CoreAnimation draws from iOS 13 on with an ES 3 context alone, but uses next to nothing that ES 2 doesn't have. For
+     * programs of iOS 11 to 14 ES 3 isn't there: they then ask for 2. */
+    if (apis != 0x10 && apis != 0x20 && (IOS < 13 || apis != 0x40 || (IOS < 16 && !draws_screen()))) return 0x2710;
     if (!(g = calloc(1, sizeof(*g)))) return 0x2720;
     if (!(g->queue = calloc(BATCH_WORDS, 4))) { free(g); return 0x2720; }
     g->api = apis == 0x10 ? 1 : apis == 0x20 ? 2 : 3;

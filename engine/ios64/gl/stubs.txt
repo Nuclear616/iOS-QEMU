@@ -18,3 +18,4 @@ IOSurfaceGetBaseAddressOfPlane IOSurface
 IOSurfaceGetBytesPerRowOfPlane IOSurface
 IOSurfaceGetWidthOfPlane IOSurface
 IOSurfaceGetHeightOfPlane IOSurface
+getprogname libsystem_c.dylib

@@ -33,6 +33,8 @@ struct SupportedDevice: Decodable, Identifiable {
         let tried: Bool?
 
         var listID: String { build + (prerelease ?? "") }
+        /// Whether the app installs Sileo on it, not Cydia
+        var usesSileo: Bool { (Int(version.prefix { $0 != "." }) ?? 0) >= 12 }
     }
 
     let board: String

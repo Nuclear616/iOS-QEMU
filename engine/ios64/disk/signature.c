@@ -2,9 +2,11 @@
 #include "internal.h"
 #include "ios64disk.h"
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 // ---- SHA-1 and SHA-256 ----
 
@@ -214,6 +216,93 @@ bool i64_change_cache(i64_disk *d, const char *path, const void *changes, size_t
     ok = true;
 end:
     free(signature); free(page);
+    return ok;
+}
+
+// The same for a device that is set up, with the list of a later version of the app. The blocks of that file are in one piece, as
+// i64_write() puts them. This looks for it by its identifier, and checks each page against the file's own signature.
+typedef struct { int fd; uint64_t start, size; } placed;
+
+static bool place_read(const placed *f, uint64_t at, void *to, size_t size) {
+    return at <= f->size && size <= f->size - at && pread(f->fd, to, size, (off_t)(f->start + at)) == (ssize_t)size;
+}
+
+static bool find_cache(placed *f, const uint8_t *e) {
+    enum { STEP = 4096, PIECE = 1 << 20 };
+    uint8_t *b = malloc(PIECE);
+    ssize_t got;
+    bool found = false;
+    for (uint64_t at = 0; b && !found && (got = pread(f->fd, b, PIECE, (off_t)at)) >= STEP; at += PIECE)
+        for (ssize_t i = 0; i + STEP <= got && !found; i += STEP)
+            if (!memcmp(b + i, "dyld_v1", 7) && !memcmp(b + i + 0x58, e + 8, 16)) { f->start = at + (uint64_t)i; found = true; }
+    free(b);
+    return found;
+}
+
+// The new contents of the page at `from`, with every change in it. `same` tells whether they are there already.
+static bool renewed(const placed *f, const uint8_t *e, uint32_t total, uint64_t from, size_t length, uint8_t *old, uint8_t *page, bool *same) {
+    if (!place_read(f, from, old, length)) return false;
+    memcpy(page, old, length);
+    const uint8_t *o = e + HEAD;
+    for (uint32_t m = 0; m < total; m++, o += 12 + le32(o + 8)) {
+        uint64_t a = le64(o), b = a + le32(o + 8);
+        for (uint64_t x = a > from ? a : from; x < b && x < from + length; x++) page[x - from] = o[12 + (x - a)];
+    }
+    *same = !memcmp(old, page, length);
+    return true;
+}
+
+bool i64_renew_cache(const char *disk, const void *changes, size_t changes_size) {
+    const uint8_t *e = changes, *end = e + changes_size;
+    placed f = { open(disk, O_RDWR), 0, 0 };
+    uint8_t head[0x68], *signature = NULL, *old = NULL, *page = NULL;
+    directory list[4];
+    int count = 0;
+    bool ok = false;
+    if (f.fd < 0) return false;
+    if (changes_size < HEAD || memcmp(e, "I64E", 4) || !find_cache(&f, e)) goto end;
+    f.size = le64(e + 24);
+    if (!place_read(&f, 0, head, sizeof head)) goto end;
+    uint64_t at = le64(head + 40), size = le64(head + 48);
+    if (at > f.size || size > f.size - at || size > 64 << 20) goto end;
+    if (!(signature = malloc((size_t)size + 1)) || !(old = malloc(65536)) || !(page = malloc(65536))) goto end;
+    if (!place_read(&f, at, signature, (size_t)size) || !(count = read_directories(signature, (size_t)size, list, 4))) goto end;
+    uint32_t total = le32(e + 4);
+    const uint8_t *p = e + HEAD;
+    for (uint32_t i = 0; i < total; i++) {
+        if (end - p < 12 || le32(p + 8) > (size_t)(end - p - 12)) goto end;
+        if (le64(p) > at || le32(p + 8) > at - le64(p)) goto end;
+        p += 12 + le32(p + 8);
+    }
+    // First only look. Then write the pages, and their hashes last. If that is cut off, the next time goes on with it.
+    for (int pass = 0; pass < 3; pass++) for (int i = 0; i < count; i++) {
+        const uint8_t *q = e + HEAD;
+        for (uint32_t j = 0; j < total; j++, q += 12 + le32(q + 8)) {
+            uint64_t first = le64(q) / list[i].page, last = (le64(q) + le32(q + 8) - 1) / list[i].page;
+            for (uint64_t g = first; le32(q + 8) && g <= last; g++) {
+                uint64_t from = g * list[i].page;
+                if (g >= list[i].pages || list[i].page > 65536) goto end;
+                size_t length = list[i].limit - from < list[i].page ? (size_t)(list[i].limit - from) : list[i].page;
+                uint8_t h[32], *known = signature + list[i].hashes + (size_t)g * list[i].size;
+                bool same;
+                if (!renewed(&f, e, total, from, length, old, page, &same)) goto end;
+                if (pass == 0) {
+                    hash(list[i].kind, old, length, h);
+                    if (!same && memcmp(h, known, list[i].size)) goto end;
+                } else if (pass == 1) {
+                    if (!same && pwrite(f.fd, page, length, (off_t)(f.start + from)) != (ssize_t)length) goto end;
+                } else {
+                    hash(list[i].kind, page, length, h);
+                    if (memcmp(h, known, list[i].size) &&
+                        pwrite(f.fd, h, list[i].size, (off_t)(f.start + at + (uint64_t)(known - signature))) != (ssize_t)list[i].size) goto end;
+                }
+            }
+        }
+    }
+    ok = !fsync(f.fd);
+end:
+    free(signature); free(old); free(page);
+    close(f.fd);
     return ok;
 }
 

@@ -300,6 +300,7 @@ final class DeviceLibrary: ObservableObject {
                 progress: { report($0, share + (1 - share) * $1) },
                 boot: { try bootVirtualPhone(phone, $0, report: report, show: show) })
             try Data().write(to: tweaksMark(of: entry.id)) // It has them already.
+            if phone.system < 16 { try librariesMark(of: phone).write(to: librariesMark(of: entry.id)) }
         } catch {
             try? LightTouchDevices.remove(destination)
             throw error
@@ -568,6 +569,11 @@ final class DeviceLibrary: ObservableObject {
             try Self.check(board: board)
             guard store.jitAvailable else { throw LightTouchDevices.Failure(store.jitDescription) }
             if let phone = VirtualPhone.board(board, version: version) {
+                if phone.system < 16, try Self.librariesMark(of: phone) != (try? Data(contentsOf: Self.librariesMark(of: id))) {
+                    return renewLibraries(of: id, phone) { [weak self] in
+                        self?.start(id, board: board, version: version, store: store)
+                    }
+                }
                 if phone.system >= 12, !FileManager.default.fileExists(atPath: Self.tweaksMark(of: id).path) {
                     return addTweaks(to: id, phone) { [weak self] in self?.start(id, board: board, version: version, store: store) }
                 }
@@ -648,6 +654,31 @@ final class DeviceLibrary: ObservableObject {
         store.show(engine) { [weak self, weak store] byUser in
             guard !byUser, let self, let store, lighttouch_wants_restart(), started.timeIntervalSinceNow < -60 else { return }
             start(id, board: phone.board, version: version, store: store)
+        }
+    }
+
+    /// Which changes to iOS's libraries the device has, as the hash of their list
+    nonisolated private static func librariesMark(of id: String) -> URL { folder(of: id).appendingPathComponent("libraries") }
+    nonisolated private static func librariesMark(of phone: VirtualPhone) throws -> Data {
+        try Data(SHA256.hash(data: Data(contentsOf: parts(of: phone).changes)))
+    }
+
+    /// Brings the changes to iOS's libraries up to date on a device that an earlier version of the app set up, then starts it.
+    private func renewLibraries(of id: String, _ phone: VirtualPhone, then start: @escaping @MainActor () -> Void) {
+        message = nil
+        job = Job(id: id, step: "Updating the device", fraction: 0)
+        task = Task { [weak self] in
+            let result = await Self.run { _ in
+                let changes = try Data(contentsOf: Self.parts(of: phone).changes)
+                for name in ["base", "changes"] {
+                    try phone.renewLibraries(in: Self.folder(of: id).appendingPathComponent(name, isDirectory: true), changes)
+                }
+                // This only happens once for each list. Where it isn't possible, the device works as before.
+                try Self.librariesMark(of: phone).write(to: Self.librariesMark(of: id))
+            } report: { _, _ in }
+            guard let self else { return }
+            finished(id, result)
+            if case .success = result { start() }
         }
     }
 

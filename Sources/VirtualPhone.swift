@@ -454,6 +454,13 @@ struct VirtualPhone {
 
     // MARK: Starting
 
+    /// Makes these changes to iOS's libraries on the disk in the folder, if there is one. Nothing may use it.
+    func renewLibraries(in folder: URL, _ changes: Data) throws {
+        let disk = folder.appendingPathComponent(File.disk)
+        guard FileManager.default.fileExists(atPath: disk.path) else { return }
+        _ = changes.withUnsafeBytes { i64_renew_cache(disk.path, $0.baseAddress, $0.count) }
+    }
+
     /// The disk with what the device has saved. It is a copy of the one in base.
     static func disk(base: URL, changes: URL) throws -> URL {
         let manager = FileManager.default
@@ -521,7 +528,7 @@ struct VirtualPhone {
         """
             debug=0xc serial=3 cpus=\(processors) keepsyms=1 -enable_kprintf_spam -noprogress rd=vblkroot0 vblkrw=1 rootrw=1 \
             unentitled_ios_sim_launch=1 ignition_level=1 wdt_test=no_user_checkin launchd_unsecure_cache=1 wdt=-1 \
-            launchd_disable_all_timeouts=1 sweetfb_hz=60 sweetfb_noconsole=1 sweetfb_keepon=1 sweetsample=- \
+            launchd_disable_all_timeouts=1 sweetfb_hz=60 sweetfb_noconsole=1 sweetfb_keepon=1 sweetsample=- sweettop=60000 \
             maxmem=\(memory >> 20)\(system < 16 ? " \(oldUserland)" : "")
             """
     }
@@ -719,8 +726,17 @@ enum Services {
 
     /// The file with which launchd leaves out services, from iOS 13 on. It counts for devices that were set up before, too.
     static func disabled(system: Int, widgets: Bool) -> Data {
-        // Before iOS 16, the last one ends again and again without a chip that restarts a phone that hangs.
-        let labels = (system < 16 ? unusable.union(["com.apple.watchdogd"]).subtracting(["com.apple.DumpPanic"] + (system == 14 ? ["com.apple.bluetoothd"] : [])).union(system == 14 && !widgets ? [widgets16] : []) : unusable16.union(busy16).union(widgets ? [] : [widgets16])).subtracting(neededFrom12)
+        var labels = unusable16
+        if system < 16 {
+            // The first one ends again and again without a chip that restarts a phone that hangs, and the second one ends because
+            // there is nothing to report. The last one asks for its lists again at once when it doesn't get them.
+            labels = unusable.union(["watchdogd", "osanalytics.osanalyticshelper", "mobileassetd"].map { "com.apple." + $0 })
+            labels.remove("com.apple.DumpPanic")
+            if system == 14 { labels.remove("com.apple.bluetoothd") }
+        }
+        labels.formUnion(busy16)
+        if !widgets, system != 13 { labels.insert(widgets16) }
+        labels.subtract(neededFrom12)
         return (try? VirtualPhone.plist(Dictionary(uniqueKeysWithValues: labels.map { ($0, true) }), .xml)) ?? Data()
     }
 

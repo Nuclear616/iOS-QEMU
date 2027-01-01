@@ -69,6 +69,9 @@ bool i64_patch(i64_disk *disk, const char *path, uint64_t offset, const void *da
 // Makes changes to the shared cache of the system's libraries, and to the hashes in its signature. The list of changes
 // comes from ../ios11/make-changes.py and says which version of the cache it is for.
 bool i64_change_cache(i64_disk *disk, const char *path, const void *changes, size_t size);
+// Makes the changes in the file of a device that is set up, whatever version of them it has. No device may use the disk. If it
+// returns false, nothing was changed, or the next call goes on where this one was cut off.
+bool i64_renew_cache(const char *disk, const void *changes, size_t size);
 
 // The same for a cache in several files, all in one folder. The list is several of those lists, with the names of the files.
 bool i64_change_caches(i64_disk *disk, const char *folder, const void *changes, size_t size);

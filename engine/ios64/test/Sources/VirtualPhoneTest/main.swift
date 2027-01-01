@@ -113,6 +113,9 @@ case "arguments" where command.count == 6:
 case "hello" where command.count == 2:
     // hello <disk>: the next start begins with the setup assistant
     try VirtualPhone.showSetupAssistant(on: url(1))
+case "renew" where command.count == 3:
+    // renew <device's folder with the disk> <changes.bin>: brings the changes to iOS's libraries up to date
+    try phone.renewLibraries(in: url(1), Data(contentsOf: url(2)))
 case "tweaks" where command.count == 4:
     // tweaks <disk> <sileo-…tar.gz> <version>: adds what loads tweaks to a disk that has Sileo
     print(try Tweaks.add(to: url(1), system: Int(command[3])!, packages: url(2)) ? "added" : "nothing to do")
