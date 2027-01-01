@@ -224,9 +224,10 @@ def main(system, directory, tweaks, output_path):
         "Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate": "->../../../usr/lib/libellekit.dylib",
         "Library/MobileSubstrate/DynamicLibraries": "->../../" + TWEAKS[:-1],
         "usr/share/doc/ellekit/LICENSE": "LICENSE.ElleKit"})
+    kind = "rootless/" if root else ""  # It has the places of the settings inside.
     add_package(PREFERENCELOADER, {
-        "usr/lib/libprefs.dylib": "libprefs.dylib",
-        TWEAKS + "PreferenceLoader.dylib": "PreferenceLoader.dylib",
+        "usr/lib/libprefs.dylib": kind + "libprefs.dylib",
+        TWEAKS + "PreferenceLoader.dylib": kind + "PreferenceLoader.dylib",
         TWEAKS + "PreferenceLoader.plist": "PreferenceLoader.plist",
         "usr/include/libprefs/prefs.h": "prefs.h",
         "Library/PreferenceBundles": None,

@@ -88,15 +88,20 @@ jobs:
               -install_name "$name" -compatibility_version 2.2.0 -current_version 2.2.6 -rpath /usr/lib -rpath /var/jb/usr/lib \
               "$source.mm" "$@" -o "../out/$output"
           }
+          mkdir -p ../out/rootless
+          build prefs.xm rootless/libprefs.dylib @rpath/libprefs.dylib ../out/libellekit.dylib
+          build Tweak.xm rootless/PreferenceLoader.dylib @rpath/PreferenceLoader.dylib ../out/rootless/libprefs.dylib ../out/libellekit.dylib
+          # Before iOS 15, all of it is outside /var/jb.
+          sed -i '' 's#@"/var/jb/#@"/#g' Tweak.xm
           build prefs.xm libprefs.dylib @rpath/libprefs.dylib ../out/libellekit.dylib
-          build Tweak.xm PreferenceLoader.dylib /Library/MobileSubstrate/DynamicLibraries/PreferenceLoader.dylib ../out/libprefs.dylib ../out/libellekit.dylib
+          build Tweak.xm PreferenceLoader.dylib @rpath/PreferenceLoader.dylib ../out/libprefs.dylib ../out/libellekit.dylib
           plutil -convert binary1 -o ../out/PreferenceLoader.plist PreferenceLoader.plist
           cp prefs.h ../out/; cp LICENSE ../out/LICENSE.PreferenceLoader
 
       - name: Sign them, and look at the result
         if: steps.tweaks.outputs.cache-hit != 'true'
         run: |
-          for file in out/*.dylib; do
+          for file in out/*.dylib out/rootless/*.dylib; do
             strip -x "$file"
             # The places that tweaks look in, with and without /var/jb
             install_name_tool -id "@rpath/$(basename "$file")" -change /usr/local/lib/libellekit.dylib @rpath/libsubstrate.dylib "$file"
