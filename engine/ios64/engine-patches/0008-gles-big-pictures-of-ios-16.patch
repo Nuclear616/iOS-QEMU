@@ -1,0 +1,64 @@
+From: iOS QEMU
+gles: big pictures of iOS 16's Lock screen
+
+- With a row length in pixels, a picture with 4 bytes a pixel isn't padded to an alignment of 8 that's left from another
+  one. With an odd width that read past the picture's end, which ended backboardd when nothing was mapped there.
+- A picture whose pages aren't there yet is copied once, not from the start again after each page.
+
+diff --git a/hw/arm/gles-host.c b/hw/arm/gles-host.c
+index abe4b84..5c4a6f2 100644
+--- a/hw/arm/gles-host.c
++++ b/hw/arm/gles-host.c
+@@ -2232,7 +2232,11 @@ static GLESUnpack gles_unpack_layout(uint32_t w, uint32_t h, size_t bpp)
+ 
+     if (rb & GLES_ROW_PIXELS) {                 /* the row's length in pixels, before its alignment */
+         uint32_t n = rb & ~GLES_ROW_PIXELS;
+-        size_t align = gles_unpack(), row;
++        /*
++         * iOS 16's CoreAnimation leaves an alignment of 8 from a picture with half floats, and means rows of exactly
++         * this length for the next one with 4 bytes a pixel. With an odd width, rounding would read past its end.
++         */
++        size_t align = bpp == 4 ? 4 : gles_unpack(), row;
+ 
+         if (w && h && bpp && n >= w && n <= GLES_MAX_TEX_BYTES / bpp) {
+             row = (n * bpp + align - 1) & ~(align - 1);
+diff --git a/hw/arm/guest-gles.c b/hw/arm/guest-gles.c
+index 2401337..a896089 100644
+--- a/hw/arm/guest-gles.c
++++ b/hw/arm/guest-gles.c
+@@ -153,8 +153,35 @@ bool guest_rw_ram(CPUState *cpu, vaddr va, uint8_t *buf, size_t len, bool write)
+     return true;
+ }
+ 
++/*
++ * A big picture that a program has just mapped has none of its pages yet, and the call is run again after each: with a
++ * copy from the start each time, 9 MB became 2.6 GB. So this looks for the next page that's missing before anything is
++ * copied, from the last one that was. Returns false with the fault pending.
++ */
++static bool guest_pages_there(CPUState *cpu, vaddr va, size_t len, bool write)
++{
++    MMUAccessType type = write ? MMU_DATA_STORE : MMU_DATA_LOAD;
++    int idx = cpu_mmu_index(cpu, false);
++    vaddr last = va + len - 1, p = gf.last_va > va && gf.last_va <= last ? gf.last_va : va;
++    void *host;
++
++    for (p &= TARGET_PAGE_MASK; p <= last; p += TARGET_PAGE_SIZE) {
++        if (probe_access_flags(cpu_env(cpu), MAX(p, va), 0, type, idx, true, &host, 0) & TLB_INVALID_MASK) {
++            gf.pending = true;
++            gf.va = MAX(p, va);
++            gf.type = type;
++            return false;
++        }
++    }
++    return true;
++}
++
+ int gles_guest_rw(CPUState *cpu, vaddr va, void *buf, size_t len, bool write)
+ {
++    if (len > 65536 && gf.armed && !gf.pending && va + len - 1 > va && va + len - 1 <= GLES_GUEST_MAX &&
++        !guest_pages_there(cpu, va, len, write)) {
++        return -1;
++    }
+     if (len && !gf.pending && guest_rw_ram(cpu, va, buf, len, write)) {
+         return 0;
+     }

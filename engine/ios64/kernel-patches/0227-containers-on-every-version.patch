@@ -1,0 +1,21 @@
+Containers of programs on every version of iOS
+
+App extensions of iOS 16 (the ones for Spotlight of Apple's apps among them) ask for their own folder as those of iOS 11
+do, and end at once without an answer. The calls are the same, apart from a persona that is left out here.
+
+diff --git a/bsd/kern/sweet_amfi.c b/bsd/kern/sweet_amfi.c
+index 488e6b0..edc5fc0 100644
+--- a/bsd/kern/sweet_amfi.c
++++ b/bsd/kern/sweet_amfi.c
+@@ -546,9 +546,9 @@ sweet_sandbox_syscall(struct proc *p, int call, user_addr_t arg)
+ 		}
+ 		return 0;
+ 	case 0xd:       /* set container path */
+-		return sweet_old_userland() ? sweet_sandbox_set_container(arg) : 0;
++		return sweet_sandbox_set_container(arg);
+ 	case 4:         /* container path (audit token / pid) */
+-		return sweet_old_userland() ? sweet_sandbox_container_path(arg) : ENOENT;
++		return sweet_sandbox_container_path(arg);
+ 	case 0x43:      /* container expected */
+ 		return ENOENT;
+ 	default:
