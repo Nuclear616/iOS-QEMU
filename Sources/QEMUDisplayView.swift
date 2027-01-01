@@ -41,11 +41,26 @@ final class GuestScreenView: UIView {
     }
 
     private var displayLink: CADisplayLink?
+    private var isFollowing = false
     private var shownSequence: UInt64 = 0
     private let engine: GuestEngine
     private var guestSize: CGSize
     /// The iPad's panel is mounted on its side, with the top of the device at its left edge.
-    private let isTurned: Bool
+    private let isPad: Bool
+    /// How the device is held. The iPad turns with the window, as its apps do. The screen of an iPhone stays as it is,
+    /// and the device learns how the real one is held.
+    private var held = UIDeviceOrientation.portrait
+    private var isHoldKnown = false
+    /// The quarter turns to the right that the panel's picture needs
+    private var turns: Int {
+        guard isPad else { return 0 }
+        switch held {
+        case .landscapeLeft: return 0
+        case .landscapeRight: return 2
+        case .portraitUpsideDown: return 3
+        default: return 1
+        }
+    }
     private let screenLayer = CALayer()
     private var meter: SpeedMeter?
     /// The fingers that the guest knows of, at most as many as the engine can follow.
@@ -54,7 +69,7 @@ final class GuestScreenView: UIView {
     init(engine: GuestEngine) {
         self.engine = engine
         guestSize = engine.panelSize
-        isTurned = guestSize.width > guestSize.height
+        isPad = guestSize.width > guestSize.height
         fingers = Array(repeating: nil, count: engine.fingers)
         super.init(frame: .zero)
         backgroundColor = .black
@@ -67,8 +82,7 @@ final class GuestScreenView: UIView {
         screenLayer.magnificationFilter = .linear
         screenLayer.minificationFilter = .trilinear
         // A new picture must replace the old one at once, without a crossfade.
-        screenLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-        if isTurned { screenLayer.setAffineTransform(CGAffineTransform(rotationAngle: .pi / 2)) }
+        screenLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
         layer.addSublayer(screenLayer)
     }
 
@@ -82,6 +96,8 @@ final class GuestScreenView: UIView {
         if window != nil { Self.current = self }
         if window == nil {
             stop()
+            if isFollowing { UIDevice.current.endGeneratingDeviceOrientationNotifications() }
+            isFollowing = false
         } else if displayLink == nil {
             // The proxy keeps the display link from retaining this view.
             let link = CADisplayLink(target: DisplayLinkProxy(self), selector: #selector(DisplayLinkProxy.tick))
@@ -94,6 +110,8 @@ final class GuestScreenView: UIView {
                 addSubview(meter)
                 self.meter = meter
             }
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+            isFollowing = true
         }
     }
 
@@ -107,7 +125,8 @@ final class GuestScreenView: UIView {
         super.layoutSubviews()
         let rect = guestRect
         screenLayer.position = CGPoint(x: rect.midX, y: rect.midY)
-        screenLayer.bounds.size = isTurned ? CGSize(width: rect.height, height: rect.width) : rect.size
+        screenLayer.bounds.size = turns % 2 == 1 ? CGSize(width: rect.height, height: rect.width) : rect.size
+        screenLayer.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(turns) * .pi / 2))
         cover?.frame = rect
         // Below the picture if there is room, else on the bar with the time: many apps have their buttons at the bottom.
         let hasRoom = bounds.maxY - rect.maxY >= 18
@@ -117,15 +136,41 @@ final class GuestScreenView: UIView {
     /// The guest picture, centred and as large as fits without distortion.
     private var guestRect: CGRect {
         guard bounds.width > 0, bounds.height > 0 else { return .zero }
-        let upright = isTurned ? CGSize(width: guestSize.height, height: guestSize.width) : guestSize
+        let upright = turns % 2 == 1 ? CGSize(width: guestSize.height, height: guestSize.width) : guestSize
         let scale = min(bounds.width / upright.width, bounds.height / upright.height)
         let size = CGSize(width: upright.width * scale, height: upright.height * scale)
         return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
                       width: size.width, height: size.height)
     }
 
+    /// Also finds out about a turn from one side to the other, which no view gets laid out for.
+    private func followHolding() {
+        let now: UIDeviceOrientation
+        if isPad {
+            // A part of the real iPad's screen can have another shape than the whole.
+            guard let window, let scene = window.windowScene else { return }
+            let isWide = window.bounds.width > window.bounds.height
+            switch scene.interfaceOrientation {
+            case .landscapeLeft: now = isWide ? .landscapeRight : .portrait
+            case .portraitUpsideDown: now = isWide ? .landscapeLeft : .portraitUpsideDown
+            default: now = isWide ? .landscapeLeft : .portrait
+            }
+        } else if UIDevice.current.userInterfaceIdiom == .phone, (1...4).contains(UIDevice.current.orientation.rawValue) {
+            now = UIDevice.current.orientation
+        } else {
+            now = held
+        }
+        if now != held {
+            for finger in fingers.indices { end(finger) }
+            (held, isHoldKnown) = (now, false)
+            setNeedsLayout()
+        }
+        if !isHoldKnown { isHoldKnown = engine.hold(held) }
+    }
+
     fileprivate func refresh() {
         meter?.update()
+        followHolding()
         guard let frame = engine.frame(after: shownSequence) else { return }
         meter?.countPicture()
         if let meter, meter !== subviews.last { bringSubviewToFront(meter) }
@@ -179,7 +224,8 @@ final class GuestScreenView: UIView {
         // Drags may run past the edge of the panel.
         let x = min(max((point.x - rect.minX) / rect.width, 0), 1)
         let y = min(max((point.y - rect.minY) / rect.height, 0), 1)
-        engine.send(phase, finger: finger, x: isTurned ? y : x, y: isTurned ? 1 - x : y)
+        let (panelX, panelY) = [(x, y), (y, 1 - x), (1 - x, 1 - y), (1 - y, x)][turns]
+        engine.send(phase, finger: finger, x: panelX, y: panelY)
     }
 }
 

@@ -154,6 +154,7 @@ final class Tour: XCTestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
         continueAfterFailure = false
         app.launchEnvironment["UI_TEST_JIT"] = "1"
+        app.launchEnvironment["UI_TEST_PAD"] = "1"
         app.launch()
         let sides: [UIDeviceOrientation] = [.landscapeLeft, .portraitUpsideDown, .landscapeRight, .portrait]
         for page in ["Home", "iOS Versions", "Settings"] {

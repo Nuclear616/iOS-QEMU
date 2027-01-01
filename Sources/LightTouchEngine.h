@@ -77,6 +77,11 @@ void lighttouch_send_touch(int finger, lighttouch_touch_phase phase, double x, d
 void lighttouch_send_button(qemu_ios_button button, bool down);
 /* Whether the guest's cable is plugged in, and how full its battery is in percent. False if the engine doesn't run yet. */
 bool lighttouch_set_power(bool plugged_in, int level);
+/*
+ * How the device is held: a UIDeviceOrientation from 1 to 4, which its motion sensor tells the guest, if it has one.
+ * False if the engine doesn't run yet.
+ */
+bool lighttouch_set_orientation(int orientation);
 void lighttouch_set_paused(bool paused);
 
 /* What the guest plays: 16-bit stereo at 44100 Hz. Returns the bytes that were read, or 0. */

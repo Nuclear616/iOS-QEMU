@@ -25,6 +25,7 @@ typedef struct {
     void (*touch2)(int phase, double x, double y);
     void (*button)(int button, bool down);
     void (*power)(bool plugged_in, int level);
+    bool (*orientation)(int value);
     void (*pause)(void);
     void (*resume)(void);
     void (*quit)(void);
@@ -58,6 +59,7 @@ static const engine_symbol symbols[] = {
     {"qemu_ios_ui_touch2", (void **)&found.touch2},
     {"qemu_ios_ui_button", (void **)&found.button},
     {"qemu_ios_ui_power", (void **)&found.power},
+    {"qemu_ios_ui_orientation", (void **)&found.orientation},
     {"qemu_ios_ui_pause", (void **)&found.pause},
     {"qemu_ios_ui_resume", (void **)&found.resume},
     {"qemu_ios_ui_quit", (void **)&found.quit},
@@ -283,6 +285,14 @@ bool lighttouch_set_power(bool plugged_in, int level) {
     bool running = is_running();
     if (running) {
         engine.power(plugged_in, level);
+    }
+    return running;
+}
+
+bool lighttouch_set_orientation(int orientation) {
+    bool running = is_running();
+    if (running) {
+        engine.orientation(orientation);
     }
     return running;
 }

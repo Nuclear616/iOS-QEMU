@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import HostRuntime
+import UIKit
 
 /// One of the two emulators in this app, for the screen that shows the running device.
 protocol GuestEngine: AnyObject {
@@ -14,6 +15,8 @@ protocol GuestEngine: AnyObject {
     /// x and y are fractions of the panel.
     func send(_ phase: lighttouch_touch_phase, finger: Int, x: Double, y: Double)
     func send(_ button: qemu_ios_button, down: Bool)
+    /// Tells the device how it is held. False if it doesn't run yet.
+    func hold(_ orientation: UIDeviceOrientation) -> Bool
     func setPaused(_ paused: Bool)
     func requestStop()
     /// Whether requestStop() lets the device turn itself off. A second one does not wait for that.
@@ -24,6 +27,7 @@ protocol GuestEngine: AnyObject {
 
 extension GuestEngine {
     var turnsItselfOff: Bool { false }
+    func hold(_ orientation: UIDeviceOrientation) -> Bool { true }
     @MainActor var files: DeviceFiles? { nil }
 }
 
@@ -128,6 +132,8 @@ final class LightTouchGuestEngine: GuestEngine {
     }
 
     func send(_ button: qemu_ios_button, down: Bool) { lighttouch_send_button(button, down) }
+
+    func hold(_ orientation: UIDeviceOrientation) -> Bool { lighttouch_set_orientation(Int32(orientation.rawValue)) }
 
     @MainActor var files: DeviceFiles? {
         helped.map { DeviceFiles(GuestAgent(version: $0.version), version: $0.version, board: $0.board) }

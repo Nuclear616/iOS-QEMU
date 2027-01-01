@@ -52,6 +52,9 @@ if [ "$1" = pad ]; then
     grep -c ENGINE "$OUT/pad-engine.txt" || true
     # The simulator knows no battery, which counts as plugged in and full.
     grep -a "ENGINE power in 100" "$OUT/pad-engine.txt" || { echo "The device was not told about the battery."; result=1; }
+    for side in 1 2 3 4; do
+        grep -aq "ENGINE held $side" "$OUT/pad-engine.txt" || { echo "The device was not turned to side $side."; result=1; }
+    done
     xcrun simctl delete "$device"
     exit "$result"
 fi
