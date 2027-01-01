@@ -1,0 +1,306 @@
+From: iOS QEMU
+Subject: [PATCH] topaz: record videos with the encoder of the iPhone
+
+The model of the video encoder in the iPhone 5 needs libx264. Without it, the Camera app waited for its first picture forever
+when somebody recorded a video. On iOS, VideoToolbox makes the pictures now.
+---
+
+--- a/hw/arm/img_topaz_h264.c
++++ b/hw/arm/img_topaz_h264.c
+@@ -6,7 +6,11 @@
+  */
+ #include "qemu/osdep.h"
+ #include "img_topaz_h264.h"
+-#ifdef IT_HAVE_AVCODEC
++#ifdef __APPLE__
++#include <TargetConditionals.h>
++#endif
++/* The libavcodec of the app for iOS only has decoders. */
++#if defined(IT_HAVE_AVCODEC) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
+ #include <libavcodec/avcodec.h>
+ #include <libavutil/opt.h>
+ struct TopazH264 {
+@@ -172,6 +176,283 @@ bool topaz_h264_picture(TopazH264 *s, uint8_t *y, uint8_t *uv, unsigned stride)
+     }
+     return true;
+ }
++#elif defined(__APPLE__)
++/*
++ * The same with the encoder and decoder of the host, as an iPhone has no
++ * libavcodec. Each picture is finished before the next one.
++ */
++#include <VideoToolbox/VideoToolbox.h>
++struct TopazH264 {
++    VTCompressionSessionRef encoder;
++    VTDecompressionSessionRef decoder;
++    CMSampleBufferRef coded;
++    CVPixelBufferRef reconstructed;
++    unsigned width, height;
++    int64_t frames;
++};
++static void topaz_h264_coded(void *opaque, void *frame, OSStatus status,
++                             VTEncodeInfoFlags flags, CMSampleBufferRef coded)
++{
++    TopazH264 *s = opaque;
++    if (!status && coded && !(flags & kVTEncodeInfo_FrameDropped) &&
++        !s->coded)
++        s->coded = (CMSampleBufferRef)CFRetain(coded);
++}
++static void topaz_h264_decoded(void *opaque, void *frame, OSStatus status,
++                               VTDecodeInfoFlags flags, CVImageBufferRef image,
++                               CMTime time, CMTime duration)
++{
++    TopazH264 *s = opaque;
++    if (!status && image) {
++        CVPixelBufferRelease(s->reconstructed);
++        s->reconstructed = CVPixelBufferRetain(image);
++    }
++}
++/* iOS takes them away while the app is in the background. */
++static void topaz_h264_end(TopazH264 *s)
++{
++    if (s->encoder) {
++        VTCompressionSessionInvalidate(s->encoder);
++        CFRelease(s->encoder);
++        s->encoder = NULL;
++    }
++    if (s->decoder) {
++        VTDecompressionSessionInvalidate(s->decoder);
++        CFRelease(s->decoder);
++        s->decoder = NULL;
++    }
++}
++static void topaz_h264_set(TopazH264 *s, CFStringRef key, int value)
++{
++    CFNumberRef number = CFNumberCreate(NULL, kCFNumberIntType, &value);
++    VTSessionSetProperty(s->encoder, key, number);
++    CFRelease(number);
++}
++static bool topaz_h264_begin(TopazH264 *s)
++{
++    topaz_h264_end(s);
++    if (VTCompressionSessionCreate(NULL, s->width, s->height,
++                                   kCMVideoCodecType_H264, NULL, NULL, NULL,
++                                   topaz_h264_coded, s, &s->encoder)) {
++        s->encoder = NULL;
++        return false;
++    }
++    VTSessionSetProperty(s->encoder, kVTCompressionPropertyKey_RealTime,
++                         kCFBooleanTrue);
++    /* Each source has its coded picture at once, and none refers to a later
++     * one. */
++    VTSessionSetProperty(s->encoder,
++                         kVTCompressionPropertyKey_AllowFrameReordering,
++                         kCFBooleanFalse);
++    VTSessionSetProperty(s->encoder, kVTCompressionPropertyKey_ProfileLevel,
++                         kVTProfileLevel_H264_Baseline_AutoLevel);
++    topaz_h264_set(s, kVTCompressionPropertyKey_MaxKeyFrameInterval, 30);
++    topaz_h264_set(s, kVTCompressionPropertyKey_ExpectedFrameRate, 30);
++    /* About what an iPhone 5 takes: 10 Mbit/s for 1280 x 720 */
++    topaz_h264_set(s, kVTCompressionPropertyKey_AverageBitRate,
++                   MAX(s->width * s->height * 11, 500000u));
++    return !VTCompressionSessionPrepareToEncodeFrames(s->encoder);
++}
++void topaz_h264_free(TopazH264 *s)
++{
++    if (!s)
++        return;
++    topaz_h264_end(s);
++    if (s->coded)
++        CFRelease(s->coded);
++    CVPixelBufferRelease(s->reconstructed);
++    g_free(s);
++}
++TopazH264 *topaz_h264_new(unsigned width, unsigned height)
++{
++    if (!width || !height || width > 4096 || height > 4096 ||
++        ((width | height) & 1))
++        return NULL;
++    TopazH264 *s = g_new0(TopazH264, 1);
++    s->width = width;
++    s->height = height;
++    if (!topaz_h264_begin(s)) {
++        topaz_h264_free(s);
++        return NULL;
++    }
++    return s;
++}
++static CVPixelBufferRef topaz_h264_source(TopazH264 *s, const uint8_t *y,
++                                          const uint8_t *uv, unsigned stride)
++{
++    CVPixelBufferRef image = NULL;
++    const void *key = kCVPixelBufferIOSurfacePropertiesKey;
++    CFDictionaryRef none =
++        CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks,
++                           &kCFTypeDictionaryValueCallBacks);
++    const void *value = none;
++    CFDictionaryRef shared =
++        CFDictionaryCreate(NULL, &key, &value, 1,
++                           &kCFTypeDictionaryKeyCallBacks,
++                           &kCFTypeDictionaryValueCallBacks);
++    CVReturn result = CVPixelBufferCreate(
++        NULL, s->width, s->height,
++        kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, shared, &image);
++    CFRelease(shared);
++    CFRelease(none);
++    if (result != kCVReturnSuccess)
++        return NULL;
++    if (CVPixelBufferLockBaseAddress(image, 0) != kCVReturnSuccess) {
++        CVPixelBufferRelease(image);
++        return NULL;
++    }
++    for (unsigned plane = 0; plane < 2; plane++) {
++        uint8_t *to = CVPixelBufferGetBaseAddressOfPlane(image, plane);
++        size_t pitch = CVPixelBufferGetBytesPerRowOfPlane(image, plane);
++        for (unsigned row = 0; row < s->height >> plane; row++)
++            memcpy(to + row * pitch, (plane ? uv : y) + row * stride, s->width);
++    }
++    CVPixelBufferUnlockBaseAddress(image, 0);
++    return image;
++}
++static bool topaz_h264_compress(TopazH264 *s, CVPixelBufferRef image, bool idr)
++{
++    const void *key = kVTEncodeFrameOptionKey_ForceKeyFrame;
++    const void *value = kCFBooleanTrue;
++    CFDictionaryRef options =
++        idr ? CFDictionaryCreate(NULL, &key, &value, 1,
++                                 &kCFTypeDictionaryKeyCallBacks,
++                                 &kCFTypeDictionaryValueCallBacks)
++            : NULL;
++    CMTime time = CMTimeMake(s->frames, 30);
++    if (s->coded) {
++        CFRelease(s->coded);
++        s->coded = NULL;
++    }
++    bool ok = s->encoder &&
++              !VTCompressionSessionEncodeFrame(s->encoder, image, time,
++                                               CMTimeMake(1, 30), options,
++                                               NULL, NULL) &&
++              !VTCompressionSessionCompleteFrames(s->encoder, time);
++    if (options)
++        CFRelease(options);
++    return ok && s->coded;
++}
++/* What the encoder made of it, as the native clients can use it as a source */
++static bool topaz_h264_reconstruct(TopazH264 *s)
++{
++    CMFormatDescriptionRef format = CMSampleBufferGetFormatDescription(s->coded);
++    if (s->decoder &&
++        !VTDecompressionSessionCanAcceptFormatDescription(s->decoder, format)) {
++        VTDecompressionSessionInvalidate(s->decoder);
++        CFRelease(s->decoder);
++        s->decoder = NULL;
++    }
++    if (!s->decoder) {
++        int type = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
++        CFNumberRef number = CFNumberCreate(NULL, kCFNumberIntType, &type);
++        const void *key = kCVPixelBufferPixelFormatTypeKey, *value = number;
++        CFDictionaryRef wanted =
++            CFDictionaryCreate(NULL, &key, &value, 1,
++                               &kCFTypeDictionaryKeyCallBacks,
++                               &kCFTypeDictionaryValueCallBacks);
++        VTDecompressionOutputCallbackRecord done = { topaz_h264_decoded, s };
++        OSStatus status = VTDecompressionSessionCreate(NULL, format, NULL,
++                                                       wanted, &done,
++                                                       &s->decoder);
++        CFRelease(wanted);
++        CFRelease(number);
++        if (status) {
++            s->decoder = NULL;
++            return false;
++        }
++    }
++    CVPixelBufferRelease(s->reconstructed);
++    s->reconstructed = NULL;
++    return !VTDecompressionSessionDecodeFrame(s->decoder, s->coded, 0, NULL,
++                                              NULL) &&
++           !VTDecompressionSessionWaitForAsynchronousFrames(s->decoder) &&
++           s->reconstructed;
++}
++static void topaz_h264_append(GByteArray *access, const uint8_t *nal,
++                              size_t length)
++{
++    static const uint8_t code[4] = {0, 0, 0, 1};
++    g_byte_array_append(access, code, sizeof(code));
++    g_byte_array_append(access, nal, length);
++}
++bool topaz_h264_encode(TopazH264 *s, const uint8_t *y, const uint8_t *uv,
++                       unsigned stride, unsigned qp, bool idr, uint8_t **output,
++                       size_t *length)
++{
++    *output = NULL;
++    *length = 0;
++    if (!s || !y || !uv || stride < s->width)
++        return false;
++    CVPixelBufferRef image = topaz_h264_source(s, y, uv, stride);
++    if (!image)
++        return false;
++    /* A new session knows none of the earlier pictures. */
++    bool ok = (topaz_h264_compress(s, image, idr) &&
++               topaz_h264_reconstruct(s)) ||
++              (topaz_h264_begin(s) && topaz_h264_compress(s, image, true) &&
++               topaz_h264_reconstruct(s));
++    CVPixelBufferRelease(image);
++    CMBlockBufferRef block = ok ? CMSampleBufferGetDataBuffer(s->coded) : NULL;
++    if (!block)
++        return false;
++    size_t size = CMBlockBufferGetDataLength(block);
++    g_autofree uint8_t *data = g_malloc(size);
++    if (CMBlockBufferCopyDataBytes(block, 0, size, data))
++        return false;
++    GByteArray *access = g_byte_array_new();
++    CMFormatDescriptionRef format = CMSampleBufferGetFormatDescription(s->coded);
++    size_t sets = 0;
++    int prefix = 4;
++    /* As above, only the first picture has the parameter sets. */
++    if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
++            format, 0, NULL, NULL, &sets, &prefix))
++        sets = 0;
++    for (size_t i = 0; !s->frames && i < sets; i++) {
++        const uint8_t *set;
++        size_t bytes;
++        if (!CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
++                format, i, &set, &bytes, NULL, NULL))
++            topaz_h264_append(access, set, bytes);
++    }
++    for (size_t at = 0; prefix > 0 && at + prefix < size;) {
++        size_t bytes = 0;
++        for (int i = 0; i < prefix; i++)
++            bytes = bytes << 8 | data[at++];
++        if (!bytes || bytes > size - at)
++            break;
++        if ((data[at] & 31) != 6)
++            topaz_h264_append(access, data + at, bytes);
++        at += bytes;
++    }
++    s->frames++;
++    *length = access->len;
++    *output = g_byte_array_free(access, false);
++    return *length > 0;
++}
++bool topaz_h264_picture(TopazH264 *s, uint8_t *y, uint8_t *uv, unsigned stride)
++{
++    if (!s || !y || !uv || !s->reconstructed || stride < s->width ||
++        CVPixelBufferGetPlaneCount(s->reconstructed) != 2 ||
++        CVPixelBufferGetWidth(s->reconstructed) < s->width ||
++        CVPixelBufferGetHeight(s->reconstructed) < s->height ||
++        CVPixelBufferLockBaseAddress(s->reconstructed,
++                                     kCVPixelBufferLock_ReadOnly) !=
++            kCVReturnSuccess)
++        return false;
++    for (unsigned plane = 0; plane < 2; plane++) {
++        const uint8_t *from =
++            CVPixelBufferGetBaseAddressOfPlane(s->reconstructed, plane);
++        size_t pitch =
++            CVPixelBufferGetBytesPerRowOfPlane(s->reconstructed, plane);
++        for (unsigned row = 0; row < s->height >> plane; row++)
++            memcpy((plane ? uv : y) + row * stride, from + row * pitch,
++                   s->width);
++    }
++    CVPixelBufferUnlockBaseAddress(s->reconstructed,
++                                   kCVPixelBufferLock_ReadOnly);
++    return true;
++}
+ #else
+ struct TopazH264 {
+     int unused;

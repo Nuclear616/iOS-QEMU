@@ -93,6 +93,17 @@ jobs:
           fi
           tail -n 25 build/lighttouch-build.log
 
+      - name: Record with the Mac's encoder as an emulated iPhone 5 does
+        if: steps.engine.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          clang -O2 -Wall -Werror -Iengine/lighttouch/test/topaz -Iupstream-lighttouch/hw/arm \
+            engine/lighttouch/test/topaz/main.c upstream-lighttouch/hw/arm/img_topaz_h264.c \
+            $("$(brew --prefix)/bin/pkg-config" --cflags --libs glib-2.0) \
+            -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreFoundation -o build/topaz-test
+          build/topaz-test
+          xcrun dyld_info -dependents "$(find build/lighttouch -name LightTouchEngine -type f | head -n 1)" | grep VideoToolbox
+
       - name: Save iOS dependency sysroot
         if: always() && steps.engine.outputs.cache-hit != 'true' && steps.sysroot.outputs.cache-hit != 'true' && hashFiles('upstream-utm/scripts/sysroot-iOS-arm64/.complete') != ''
         uses: actions/cache/save@v4

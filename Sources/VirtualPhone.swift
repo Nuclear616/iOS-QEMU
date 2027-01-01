@@ -733,6 +733,14 @@ enum Services {
         transparencyd wifivelocityd
         """.split(separator: " ").map { "com.apple." + $0 })
 
+    /// They make iOS 16 busy for longer after each start, for iCloud, TV providers, organizations that manage phones, sleep, and
+    /// computers that sync.
+    private static let busyAtStart16 = Set("""
+        Maps.mapspushd Safari.passwordbreachd SafariBookmarksSyncAgent WebBookmarks.webbookmarksd accessibility.axassetsd atc \
+        avatarsd bookassetd cloudd dmd familycircled ind maps.destinationd networkserviceproxy privacyaccountingd \
+        remotemanagementd sleepd syncdefaultsd videosubscriptionsd watchlistd
+        """.split(separator: " ").map { "com.apple." + $0 })
+
     /// The setup assistant asks these whether its pages for updates, Screen Time, Siri, Apple Pay and Find My are needed. It
     /// waits for the answer forever. Siri asks the last one again and again, without a pause, unless it is there.
     private static let neededByAssistant = Set("""
@@ -754,6 +762,7 @@ enum Services {
             if !assistant || system == 13 { labels.remove("com.apple.bluetoothd") }
         }
         labels.formUnion(busy16)
+        if system == 16, !assistant { labels.formUnion(busyAtStart16) }
         if !widgets, system != 13 { labels.insert(widgets16) }
         labels.subtract(neededFrom12)
         if assistant { labels.subtract(neededByAssistant) }
