@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 #endif
 
-/// Styles of iOS 16's text and icons on blurred backgrounds that change the colors behind them, as plain colors.
+/// Styles of iOS 15's and 16's text and icons on blurred backgrounds that change the colors behind them, as plain colors.
 ///
 /// The text's color is made from the background with a matrix, which CoreAnimation does with Metal alone: with OpenGL ES,
 /// it leaves out everything with such a style, like the tabs that aren't selected. For a grey background, a matrix is the

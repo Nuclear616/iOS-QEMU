@@ -253,12 +253,16 @@ struct VirtualPhone {
                 // iOS mounts folders of the volumes that a real device starts from and has its factory's data on. It stops without them.
                 try disk.makeFolder("private/preboot/\(Self.bootHash)/usr/standalone/firmware")
                 try disk.makeFolder("private/var/hardware/FactoryData/System/Library/Caches/com.apple.factorydata")
-                try changeServices(on: disk, jailbreak: hasSileo ? "" : nil)
+                try changeServices(on: disk, jailbreak: hasSileo ? (system < 15 ? "" : "/var/jb") : nil)
             }
             // These are for a chip that keeps keys, and end whenever they start.
             let tokens = "System/Library/Frameworks/CryptoTokenKit.framework/PlugIns"
             for name in try disk.list(tokens) where ["setoken.appex", "secelemtoken.appex"].contains(name) { try disk.remove("\(tokens)/\(name)") }
             try usePlainPictures(on: disk, in: "Library/Wallpaper")
+            if system >= 15 {
+                try removeTests(from: disk)
+                try usePlainStyles(on: disk)
+            }
         }
         // It looks for Bluetooth that isn't there, and has the sound wait for it.
         try disk.remove((system < 15 ? "" : "System/") + "Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver")
@@ -297,11 +301,7 @@ struct VirtualPhone {
         }
         for part in more { try disk.nameAgain(part.folder, at: "") }
         try installApps(on: disk)
-        // The first start makes folders for each app and extension, one after the other, before anything is on the screen. Nearly a
-        // hundred are for the technicians of Apple.
-        try disk.remove("Applications/DiagnosticsService.app")
-        let tests = "System/Library/PrivateFrameworks/DiagnosticExtensions.framework/PlugIns"
-        for name in try disk.list(tests) where name.hasSuffix(".appex") { try disk.remove("\(tests)/\(name)") }
+        try removeTests(from: disk)
         for folder in ["diagnostics", "uuidtext", "diagnostics/timesync"] {
             try disk.makeFolder("private/var/db/" + folder, owner: 272)
             try disk.put("private/var/db/\(folder)/.migrated", Data(), owner: 272, mode: 0o644)
@@ -328,12 +328,7 @@ struct VirtualPhone {
                 return try Self.plist(list, .xml)
             }
         }
-        let materials = "System/Library/PrivateFrameworks/CoreMaterial.framework"
-        for name in try disk.list(materials) where name.hasSuffix(".visualstyleset") || name.hasSuffix(".descendantstyleset") {
-            if let plain = try PlainStyles.converted(disk.read("\(materials)/\(name)"), named: name) {
-                try disk.replace("\(materials)/\(name)", with: plain)
-            }
-        }
+        try usePlainStyles(on: disk)
         try usePlainPictures(on: disk, in: "Library/Wallpaper/Collections")
         if firmwareBoard != board { try fitScreen(of: disk) }
         // The Home screen and the page to its left start without widgets. It takes minutes to draw them all, after each
@@ -400,6 +395,23 @@ struct VirtualPhone {
             }
             list["LaunchDaemons"] = services
             return try Self.plist(list)
+        }
+    }
+
+    /// The first start makes folders for each app and extension, one after the other, before anything is on the screen. Nearly a
+    /// hundred are for the technicians of Apple.
+    private func removeTests(from disk: SystemDisk) throws {
+        try disk.remove("Applications/DiagnosticsService.app")
+        let tests = "System/Library/PrivateFrameworks/DiagnosticExtensions.framework/PlugIns"
+        for name in try disk.list(tests) where name.hasSuffix(".appex") { try disk.remove("\(tests)/\(name)") }
+    }
+
+    private func usePlainStyles(on disk: SystemDisk) throws {
+        let materials = "System/Library/PrivateFrameworks/CoreMaterial.framework"
+        for name in try disk.list(materials) where name.hasSuffix(".visualstyleset") || name.hasSuffix(".descendantstyleset") {
+            if let plain = try PlainStyles.converted(disk.read("\(materials)/\(name)"), named: name) {
+                try disk.replace("\(materials)/\(name)", with: plain)
+            }
         }
     }
 
