@@ -53,7 +53,7 @@ QEMU cannot be initialized twice, as it never releases all that it has. So both 
 
 ## Devices and versions
 
-The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touch 2G, with Cydia, 8 GB and current certificates. Much of this file is about that one. The app does not offer the iPod touches any more, but those that someone already has still work, and stay on the Home page until they get deleted. The other is [the emulator](https://github.com/samhenrigold/qemu-ios) of [Light Touch](https://github.com/samhenrigold/LightTouchMac) by Sam Henri Gold. It runs everything else on the **iOS Versions** page: from the first iPhone with iPhone OS 1.0 to 3.1.3 (all but 2.0.2) and the iPhone 3G with 2.0 to 4.2.1 to the iPhone 3GS, the iPhone 4, the iPad with all versions from 3.2 to 5.1.1, iOS 6.1.3 on the iPhone 4S, and iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 on the iPhone 5. iOS 11.4.1 and 16.7.16 have a third one, see below.
+The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touch 2G, with Cydia, 8 GB and current certificates. Much of this file is about that one. The app does not offer the iPod touches any more, but those that someone already has still work, and stay on the Home page until they get deleted. The other is [the emulator](https://github.com/samhenrigold/qemu-ios) of [Light Touch](https://github.com/samhenrigold/LightTouchMac) by Sam Henri Gold. It runs everything else on the **iOS Versions** page: from the first iPhone with iPhone OS 1.0 to 3.1.3 (all but 2.0.2) and the iPhone 3G with 2.0 to 4.2.1 to the iPhone 3GS, the iPhone 4, the iPad with all versions from 3.2 to 5.1.1, and 6.1.3 and 7.1.2 (see below), iOS 6.1.3 on the iPhone 4S, and iOS 8.0, 8.2, 8.4.1, 9.0, 9.1, 9.2.1, 9.3.5 and 10.3.4 on the iPhone 5. iOS 11.4.1 and 16.7.16 have a third one, see below.
 
 **Get** downloads the firmware from Apple, checks it, and turns it into a device on the iPhone itself, with Light Touch's converter. Where Apple does not offer a version, **Open** takes the file from you. Versions from 4.0 start once during that, to create the keys for their data, so they need JIT then. An iPhone runs all devices but the iPad, which needs an iPad.
 
@@ -69,6 +69,18 @@ The app has two emulators. The first runs only iPhone OS 2.1.1 for the iPod touc
 | `guest/make-catalog.py`, `guest/make-device-list.py` | Make the app's catalogs from Light Touch's, and `guest/more-firmware.json` for the iPhone 3G, the iPhone 4S and iOS 8 to 10 |
 
 Versions marked **TESTED** were set up and started that way on Linux. Light Touch runs the others marked **NEW**, but nobody tried them with this app.
+
+## The iPad with iPadOS 6.1.3 and 7.1.2
+
+Apple stopped at 5.1.1 for the first iPad. Its chip, the A4, is also in the iPhone 4, which got iOS 6 and 7, and the iPad 2 has the system for its screen. So the app puts a firmware together from Apple's own files:
+
+- The system (apps, settings, everything on the disk) is the iPad 2's.
+- The kernel and the disk that sets a device up are the iPhone 4's with the same build number.
+- The device tree, the list of a device's parts that the kernel reads, and the logo are the iPad's own, from 5.1.1. The kernel of iOS 6 and 7 expects more in that list, so the nodes and values that it needs come from the iPhone 4's tree of the same build (`Stitched/StitchedFirmware.swift` in the converter).
+
+**Get** downloads the iPad 2's firmware, and of the other two only the 17 MB that it needs: it asks Apple's server for those parts of the files (`Sources/FirmwareParts.swift`). A file that you **Open** has to be the iPad 2's.
+
+Then the system needs a few things for the older iPad (`SystemEdits/IPad2System.swift`): a file for the touch chip, names for the Wi-Fi chip's files, on iOS 6 a list of what this iPad can do, without cameras, and small changes in Apple's libraries. On iOS 6, the motion library gets told that the iPad is like the iPad 2. iOS 7 asks the device tree who it runs on, and does not turn the picture on a device that it does not know, so the tree has the iPad 2's number there. It then turns the picture without a gyroscope, which the first iPad has none of, and Control Center opens without the touch chip marking the screen's edge.
 
 ## The iPhone 5s with iOS 11.4.1 and 12.5.8
 

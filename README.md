@@ -40,6 +40,7 @@ It is not a theme or a remake. The original system runs on an emulated iPhone, f
 | iPadOS 3.2, 3.2.1, 3.2.2 | iPad (the first one) | ✅ |
 | iPadOS 4.2.1, and 4.3 to 4.3.5 | iPad | ✅ |
 | iPadOS 5.0, 5.0.1, 5.1, 5.1.1 | iPad | ✅ |
+| iPadOS 6.1.3 and 7.1.2 | iPad, which Apple never made them for | ✅ put together on your device |
 | iPadOS 12 or 16 | a 64-bit iPad | 💡 some chance, after the iPhone's |
 
 Each version that you get is a device of its own, with its own apps, settings and storage, and stays as you left it. "Could come later" is a guess, not a promise.

@@ -1,0 +1,371 @@
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/Archive/Archive.swift b/Packages/FirmwareKit/Sources/FirmwareKit/Archive/Archive.swift
+index e000d19..a6c8f0e 100644
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/Archive/Archive.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/Archive/Archive.swift
+@@ -45,13 +45,16 @@ public struct IPSWArchive: Sendable {
+     public let url: URL
+     public init(_ url: URL) { self.url = url }
+ 
++    /// Members that take the place of those in the file, or are not in it: see StitchedFirmware.
++    nonisolated(unsafe) public static var pieces: [String: Data] = [:]
++
+     /// unzip's output buffer: the same write pattern lays a file extracted into a mounted volume out the same way
+     /// (the kernelcache; HFS+ allocates per write), which the golden store hashes depend on.
+     static let chunk = 1 << 15
+ 
+-    public func names() throws -> [String] { try archive().map(\.path) }
++    public func names() throws -> [String] { try archive().map(\.path).filter { Self.pieces[$0] == nil } + Self.pieces.keys.sorted() }
+ 
+-    public func contains(_ member: String) throws -> Bool { try archive()[member] != nil }
++    public func contains(_ member: String) throws -> Bool { try Self.pieces[member] != nil || archive()[member] != nil }
+ 
+     public func read(_ member: String) throws -> Data {
+         var out = Data()
+@@ -104,6 +107,7 @@ public struct IPSWArchive: Sendable {
+     }
+ 
+     func each(_ member: String, _ consumer: (Data) throws -> Void) throws {
++        if let piece = Self.pieces[member] { return try consumer(piece) }
+         let archive = try archive()
+         do {
+             _ = try archive.extract(try entry(member, in: archive), bufferSize: Self.chunk, consumer: consumer)
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/Stitched/StitchedFirmware.swift b/Packages/FirmwareKit/Sources/FirmwareKit/Stitched/StitchedFirmware.swift
+new file mode 100644
+index 0000000..8f77d64
+--- /dev/null
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/Stitched/StitchedFirmware.swift
+@@ -0,0 +1,228 @@
++// StitchedFirmware: iPadOS 6 and 7 for the first iPad, for which Apple never made them. The system is that of the
++// iPad 2. The kernel and the restore system that fits it are from the iPhone 4, which has the same chip. The device
++// tree is the iPad's own from its last version, with what the newer kernel expects to find in it, as the iPhone 4's
++// has it.
++//
++//   IPSWArchive.pieces = try StitchedFirmware.pieces(for: entry, system: ipad2, phone: (n90, n90Entry), pad: (k48, k48Entry))
++//   defer { IPSWArchive.pieces = [:] }   // and then prepare entry from the iPad 2's file
++
++import Foundation
++
++public enum StitchedFirmware {
++    public typealias Source = (ipsw: URL, entry: FirmwareEntry)
++
++    /// The entries whose files have the other parts, for an entry that is put together
++    public static func parts(of entry: FirmwareEntry) -> (phone: String, pad: String)? {
++        guard entry.board == "k48ap", (Int(entry.version.prefix { $0 != "." }) ?? 0) >= 6 else { return nil }
++        return ("n90ap-\(entry.build)", "k48ap-9B206")
++    }
++
++    /// The names of the files that are needed of the other two
++    public static func files(ofPhone entry: FirmwareEntry) throws -> [String] {
++        try ["kernelcache", "DeviceTree", "RestoreRamDisk"].map { try name($0, in: entry) }
++    }
++    public static func files(ofPad entry: FirmwareEntry) throws -> [String] {
++        try ["DeviceTree", "AppleLogo"].map { try name($0, in: entry) }
++    }
++
++    private static func name(_ part: String, in entry: FirmwareEntry) throws -> String {
++        guard let file = entry.keys[part]?.file else { throw FirmwareError(.keyMissing, "\(entry.id): no key for \(part)") }
++        return file
++    }
++
++    private static func read(_ part: String, of source: Source) throws -> Data {
++        let archive = IPSWArchive(source.ipsw), file = try name(part, in: source.entry)
++        guard let path = try archive.names().first(where: { $0 == file || $0.hasSuffix("/" + file) }) else {
++            throw FirmwareError(.unsupported, "\(source.ipsw.lastPathComponent): no member \(file)")
++        }
++        return try archive.read(path)
++    }
++
++    private static func deviceTree(of source: Source) throws -> DeviceTreeNode {
++        let raw = try read("DeviceTree", of: source)
++        guard let key = source.entry.keys["DeviceTree"], let iv = key.iv.flatMap({ Data(hex: $0) }), let value = Data(hex: key.key) else {
++            throw FirmwareError(.keyMissing, "\(source.entry.id): no key for the device tree")
++        }
++        return try DeviceTreeNode(IMG3.decrypt(raw, iv: iv, key: value))
++    }
++
++    /// The members that take the place of the iPad 2's
++    public static func pieces(for entry: FirmwareEntry, system: URL, phone: Source, pad: Source) throws -> [String: Data] {
++        let archive = IPSWArchive(system)
++        func list(_ name: String) throws -> [String: Any] {
++            guard let list = try PropertyListSerialization.propertyList(from: archive.read(name), format: nil) as? [String: Any]
++            else { throw FirmwareError(.unsupported, "\(system.lastPathComponent): \(name) is not a dictionary") }
++            return list
++        }
++        let tree = "DeviceTree.k48ap.stitched.img3", boot = "iBoot.k48ap.stitched.img3"
++        let kernel = try name("kernelcache", in: phone.entry), ramdisk = try name("RestoreRamDisk", in: phone.entry)
++        let logo = try name("AppleLogo", in: pad.entry)
++        var manifest = try list("BuildManifest.plist")
++        manifest["SupportedProductTypes"] = [entry.productType]
++        manifest["BuildIdentities"] = (manifest["BuildIdentities"] as? [[String: Any]] ?? []).map { identity in
++            var identity = identity, info = identity["Info"] as? [String: Any] ?? [:]
++            info["DeviceClass"] = entry.board
++            identity["Info"] = info
++            let parts = (identity["Manifest"] as? [String: Any] ?? [:]).filter { $0.key == "OS" }
++            let others = [
++                "DeviceTree": tree, "KernelCache": kernel, "RestoreRamDisk": ramdisk, "AppleLogo": logo,
++                "iBoot": boot, "LLB": boot, "iBSS": boot
++            ]
++            identity["Manifest"] = parts.merging(others.mapValues { ["Info": ["Path": $0]] }) { old, _ in old }
++            return identity
++        }
++        var restore = try list("Restore.plist")
++        restore["ProductType"] = entry.productType
++        restore["DeviceClass"] = entry.board
++        restore["DeviceMap"] = [["BoardConfig": entry.board, "Platform": "s5l8930x", "BDID": 2, "CPID": 0x8930]]
++        let write = { (list: [String: Any]) in try PropertyListSerialization.data(fromPropertyList: list, format: .xml, options: 0) }
++        // Nothing runs iBoot here. Only its version is looked up.
++        let version = Data(count: 0x280) + Data((entry.version.hasPrefix("7") ? "iBoot-1940.10.58" : "iBoot-1537.9.55").utf8) + Data(count: 64)
++        let padTree = try deviceTree(of: pad)
++        try padTree.take(from: deviceTree(of: phone))
++        return [
++            "BuildManifest.plist": try write(manifest), "Restore.plist": try write(restore),
++            tree: clearIMG3("dtre", padTree.encoded()), boot: clearIMG3("ibot", version),
++            kernel: try read("kernelcache", of: phone), ramdisk: try read("RestoreRamDisk", of: phone),
++            logo: try read("AppleLogo", of: pad)
++        ]
++    }
++
++    /// An image that is not encrypted
++    private static func clearIMG3(_ type: String, _ data: Data) -> Data {
++        func word(_ value: Int) -> Data { withUnsafeBytes(of: UInt32(value).littleEndian) { Data($0) } }
++        func tag(_ name: String, _ value: Data) -> Data {
++            let padding = -value.count & 3
++            return Data(name.utf8.reversed()) + word(value.count + padding + 12) + word(value.count) + value + Data(count: padding)
++        }
++        let ident = Data(type.utf8.reversed()), body = tag("TYPE", ident) + tag("DATA", data)
++        return Data("3gmI".utf8) + word(body.count + 20) + word(body.count) + word(body.count) + ident + body
++    }
++}
++
++/// A node of a device tree that can lose properties and get children, which DeviceTree cannot do
++final class DeviceTreeNode {
++    private(set) var properties: [(name: String, flag: UInt32, value: Data)] = []
++    private(set) var children: [DeviceTreeNode] = []
++
++    convenience init(_ data: Data) throws {
++        var at = 0
++        try self.init(Data(data), &at, depth: 0)
++    }
++
++    private init(_ data: Data, _ at: inout Int, depth: Int) throws {
++        func take(_ count: Int) throws -> Data {
++            guard count >= 0, count <= data.count - at, depth < 64 else { throw FirmwareError(.unsupported, "DeviceTree: damaged") }
++            defer { at += count }
++            return data[at..<at + count]
++        }
++        func word() throws -> UInt32 { try take(4).reversed().reduce(0) { $0 << 8 | UInt32($1) } }
++        let counts = (try word(), try word())
++        for _ in 0..<counts.0 {
++            let name = String(decoding: try take(32).prefix { $0 != 0 }, as: UTF8.self), size = try word()
++            let length = Int(size & 0x7fff_ffff), value = Data(try take(length))
++            _ = try take(-length & 3)
++            properties.append((name, size & 0x8000_0000, value))
++        }
++        for _ in 0..<counts.1 { children.append(try DeviceTreeNode(data, &at, depth: depth + 1)) }
++    }
++
++    func encoded() -> Data {
++        func word(_ value: UInt32) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
++        var data = word(UInt32(properties.count)) + word(UInt32(children.count))
++        for property in properties {
++            let name = Data(property.name.utf8.prefix(32))
++            data += name + Data(count: 32 - name.count) + word(UInt32(property.value.count) | property.flag)
++            data += property.value + Data(count: -property.value.count & 3)
++        }
++        return children.reduce(into: data) { $0 += $1.encoded() }
++    }
++
++    subscript(name: String) -> Data? {
++        get { properties.first { $0.name == name }?.value }
++        set {
++            let index = properties.firstIndex { $0.name == name }
++            if let index, let newValue { properties[index].value = newValue } else if let index { properties.remove(at: index) } else if let newValue {
++                properties.append((name, 0, newValue))
++            }
++        }
++    }
++
++    var name: String { String(decoding: (self["name"] ?? Data()).prefix { $0 != 0 }, as: UTF8.self) }
++
++    func node(_ path: String) throws -> DeviceTreeNode {
++        try path.split(separator: "/").reduce(self) { node, name in
++            guard let child = node.children.first(where: { $0.name == name }) else {
++                throw FirmwareError(.unsupported, "DeviceTree: no \(path)")
++            }
++            return child
++        }
++    }
++
++    private static let handle = "AAPL,phandle"
++
++    /// Whether a property only makes sense in its own tree, as it names other nodes of that
++    private static func isLink(_ name: String) -> Bool {
++        name == handle || name == "name" || name.hasPrefix("function-") || name.hasPrefix("interrupt") || name.hasSuffix("-parent")
++    }
++
++    private var highestHandle: UInt32 {
++        children.map(\.highestHandle).reduce((self[Self.handle] ?? Data()).reduce(0) { $0 << 8 | UInt32($1) }, max)
++    }
++
++    /// Makes the tree of the first iPad one that the iPhone 4's kernel of a newer version can use, whose tree other is.
++    func take(from other: DeviceTreeNode) throws {
++        var highest = highestHandle
++        func adopt(_ node: DeviceTreeNode, in parent: DeviceTreeNode) {
++            highest += 1
++            node[Self.handle] = withUnsafeBytes(of: highest.bigEndian) { Data($0) }
++            parent.children.append(node)
++        }
++        /// Adds what only the other one has.
++        func add(_ path: String) throws {
++            let mine = try node(path)
++            for property in try other.node(path).properties
++            where mine[property.name] == nil && !Self.isLink(property.name) && property.value.count < 4096 { mine[property.name] = property.value }
++        }
++        /// Makes a node say the same as the other one, apart from the links, and gives it the children that link to nothing.
++        func copy(_ path: String, keepsLinks: Bool = true) throws {
++            let mine = try node(path), theirs = try other.node(path)
++            mine.properties.removeAll {
++                let name = $0.name
++                if name == Self.handle || name == "name" { return false }
++                return !(keepsLinks && Self.isLink(name) && !name.hasPrefix("function-wake")) && (!keepsLinks || theirs[name] == nil)
++            }
++            for property in theirs.properties where !Self.isLink(property.name) { mine[property.name] = property.value }
++            for child in theirs.children where !mine.children.contains(where: { $0.name == child.name })
++                && !child.properties.contains(where: { Self.isLink($0.name) && $0.name != Self.handle && $0.name != "name" }) {
++                adopt(child, in: mine)
++            }
++        }
++        for path in ["", "chosen", "backlight"] { try add(path) }
++        for path in ["defaults", "arm-io/pmgr", "arm-io/i2c0/pmu", "arm-io/uart5/gas-gauge", "arm-io/flash-controller0/disk",
++                     "arm-io/otgphyctrl", "arm-io/usb-complex"] { try copy(path) }
++        for name in ["device", "ehci", "ohci0", "ohci1"] { try copy("arm-io/usb-complex/usb-" + name) }
++        try copy("charger", keepsLinks: false)
++        // The sound driver leaves out a codec with the shorter registers of iOS 5.
++        for path in ["arm-io/i2s0/audio0", "arm-io/i2s1/audio1"] { try node(path)["reg"] = other.node(path)["reg"] }
++
++        let usb = try node("arm-io/usb-complex/usb-device"), little = { (value: UInt32) in withUnsafeBytes(of: value.littleEndian) { Data($0) } }
++        usb["product-string"] = Data("iPad\0".utf8)
++        if usb["product-id"] != nil { usb["product-id"] = little(0x129f) }
++
++        // What MobileGestalt reads. This iPad has no camera, no telephone and no GPS.
++        let product = try other.node("product")
++        product.children = []
++        for name in ["RF-exposure-separation-distance", "baseband-chipset", "gps-capable", "hearingaid-power-reduction", "personal-hotspot"] {
++            product[name] = nil
++        }
++        if product["product-name"] != nil { product["product-name"] = Data("iPad\0".utf8) }
++        if product["builtin-mics"] != nil { product["builtin-mics"] = little(1) }
++        // The iBoot of a device fills in who it is. iOS 7 asks by this, and turns no picture on a device that it does not
++        // know. It is the iPad 2's, as the system is.
++        if product["product-id"]?.count == 20 {
++            product["product-id"] = Data([0x83, 0x26, 0x39, 0x82, 0x0b, 0x5d, 0x5d, 0x92, 0xa6, 0x84, 0xbd, 0xc1, 0x5a, 0x97, 0x25, 0xc3, 0xe2, 0x9c, 0xc1, 0x3c])
++        }
++        adopt(product, in: self)
++    }
++}
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/IPad2System.swift b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/IPad2System.swift
+new file mode 100644
+index 0000000..d6859e7
+--- /dev/null
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/IPad2System.swift
+@@ -0,0 +1,88 @@
++import Foundation
++
++/// The system of the iPad 2 on the first iPad, which Apple stopped at iOS 5: see StitchedFirmware.
++enum IPad2System {
++    private static let touch = "usr/share/firmware/multitouch", wifi = "usr/share/firmware/wifi/4329c0"
++    private static let springBoard = "System/Library/CoreServices/SpringBoard.app"
++    private static let cache = "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7"
++
++    /// Each found by what is around it. That of iOS 6 is in two libraries.
++    private struct Change {
++        let name: String, count: Int, before: [UInt8], after: [UInt8]
++    }
++    private static let changes: [Int: [Change]] = [
++        // CoreMotion has types of their own for the first iPad, which the rest of it no longer knows. The iPad 2's fits.
++        6: [Change(name: "CoreMotion: the first iPad is like the iPad 2", count: 2,
++                   before: [0xff, 0xf7, 0xf6, 0xfe, 0x01, 0x28, 0x14, 0xbf, 0x08, 0x20, 0x09, 0x20, 0x6a, 0xe7],
++                   after: [0xff, 0xf7, 0xf6, 0xfe, 0x01, 0x28, 0x14, 0xbf, 0x0c, 0x20, 0x0c, 0x20, 0x6a, 0xe7])],
++        // UIKit expects the touch chip to mark touches that start at an edge. That of the first iPad does not, and
++        // then there is no Control Center. Without the marks, UIKit goes by the place.
++        7: [Change(name: "UIKit: edges by the place of a touch", count: 1,
++                   before: [0xeb, 0x09, 0x60, 0x50, 0x4c, 0xf2, 0x18, 0x20, 0xc0, 0xf6, 0xd8, 0x00, 0x31, 0x68, 0x01, 0x26],
++                   after: [0xeb, 0x09, 0x60, 0x50, 0x4c, 0xf2, 0x18, 0x20, 0xc0, 0xf6, 0xd8, 0x00, 0x31, 0x68, 0x00, 0x26]),
++            // CoreLocation tells how an iPad is held from the accelerometer and the gyroscope, and not at all without the
++            // latter, which the first iPad has none of. Without this switch the accelerometer is enough.
++            Change(name: "CoreLocation: how the iPad is held, without a gyroscope", count: 1,
++                   before: [0x4f, 0xf0, 0xff, 0x35, 0xcd, 0xf8, 0x20, 0xb0, 0x09, 0x96, 0x88, 0xf8, 0x28, 0x40, 0x1c, 0x95],
++                   after: [0x4f, 0xf0, 0xff, 0x35, 0xcd, 0xf8, 0x20, 0xb0, 0x09, 0x96, 0xaf, 0xf3, 0x00, 0x80, 0x1c, 0x95])]
++    ]
++
++    /// Whether this is such a system. No other device here has the iPad 2's.
++    static func isOn(_ volume: any VolumeFiles) -> Bool {
++        volume.exists(touch + "/K93.mtprops") && !volume.exists(touch + "/iPad.mtprops")
++    }
++
++    /// Adds what the first iPad needs. Returns what has to belong to root.
++    static func adapt(_ volume: any VolumeFiles, major: Int, log: (String) -> Void) throws -> [String] {
++        var added = [touch + "/iPad.mtprops"]
++        try volume.put(touchFirmware(), at: added[0], mode: 0o644)
++        // The iPhone 4's kernel takes the Wi-Fi chip for one that it has no name for, and asks for these. The emulated
++        // chip does not run them.
++        for (from, to) in [("second.bin", "uno.bin"), ("second.txt", "uno.txt")] {
++            try volume.put(volume.contents(at: "\(wifi)/\(from)"), at: "\(wifi)/\(to)", mode: 0o644)
++            added.append("\(wifi)/\(to)")
++        }
++        // In iOS 6, what a device can do is in a list with its name.
++        let list = springBoard + "/K48AP.plist"
++        if let device = volume.plist(at: springBoard + "/K93AP.plist"), !volume.exists(list) {
++            var abilities = device["capabilities"] as? [String: Any] ?? [:]
++            for name in ["still-camera", "video-camera", "front-facing-camera", "venice", "gyroscope", "hall-effect-sensor", "display-mirroring"] {
++                abilities[name] = nil
++            }
++            abilities["marketing-name"] = "iPad"
++            device["capabilities"] = abilities
++            try volume.put(PropertyListSerialization.data(fromPropertyList: device, format: .binary, options: 0), at: list, mode: 0o644)
++            added.append(list)
++        }
++        if let changes = changes[major] {
++            var data = try volume.contents(at: cache)
++            for change in changes {
++                var count = 0
++                while let place = data.range(of: Data(change.before)) {
++                    data.replaceSubrange(place, with: change.after)
++                    count += 1
++                }
++                guard count == change.count else {
++                    throw FirmwareError(.unsupported, "\(change.name): found \(count) times in the shared cache")
++                }
++                log(change.name)
++            }
++            data = try DyldSharedCache(data: data).rehashingCodeSignature()
++            try volume.put(data, at: cache, mode: 0o755)
++            added.append(cache)
++        }
++        return added
++    }
++
++    /// A firmware for the touch chip, which the iPad 2's system has none of for this one. The emulated chip takes any, so
++    /// it is the smallest that the driver sends: a header, 1 KB of nothing and its sum.
++    private static func touchFirmware() throws -> Data {
++        let firmware = Data([0x18, 0xe1, 0x30, 0x01, 0x01, 0, 0, 0, 0, 0, 0, 0x01]) + Data(count: 1024 + 4)
++        let entry: [String: Any] = [
++            "Constructed Firmware": firmware, "Constructed Firmware Version": "0x0158.bin",
++            "PreconstructedBootloadPacketType": "Z2", "ResetInterval": 432000
++        ]
++        let list = Dictionary(uniqueKeysWithValues: (1...3).map { ("Z2F13,\($0)", entry) })
++        return try PropertyListSerialization.data(fromPropertyList: list, format: .xml, options: 0)
++    }
++}
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/SystemEdits.swift b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/SystemEdits.swift
+index a180035..acae2c5 100644
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/SystemEdits.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/SystemEdits.swift
+@@ -325,6 +325,7 @@ public enum SystemEdits {
+                 rootOwned += try DeviceIdentity.installHelper(v, helpers: helpers, arch: firmwareArch)
+                 try YouTubeTabs.rename(v, log: log)
+             }
++            if IPad2System.isOn(v) { rootOwned += try IPad2System.adapt(v, major: productMajor, log: log) }
+             if o.webProxy {
+                 try fit.check(
+                     FitCheck.webProxy(FitCheck.Firmware(volume: v, arch: firmwareArch)),

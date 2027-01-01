@@ -39,6 +39,9 @@ enum LightTouchDevices {
         var ipsw: URL
         /// The firmware whose restore system this one borrows, see siblingID(of:)
         var sibling: URL?
+        /// The firmware files of the iPhone 4 and the iPad's last own version, for an iPadOS that Apple never made for
+        /// this iPad, see parts(of:). Only the members of files(of:in:) have to be in them.
+        var parts: (phone: URL, pad: URL)?
         /// Has bootrom_240_4 for an iPod touch 2G.
         var bootroms: URL
         /// Has it_keybag and it_keybag-armv6, and the OpenGLES and gles-names.h of iOS 7.
@@ -66,6 +69,15 @@ enum LightTouchDevices {
     /// libraries that Apple has signed. VirtualPhone has its own, and Sileo from iOS 12 on.
     static func canInstallCydia(_ entry: FirmwareEntry) -> Bool {
         !encryptsData(entry.board) || isPhone5(entry.board) && (8...9).contains(major(entry))
+    }
+
+    /// The firmware that parts for the one of entry come from: the iPhone 4's with the kernel, and the iPad's last own one.
+    /// Apple ended the first iPad at iOS 5. The file of entry itself is the iPad 2's.
+    static func parts(of entry: FirmwareEntry) -> (phone: String, pad: String)? { StitchedFirmware.parts(of: entry) }
+
+    /// The names of the files that are needed from that firmware. Everything else of it can be missing.
+    static func files(of entry: FirmwareEntry) throws -> [String] {
+        try entry.board == "k48ap" ? StitchedFirmware.files(ofPad: entry) : StitchedFirmware.files(ofPhone: entry)
     }
 
     private static func major(_ entry: FirmwareEntry) -> Int { Int(entry.version.prefix { $0 != "." }) ?? 0 }
@@ -168,6 +180,13 @@ enum LightTouchDevices {
             guard let sibling = source.sibling else { throw Failure("The firmware \(id) is missing.") }
             options.sibling = (try LightTouchDevices.entry(id, in: source.catalog), sibling)
         }
+        if let parts = parts(of: entry) {
+            guard let files = source.parts else { throw Failure("The parts of other firmware are missing.") }
+            IPSWArchive.pieces = try StitchedFirmware.pieces(
+                for: entry, system: source.ipsw, phone: (files.phone, LightTouchDevices.entry(parts.phone, in: source.catalog)),
+                pad: (files.pad, LightTouchDevices.entry(parts.pad, in: source.catalog)))
+        }
+        defer { IPSWArchive.pieces = [:] }
         try manager.createDirectory(at: options.out, withIntermediateDirectories: true)
 
         // It looks for the Cydia of version 1 next to the tools.
@@ -308,7 +327,7 @@ enum LightTouchDevices {
     static func turnsOffWithin(base: URL) -> TimeInterval? {
         guard let lock = try? DeviceLock.read(base: base) else { return nil }
         return switch lock.board {
-        case "k48ap", "n90ap": lock.productVersion?.hasPrefix("7.") == true ? 100 : 40
+        case "k48ap", "n90ap": lock.productVersion?.hasPrefix("7.") == true || lock.board == "k48ap" && lock.productVersion?.hasPrefix("6.") == true ? 100 : 40
         default: encryptsData(lock.board) ? 25 : nil
         }
     }

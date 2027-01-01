@@ -252,6 +252,12 @@ final class DeviceLibrary: ObservableObject {
                 report("\(step) (second file)", share)
             }
         }
+        var parts: (phone: URL, pad: URL)?
+        if let ids = LightTouchDevices.parts(of: entry) {
+            report("Downloading the other parts", share)
+            parts = try await (Self.parts(of: LightTouchDevices.entry(ids.phone, in: catalog)),
+                               Self.parts(of: LightTouchDevices.entry(ids.pad, in: catalog)))
+        }
         try await getBootROM(for: entry)
         try unpackTools(tools)
         if installsCydia { try await getJailbreak(for: entry) { report("Downloading Cydia", share) } }
@@ -267,7 +273,7 @@ final class DeviceLibrary: ObservableObject {
             let converter = workFolder.appendingPathComponent("converter", isDirectory: true)
             try manager.createDirectory(at: converter, withIntermediateDirectories: true)
             try await LightTouchDevices.setUp(
-                .init(catalog: catalog, id: entry.id, ipsw: firmware, sibling: sibling, bootroms: bootROMFolder,
+                .init(catalog: catalog, id: entry.id, ipsw: firmware, sibling: sibling, parts: parts, bootroms: bootROMFolder,
                       guestTools: toolsFolder, jailbreak: installsCydia ? jailbreakFolder : nil,
                       cydia1: Bundle.main.url(forResource: "cydia-1.tar", withExtension: "gz"),
                       showsSetupAssistant: showsSetupAssistant, authority: authority),
@@ -426,10 +432,35 @@ final class DeviceLibrary: ObservableObject {
             try? FileManager.default.removeItem(at: copy)
             throw LightTouchDevices.Failure(
                 file == nil ? "The firmware did not arrive intact. Try again."
-                    : "This is not the firmware file of version \(entry.version) (\(entry.build)) for this device.")
+                    : "This is not the firmware file of version \(entry.version) (\(entry.build)) for "
+                        + (LightTouchDevices.parts(of: entry) == nil ? "this device." : "the iPad 2 (iPad2,1), which this iPad uses."))
         }
         try Task.checkCancellation()
         return copy
+    }
+
+    /// Gets the files that another version needs of this firmware, and nothing else of it.
+    nonisolated private static func parts(of entry: FirmwareEntry) async throws -> URL {
+        guard let url = entry.source.url, let size = entry.source.bytes else {
+            throw LightTouchDevices.Failure("Nobody offers the firmware \(entry.id).")
+        }
+        let file = workFolder.appendingPathComponent("\(entry.id).ipsw")
+        let parts = FirmwareParts(load: { range in
+            for attempt in 1... {
+                do {
+                    var request = URLRequest(url: url)
+                    request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
+                    let (data, answer) = try await URLSession.shared.data(for: request)
+                    guard (answer as? HTTPURLResponse)?.statusCode == 206 else { throw URLError(.badServerResponse) }
+                    return data
+                } catch where attempt < 4 && !Task.isCancelled {
+                    try await Task.sleep(nanoseconds: UInt64(attempt) * 2_000_000_000)
+                }
+            }
+            throw CancellationError()
+        }, size: size)
+        try await parts.save(LightTouchDevices.files(of: entry), to: file) { _ in }
+        return file
     }
 
     nonisolated private static func sha1(of url: URL) throws -> String {
