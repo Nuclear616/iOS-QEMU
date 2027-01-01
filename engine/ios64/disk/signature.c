@@ -342,7 +342,8 @@ bool i64_load_library(void *file, size_t size, const char *library) {
     }
     if (at != 32 + (size_t)all || at + length > first) return false;
     for (size_t i = 0; i < length; i++) if (b[at + i]) return false; // Something uses the space.
-    const uint32_t command[6] = { WEAK, (uint32_t)length, ID, 2, 0x10000, 0x10000 };
+    // Any version will do: iOS 11 leaves a library out without a word if it is older than asked for.
+    const uint32_t command[6] = { WEAK, (uint32_t)length, ID, 2, 0, 0 };
     for (int i = 0; i < 6; i++) for (int k = 0; k < 4; k++) b[at + 4 * (size_t)i + (size_t)k] = (uint8_t)(command[i] >> 8 * k);
     memcpy(b + at + ID, library, name);
     count++; all += (uint32_t)length;
