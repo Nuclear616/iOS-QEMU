@@ -10,7 +10,8 @@ enum YouTubeLook {
             "linear-gradient(rgba(255,255,255,.3), rgba(255,255,255,.08) 50%, transparent 50%), linear-gradient(\(colors.map(color).joined(separator: ", ")))"
         }
         let pages = """
-            ytm-pivot-bar-renderer, ytm-mobile-topbar-renderer, #header-bar, .mobile-topbar-header { display: none !important }
+            ytm-pivot-bar-renderer, ytm-mobile-topbar-renderer, #header-bar, .mobile-topbar-header, .mobile-topbar-header-background,
+            yt-top-bar-view-model, ytm-search-bar-entry-point-view-model { display: none !important }
             html { --ytm-topbar-height: 0px; --header-bar-height: 0px }
             #app, ytm-app { padding-top: 0 !important }
             #player-container-id, .player-container { top: 0 !important }
@@ -25,12 +26,12 @@ enum YouTubeLook {
                 --yt-spec-text-primary: \(text); --yt-spec-text-secondary: \(color(look.secondary));
                 --yt-spec-10-percent-layer: \(edge);
             }
-            body { background: repeating-linear-gradient(90deg, \(color(look.stripes)) 0 2px, \(color(look.background)) 2px 7px) !important }
+            html, body { background: repeating-linear-gradient(90deg, \(color(look.stripes)) 0 2px, \(color(look.background)) 2px 7px) !important }
             #app, ytm-app, ytm-browse, ytm-search, ytm-watch, .page-container, ytm-section-list-renderer, ytm-rich-grid-renderer,
             ytm-single-column-watch-next-results-renderer { background: none !important }
             ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-compact-channel-renderer, ytm-compact-playlist-renderer,
             ytm-slim-video-metadata-section-renderer, ytm-comment-thread-renderer, ytm-slim-owner-renderer,
-            ytm-comments-entry-point-header-renderer, yt-lockup-view-model {
+            ytm-comments-entry-point-header-renderer, yt-lockup-view-model, ytm-feed-nudge-renderer, yt-video-metadata-carousel-view-model {
                 display: block; margin: 10px !important; padding: 0 0 8px !important; overflow: hidden;
                 background: \(cell) !important; color: \(text) !important;
                 border: 1px solid \(edge) !important; border-radius: 10px !important;
@@ -38,7 +39,7 @@ enum YouTubeLook {
             }
             h1, h2, h3, h4, .media-item-headline, .slim-video-information-title { font-weight: bold !important; color: \(text) !important }
             a { color: \(color(look.detail)) }
-            button.yt-spec-button-shape-next, a.yt-spec-button-shape-next, .ytSpecButtonShapeNextHost, c3-material-button button {
+            .ytSpecButtonShapeNextHost:not(.ytSpecButtonShapeNextIconButton), c3-material-button button {
                 background: \(gradient(look.main)) !important; color: #fff !important; fill: #fff !important;
                 border: 1px solid rgba(0, 0, 0, .45) !important; border-radius: 6px !important;
                 text-shadow: 0 -1px 0 rgba(0, 0, 0, .45); box-shadow: 0 1px 0 rgba(255, 255, 255, .5);
@@ -56,8 +57,15 @@ enum YouTubeLook {
     /// Puts the style on a page, also when the theme changes while it is open.
     @MainActor static var script: String {
         let text = (try? String(data: JSONEncoder().encode(style), encoding: .utf8)) ?? "\"\""
+        // Somebody who hasn't watched anything yet gets nothing at Home.
         return """
             (() => {
+                const begin = times => {
+                    if (location.pathname === '/' && document.querySelector('ytm-feed-nudge-renderer')) {
+                        location.replace('/results?search_query=popular+videos+this+week');
+                    } else if (times) setTimeout(() => begin(times - 1), 500);
+                };
+                if (!document.getElementById('ios-qemu')) begin(12);
                 const style = document.getElementById('ios-qemu') || document.documentElement.appendChild(document.createElement('style'));
                 style.id = 'ios-qemu';
                 style.textContent = \(text);
