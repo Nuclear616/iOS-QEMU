@@ -98,11 +98,15 @@ enum LightTouchDevices {
     }
 
     /// What to download for Cydia. The app has the one for version 1 with it.
-    static func jailbreakFiles(for entry: FirmwareEntry) -> [JailbreakFile] {
-        isVersion1(entry) ? [] : SystemEdits.Cydia.files.map {
+    static func jailbreakFiles(for entry: FirmwareEntry) -> [JailbreakFile] { isVersion1(entry) ? [] : allJailbreakFiles }
+
+    private static var allJailbreakFiles: [JailbreakFile] {
+        SystemEdits.Cydia.files.map {
             JailbreakFile(name: $0.name, url: URL(string: SystemEdits.Cydia.source + $0.name)!, sha1: $0.sha1)
         }
     }
+    /// Cydia Substrate among them
+    static var substrate: JailbreakFile? { allJailbreakFiles.first { $0.name == "cydiasubstrate.tar" } }
 
     private static func isVersion1(_ entry: FirmwareEntry) -> Bool { entry.version.hasPrefix("1.") }
 
@@ -187,7 +191,7 @@ enum LightTouchDevices {
         if isPhone5(entry.board), let authority = options.authority {
             try authority.write(to: options.out.appendingPathComponent(authorityFile))
         }
-        try Data().write(to: options.out.appendingPathComponent(Repair.power.rawValue))
+        for done in [Repair.power, .tweaks, .youTube] { try Data().write(to: options.out.appendingPathComponent(done.rawValue)) }
         try manager.moveItem(at: options.out, to: destination)
     }
 
@@ -322,12 +326,18 @@ enum LightTouchDevices {
         /// iOS 7 reads old memory out of the parts of files that it had no time to write when the device lost its power. Cydia
         /// crashes on that each time, as it uses its files without a check.
         case cut = "running"
+        /// Before version 0.27, iOS 7 to 9 had no Substrate. The app can't change the disks of the iPhone 4S and 5.
+        case tweaks = "has-tweaks"
+        /// Before version 0.27, iOS 4 and 5 kept the YouTube app in the background, see YouTubeTabs in the converter.
+        case youTube = "youtube-ends"
 
         var step: String {
             switch self {
             case .power: "Preparing the battery display"
             case .sources: "Adding Cydia’s sources"
             case .cut: "Checking Cydia’s files"
+            case .tweaks: "Adding support for tweaks"
+            case .youTube: "Preparing the YouTube app"
             }
         }
 
@@ -337,7 +347,8 @@ enum LightTouchDevices {
             case .sources:
                 lock.board == "n90ap" && lock.productVersion?.hasPrefix("7.") == true && lock.jailbroken
                     && !FileManager.default.fileExists(atPath: base.appendingPathComponent(A6Packages.file).path)
-            case .cut: lock.board == "n90ap" && lock.productVersion?.hasPrefix("7.") == true && lock.jailbroken
+            case .cut, .tweaks: lock.board == "n90ap" && lock.productVersion?.hasPrefix("7.") == true && lock.jailbroken
+            case .youTube: !LightTouchDevices.encryptsData(lock.board) && ["4.", "5."].contains { lock.productVersion?.hasPrefix($0) == true }
             }
         }
     }
@@ -353,8 +364,9 @@ enum LightTouchDevices {
         }
     }
 
-    /// It is only tried once.
-    static func repair(_ repair: Repair, base: URL, changes: URL, work: URL) async throws {
+    /// It is only tried once. substrate is for tweaks: the file with that name of jailbreakFiles(for:), and the
+    /// library CydiaSubstrate of the guest tools.
+    static func repair(_ repair: Repair, base: URL, changes: URL, work: URL, substrate: (archive: URL, library: URL)? = nil) async throws {
         defer {
             try? remove(work)
             if repair != .cut {
@@ -369,6 +381,8 @@ enum LightTouchDevices {
             // Those versions never let the device turn itself off.
             try [addSources(disk), checkCydia(disk)].contains(true)
         case .cut: try checkCydia(disk)
+        case .tweaks: try addTweaks(disk, substrate)
+        case .youTube: try endYouTube(disk)
         }
         if changed { try await disk.save() }
     }
@@ -385,6 +399,22 @@ enum LightTouchDevices {
             changed = true
         }
         return changed
+    }
+
+    private static func endYouTube(_ disk: DeviceDisk) throws -> Bool {
+        let path = "/Applications/YouTube.app/Info.plist", key = "UIApplicationExitsOnSuspend"
+        guard let data = try? disk.read(path),
+              var list = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              list[key] as? Bool != true else { return false }
+        list[key] = true
+        try disk.write(PropertyListSerialization.data(fromPropertyList: list, format: .binary, options: 0), to: path)
+        return true
+    }
+
+    private static func addTweaks(_ disk: DeviceDisk, _ substrate: (archive: URL, library: URL)?) throws -> Bool {
+        guard let substrate else { return false }
+        try disk.installSubstrate(archive: substrate.archive, library: substrate.library)
+        return true
     }
 
     private static func addSources(_ disk: DeviceDisk) throws -> Bool {

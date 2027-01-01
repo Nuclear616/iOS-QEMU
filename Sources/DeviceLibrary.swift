@@ -456,9 +456,22 @@ final class DeviceLibrary: ObservableObject {
 
     /// Gets what the jailbreak of this version installs. It stays there for the next device.
     nonisolated private static func getJailbreak(for entry: FirmwareEntry, downloads: () -> Void) async throws {
+        try await getJailbreak(LightTouchDevices.jailbreakFiles(for: entry), downloads: downloads)
+    }
+
+    /// The same for a device that is set up, and needs no more than this
+    nonisolated private static func getSubstrate() async throws -> (archive: URL, library: URL)? {
+        guard let file = LightTouchDevices.substrate,
+              let tools = Bundle.main.url(forResource: "guest-tools", withExtension: "json") else { return nil }
+        try await getJailbreak([file]) {}
+        try unpackTools(tools)
+        return (jailbreakFolder.appendingPathComponent(file.name), toolsFolder.appendingPathComponent("CydiaSubstrate"))
+    }
+
+    nonisolated private static func getJailbreak(_ files: [LightTouchDevices.JailbreakFile], downloads: () -> Void) async throws {
         let manager = FileManager.default
         try manager.createDirectory(at: jailbreakFolder, withIntermediateDirectories: true)
-        for file in LightTouchDevices.jailbreakFiles(for: entry) {
+        for file in files {
             let destination = jailbreakFolder.appendingPathComponent(file.name)
             if manager.fileExists(atPath: destination.path) {
                 if try sha1(of: destination) == file.sha1 { continue }
@@ -741,10 +754,11 @@ final class DeviceLibrary: ObservableObject {
         task = Task { [weak self] in
             let result = await Self.run { _ in
                 let folder = Self.folder(of: id)
+                let substrate = repair == .tweaks ? try await Self.getSubstrate() : nil
                 try await LightTouchDevices.repair(
                     repair, base: folder.appendingPathComponent("base", isDirectory: true),
                     changes: folder.appendingPathComponent("changes", isDirectory: true),
-                    work: Self.workFolder.appendingPathComponent("disk", isDirectory: true))
+                    work: Self.workFolder.appendingPathComponent("disk", isDirectory: true), substrate: substrate)
             } report: { _, _ in }
             guard let self else { return }
             finished(id, result)

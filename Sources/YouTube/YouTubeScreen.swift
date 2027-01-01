@@ -8,6 +8,8 @@ struct YouTubeScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
+                // What is typed there stays while another tab is shown.
+                NavigationStack { YouTubeCreatePage() }.environment(\.isTabShown, app.tab == .create).opacity(app.tab == .create ? 1 : 0).allowsHitTesting(app.tab == .create)
                 if app.tab == .you {
                     NavigationStack { YouTubeAccountPage() }
                 } else if let page = app.page {
@@ -16,7 +18,7 @@ struct YouTubeScreen: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-            if app.tab != .you, let video = app.video { YouTubeVideoBar(video: video).id(video) }
+            if let video = app.video { YouTubeVideoBar(video: video).id(video) }
             tabs
         }
         .environment(\.colorScheme, .light)

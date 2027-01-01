@@ -1,0 +1,293 @@
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/DeviceDisk.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/DeviceDisk/DeviceDisk.swift
+@@ -190,6 +190,16 @@
+         return (volume, inside)
+     }
+ 
++    /// Adds Cydia Substrate to a device with iOS 7 to 9 that was set up without it. `archive` is Cydia.files' one,
++    /// and `library` the helper CydiaSubstrate.
++    public func installSubstrate(archive: URL, library: URL) throws {
++        let whole = WholeDisk(system: system, data: data)
++        system.owner = (0, 0)
++        data?.owner = (0, 0)
++        hasChanges = true
++        _ = try SystemEdits.installSubstrateIOS7(whole, archive: archive, library: Data(contentsOf: library))
++    }
++
+     /// Writes a file. An existing one keeps its owner and permissions, a new one takes the owner of the folder.
+     public func write(_ data: Data, to path: String, mode: UInt16? = nil) throws {
+         let (volume, inside) = try target(path, followsLast: true)
+@@ -328,3 +338,36 @@
+         try store.sync()
+     }
+ }
++
++/// Both volumes as the device has them: the data is in /private/var.
++private final class WholeDisk: VolumeFiles {
++    private let system: HFSPlusWriter, data: HFSPlusWriter?
++
++    init(system: HFSPlusWriter, data: HFSPlusWriter?) { (self.system, self.data) = (system, data) }
++
++    private func at(_ path: String) -> (HFSPlusWriter, String) {
++        let path = path.split(separator: "/").joined(separator: "/"), folder = DeviceDisk.dataFolder
++        guard let data, path == folder || path.hasPrefix(folder + "/") else { return (system, path) }
++        return (data, String(path.dropFirst(folder.count + 1)))
++    }
++
++    func item(at path: String) throws -> VolumeItem? { let (v, p) = at(path); return try v.item(at: p) }
++    func contents(at path: String) throws -> Data { let (v, p) = at(path); return try v.contents(at: p) }
++    func contentsOfDirectory(at path: String) throws -> [String] { let (v, p) = at(path); return try v.contentsOfDirectory(at: p) }
++    func destinationOfSymlink(at path: String) throws -> String { let (v, p) = at(path); return try v.destinationOfSymlink(at: p) }
++    func put(_ data: Data, at path: String, mode: UInt16?) throws { let (v, p) = at(path); try v.put(data, at: p, mode: mode) }
++    func put(contentsOf source: URL, at path: String, mode: UInt16?) throws {
++        let (v, p) = at(path)
++        try v.put(contentsOf: source, at: p, mode: mode)
++    }
++    func makeDirectory(_ path: String, mode: UInt16?) throws { let (v, p) = at(path); try v.makeDirectory(p, mode: mode) }
++    func makeSymlink(_ path: String, to target: String) throws { let (v, p) = at(path); try v.makeSymlink(p, to: target) }
++    func remove(_ path: String) throws { let (v, p) = at(path); try v.remove(p) }
++    func setMode(_ path: String, _ mode: UInt16) throws { let (v, p) = at(path); try v.setMode(p, mode) }
++    func setModified(_ path: String, _ date: Date) throws { let (v, p) = at(path); try v.setModified(p, date) }
++
++    private static let unsupported = FirmwareError(.unsupported, "not for both volumes at once")
++    func link(_ path: String, to existing: String) throws { throw Self.unsupported }
++    func rename(_ path: String, to destination: String) throws { throw Self.unsupported }
++    func extract(tar: URL, excluding: [String]) throws { throw Self.unsupported }
++}
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/SideloadInsertion.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/SideloadInsertion.swift
+@@ -56,6 +56,11 @@
+     /// (dyld-433 configureProcessRestrictions). dyld registers the interposing of every image it loads at launch, not
+     /// only inserted ones, and applies it to the shared cache too. Unchanged when it already links `library`.
+     static func installationServiceLinking(_ input: Data, library: String) throws -> Data {
++        try programLinking(input, library: library)
++    }
++
++    /// The same for any program. A `weak` one (LC_LOAD_WEAK_DYLIB) may be missing.
++    static func programLinking(_ input: Data, library: String, weak: Bool = false) throws -> Data {
+         func unsupported(_ why: String) -> FirmwareError {
+             FirmwareError(.unsupported, "Installation service: \(why)")
+         }
+@@ -94,7 +99,7 @@
+             for index in 0..<4 { output[offset + index] = UInt8(truncatingIfNeeded: value >> (index * 8)) }
+         }
+         // dylib_command: cmd, cmdsize, name's offset, timestamp, current and compatibility version (0: any)
+-        put(Int(MachO32.lcLoadDylib), end)
++        put(weak ? Int(MachO32.lcLoadWeakDylib) : Int(MachO32.lcLoadDylib), end)
+         put(size, end + 4)
+         put(24, end + 8)
+         output.replaceSubrange((end + 24)..<(end + 24 + path.count), with: path)
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/SystemEdits.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/SystemEdits.swift
+@@ -386,6 +386,15 @@
+                     rootOwned += cydia.root
+                     mobileOwned += cydia.mobile
+                     rootModes += cydia.modes
++                    if majorVersion(v) < 10 {
++                        let substrate = try installSubstrateIOS7(
++                            v, archive: bootstrap.deletingLastPathComponent().appendingPathComponent(Cydia.files[1].name),
++                            library: Data(contentsOf: helper("CydiaSubstrate")))
++                        log(substrate.line)
++                        // What Cydia had in these folders has moved.
++                        rootOwned = (rootOwned + substrate.root).map { SubstrateIOS7.place($0, in: v) }
++                        rootModes = rootModes.map { (SubstrateIOS7.place($0.0, in: v), $0.1) }
++                    }
+                 } else {
+                     let jb = try installJailbreak(v, bootstrap: bootstrap, typeinBySubstrate: hasTypeIn)
+                     log(jb.afc2)
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Substrate+iOS7.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Substrate+iOS7.swift
+@@ -0,0 +1,181 @@
++// Cydia Substrate on iOS 7 to 9. On a real device it gets into launchd, and from there into every program, which needs more
++// than these kernels allow. Here, SpringBoard and the apps of iOS have one more library to load, and start as usual if it isn't
++// there. That library loads the extensions whose filters fit, as it always does.
++// Substrate's own library changes code, after which these kernels take a process for a damaged one that isn't entitled to
++// anything. So another library is in its place, see guest/substrate.c in the repository of the app.
++// An app in a sandbox may read /usr/lib, but not /Library, so the files are in the first. Links in the second lead there.
++//
++//   let substrate = try SystemEdits.installSubstrateIOS7(volume, archive: cydiasubstrate, library: helper)   // what belongs to root
++
++import Crypto
++import Foundation
++
++extension SystemEdits {
++    enum SubstrateIOS7 {
++        static let library = "Library/MobileSubstrate/MobileSubstrate.dylib"
++        static let libraries = "Library/Frameworks/CydiaSubstrate.framework/Libraries"
++        /// Substrate's link leads to this one, which its package would make while it is installed.
++        static let injection = libraries + "/SubstrateInjection.dylib"
++        /// What the extensions call
++        static let functions = "Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate"
++        static let package = "mobilesubstrate"
++        /// Newer than every other, or Cydia would want to put Substrate's own library back.
++        static let version = "9.0"
++        static let loader = "SubstrateBootstrap.dylib"
++        /// Where the files of these folders are
++        static let places = ["Library/Frameworks/CydiaSubstrate.framework": "usr/lib/substrate/CydiaSubstrate.framework",
++                             "Library/MobileSubstrate": "usr/lib/substrate/MobileSubstrate",
++                             "Library/Themes": "usr/lib/substrate/Themes"]
++        static func place(_ path: String, in v: any VolumeFiles) -> String {
++            for (folder, place) in places where (path == folder || path.hasPrefix(folder + "/")) && v.isSymlink(folder) {
++                return place + path.dropFirst(folder.count)
++            }
++            return path
++        }
++        static let packages = "private/var/root/Media/Cydia/AutoInstall/"
++        static let dpkg = "private/var/lib/dpkg/"
++        static let springBoard = "System/Library/CoreServices/SpringBoard.app/SpringBoard"
++    }
++
++    /// Puts the packages of Legacy iOS Kit's archive where dpkg would, and has the apps load them.
++    static func installSubstrateIOS7(_ v: any VolumeFiles, archive: URL, library: Data) throws -> (line: String, root: [String]) {
++        typealias S = SubstrateIOS7
++        var root = ["usr/lib/substrate"]
++        for (folder, place) in S.places.sorted(by: { $0.key < $1.key }) where !v.isSymlink(folder) {
++            try v.makeDirectory(place, mode: 0o755)
++            let up = String(folder[..<(folder.lastIndex(of: "/") ?? folder.startIndex)])
++            if !v.exists(up) {
++                try v.makeDirectory(up, mode: 0o755)
++                root.append(up)
++            }
++            // Cydia's own packages make one of them.
++            if v.isDirectory(folder) { root += try copy(v, folder, to: place) }
++            try v.remove(folder)
++            try v.makeSymlink(folder, to: "/" + place)
++            root += [place, folder]
++        }
++        for package in try TarArchive(contentsOf: archive).members
++        where package.kind == .file && package.path.hasPrefix(S.packages) && package.path.hasSuffix(".deb") {
++            root += try installPackage(v, package.data)
++        }
++        guard v.exists(S.place(S.libraries, in: v) + "/" + S.loader) else {
++            throw FirmwareError(.internal, "Substrate: no \(S.loader) after extracting")
++        }
++        try v.put(library, at: S.place(S.functions, in: v), mode: 0o755)
++        let injection = S.place(S.injection, in: v)
++        if !v.exists(injection) {
++            try v.makeSymlink(injection, to: S.loader)
++            root.append(injection)
++        }
++
++        let version = v.plist(at: "System/Library/CoreServices/SystemVersion.plist")?["ProductVersion"] as? String ?? ""
++        var programs = [S.springBoard], changed = 0
++        for app in try v.contentsOfDirectory(at: "Applications") where app.hasSuffix(".app") && app != "Cydia.app" {
++            guard let info = v.plist(at: "Applications/\(app)/Info.plist") as? [String: Any],
++                  let name = info["CFBundleExecutable"] as? String else { continue }
++            programs.append("Applications/\(app)/\(name)")
++        }
++        for program in programs {
++            // One without room for it goes without tweaks.
++            guard let old = try? v.contents(at: program),
++                  var new = try? SideloadTools.programLinking(old, library: "/" + S.library, weak: true), new != old else { continue }
++            if version.hasPrefix("7.") { new = withoutNeedForContainer(new) }
++            try v.put(new, at: program, mode: nil)
++            changed += 1
++        }
++        return ("Substrate: in \(changed) of \(programs.count) programs", root)
++    }
++
++    /// Unpacks a Debian package, and adds it to dpkg's list. Its scripts don't run.
++    /// iOS 7 makes a list of its apps on the first start, with a folder of its own for each that asks for one. It leaves that
++    /// out for a program that Apple hasn't signed, and then doesn't start it without the folder. Now it does, as its others.
++    private static func withoutNeedForContainer(_ program: Data) -> Data {
++        guard let (start, size) = MachOSignature.codeSignature(in: program) else { return program }
++        var b = [UInt8](program)
++        func word(_ at: Int) -> Int { at + 4 <= b.count ? b[at..<(at + 4)].reduce(0) { $0 << 8 | Int($1) } : 0 }
++        let blobs = (0..<min(word(start + 8), 16)).map { (type: word(start + 12 + $0 * 8), at: start + word(start + 16 + $0 * 8)) }
++        guard let rights = blobs.first(where: { $0.type == 5 })?.at, word(rights) == 0xFADE_7171,
++              rights + word(rights + 4) <= start + size else { return program }
++        let range = rights..<(rights + word(rights + 4))
++        let text = Data(b[range]), yes = Data("<true/>".utf8)
++        guard let key = text.range(of: Data("<key>com.apple.private.security.container-required</key>".utf8)),
++              let value = text.range(of: yes, in: key.upperBound..<text.endIndex), value.lowerBound > key.upperBound,
++              text[key.upperBound..<value.lowerBound].allSatisfy({ [9, 10, 13, 32].contains($0) }) else { return program }
++        // The space before the value makes up for the longer word.
++        let place = (rights + value.lowerBound - 1)..<(rights + value.upperBound)
++        b.replaceSubrange(place, with: Array("<false/>".utf8))
++        let digest = Array(Insecure.SHA1.hash(data: Data(b[range])))
++        for blob in blobs where word(blob.at) == 0xFADE_0C02 && b[blob.at + 37] == 1 && word(blob.at + 24) >= 5 {
++            let slot = blob.at + word(blob.at + 16) - 5 * 20
++            b.replaceSubrange(slot..<(slot + 20), with: digest)
++        }
++        return Data(b)
++    }
++
++    /// Gives what is new.
++    private static func copy(_ v: any VolumeFiles, _ folder: String, to place: String) throws -> [String] {
++        try v.walk(folder).compactMap { path in
++            guard let item = try v.item(at: path) else { return nil }
++            let new = place + path.dropFirst(folder.count)
++            switch item.kind {
++            case .folder: try v.makeDirectory(new, mode: item.mode & 0o777)
++            case .file: try v.put(v.contents(at: path), at: new, mode: item.mode & 0o777)
++            case .symlink: try v.makeSymlink(new, to: v.destinationOfSymlink(at: path))
++            }
++            return new
++        }
++    }
++
++    private static func installPackage(_ v: any VolumeFiles, _ package: Data) throws -> [String] {
++        typealias S = SubstrateIOS7
++        let package = Data(package)
++        guard package.starts(with: Data("!<arch>\n".utf8)) else { throw FirmwareError(.unsupported, "not a Debian package") }
++        // ar: 60 bytes for each member: the name (16), at 48 the size (10)
++        var members: [String: Data] = [:]
++        var at = 8
++        while at + 60 <= package.count {
++            func text(_ range: Range<Int>) -> String {
++                String(decoding: package[at + range.lowerBound..<at + range.upperBound], as: UTF8.self)
++                    .trimmingCharacters(in: CharacterSet(charactersIn: " /"))
++            }
++            guard let size = Int(text(48..<58)), size >= 0, size <= package.count - at - 60 else {
++                throw FirmwareError(.unsupported, "a damaged Debian package")
++            }
++            members[text(0..<16)] = Data(package[(at + 60)..<(at + 60 + size)])
++            at += 60 + size + size % 2
++        }
++        guard let control = members["control.tar.gz"], let data = members.first(where: { $0.key.hasPrefix("data.tar") })?.value,
++              let fields = try TarArchive(control).members.first(where: { $0.path == "control" })?.data,
++              let name = String(decoding: fields, as: UTF8.self).split(separator: "\n")
++                  .first(where: { $0.hasPrefix("Package: ") })?.dropFirst(9) else {
++            throw FirmwareError(.unsupported, "a Debian package without what it needs")
++        }
++        var root: [String] = [], list = "/.\n"
++        for member in try TarArchive(data).members where !member.path.isEmpty && !member.path.hasSuffix(".DS_Store") {
++            list += "/\(member.path)\n"
++            let path = S.place(member.path, in: v)
++            let isNew = !v.exists(path)
++            switch member.kind {
++            case .directory:
++                if isNew { try v.makeDirectory(path) }
++            case .symlink:
++                try? v.remove(path)
++                try v.makeSymlink(path, to: member.link)
++            case .file, .hardLink:
++                try v.put(member.data, at: path, mode: member.mode & 0o777)
++            }
++            if isNew { root.append(path) }
++        }
++        try v.put(Data(list.utf8), at: S.dpkg + "info/\(name).list", mode: 0o644)
++        root.append(S.dpkg + "info/\(name).list")
++        let status = S.dpkg + "status"
++        let others = String(decoding: try v.contents(at: status), as: UTF8.self).components(separatedBy: "\n\n")
++            .filter { !$0.isEmpty && $0 != "\n" && !$0.hasPrefix("Package: \(name)\n") }
++        var own = String(decoding: fields, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
++            .split(separator: "\n").map { name == S.package && $0.hasPrefix("Version: ") ? "Version: " + S.version : String($0) }
++        own.insert("Status: install ok installed", at: 1)
++        try v.put(Data((others + [own.joined(separator: "\n")]).map { $0.trimmingCharacters(in: .newlines) + "\n\n" }.joined().utf8),
++                  at: status, mode: nil)
++        return root
++    }
++}
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/YouTubeTabs.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/YouTubeTabs.swift
+@@ -37,6 +37,9 @@
+                 count += 1
+             }
+         }
++        // What it asks for when it starts brings up the app of today in front of it. iOS 4 and 5 would keep it in the
++        // background, and it wouldn't ask again.
++        try SystemEdits.seedPlist(v, "\(app)/Info.plist") { $0["UIApplicationExitsOnSuspend"] = true }
+         log("YouTube: Home, Shorts and Create in \(count) languages")
+     }
+ 

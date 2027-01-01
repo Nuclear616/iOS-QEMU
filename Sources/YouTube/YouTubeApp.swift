@@ -14,8 +14,12 @@ final class YouTubeApp {
         var title: String { ["Home", "Shorts", "Search", "Create", "You"][rawValue] }
         var symbol: String { ["house.fill", "play.rectangle.on.rectangle.fill", "magnifyingglass", "plus.circle.fill", "person.crop.circle.fill"][rawValue] }
         var page: URL? {
-            guard self != .you else { return nil }
-            return URL(string: "https://m.youtube.com/" + ["", "shorts", "results?search_query=", "upload"][rawValue])
+            switch self {
+            case .home: URL(string: "https://m.youtube.com/")
+            case .shorts: URL(string: "https://m.youtube.com/shorts")
+            case .search: URL(string: "https://m.youtube.com/results?search_query=")
+            case .create, .you: nil
+            }
         }
     }
 

@@ -3,7 +3,7 @@ import Observation
 
 /// How the app looks. All of them have the same pages.
 enum Theme: String, CaseIterable {
-    case standard, red, darkBlue, ios7
+    case standard, red, darkBlue, ios7, ios7Dark
 
     var title: String {
         switch self {
@@ -11,6 +11,7 @@ enum Theme: String, CaseIterable {
         case .red: "Red"
         case .darkBlue: "Dark Blue"
         case .ios7: "iOS 7"
+        case .ios7Dark: "iOS 7 Dark"
         }
     }
 
@@ -20,6 +21,7 @@ enum Theme: String, CaseIterable {
         case .red: "The same in red"
         case .darkBlue: "The same in dark colors"
         case .ios7: "White and flat"
+        case .ios7Dark: "Black and flat"
         }
     }
 
@@ -30,6 +32,7 @@ enum Theme: String, CaseIterable {
         case .red: [0xE0746E, 0x971B17]
         case .darkBlue: [0x3F6199, 0x13294E]
         case .ios7: [0x1AD6FD, 0x1D62F0]
+        case .ios7Dark: [0x4A4A4C, 0x1C1C1E]
         }
     }
 
@@ -39,6 +42,7 @@ enum Theme: String, CaseIterable {
         case .red: .red
         case .darkBlue: .darkBlue
         case .ios7: .ios7
+        case .ios7Dark: .ios7Dark
         }
     }
 }
@@ -143,6 +147,29 @@ struct Palette {
         flat.main = [0x007AFF, 0x007AFF]
         flat.tab = [0x007AFF, 0x007AFF]
         return flat
+    }()
+
+    static let ios7Dark: Palette = {
+        var dark = ios7
+        dark.scheme = .dark
+        dark.background = 0x000000
+        dark.stripes = 0x000000
+        dark.header = 0x8E8E93
+        dark.cell = 0x1C1C1E
+        dark.line = 0x38383A
+        dark.text = 0xFFFFFF
+        dark.symbols = 0x6C6C70
+        dark.detail = 0x0A84FF
+        dark.warning = 0xFF453A
+        dark.pressed = [0x3A3A3C, 0x3A3A3C]
+        dark.bar = [0x161618, 0x161618]
+        dark.barTop = 0x161618
+        dark.barLine = 0x2C2C2E
+        dark.switchOn = [0x30D158, 0x30D158]
+        dark.unselected = [0x1C1C1E, 0x1C1C1E]
+        dark.unselectedText = 0x0A84FF
+        for color in [\Palette.selected, \.progress, \.main, \.tab] { dark[keyPath: color] = [0x0A84FF, 0x0A84FF] }
+        return dark
     }()
 }
 

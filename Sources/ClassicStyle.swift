@@ -88,7 +88,7 @@ struct ClassicPage<Content: View>: View {
     private var bar: some View {
         let look = Classic.look
         return Text(title).font(.custom(look.isFlat ? "HelveticaNeue-Medium" : "HelveticaNeue-Bold", fixedSize: look.isFlat ? 17 : 20))
-            .foregroundStyle(look.isFlat ? .black : .white)
+            .foregroundStyle(look.isFlat ? Classic.text : .white)
             .shadow(color: .black.opacity(look.isFlat ? 0 : 0.5), radius: 0, y: -1)
             .lineLimit(1).minimumScaleFactor(0.6)
             .accessibilityAddTraits(.isHeader)
@@ -442,7 +442,7 @@ private struct ClassicSwitch: View {
     }
 
     private var flat: some View {
-        Capsule().fill(isOn ? Classic.color(Classic.look.switchOn[0]) : Color(white: 0.9)).frame(width: 51, height: 31)
+        Capsule().fill(isOn ? Classic.color(Classic.look.switchOn[0]) : Classic.look.scheme == .dark ? Color(white: 0.22) : Color(white: 0.9)).frame(width: 51, height: 31)
             .overlay(alignment: isOn ? .trailing : .leading) {
                 Circle().fill(.white).padding(2).shadow(color: .black.opacity(0.25), radius: 2, y: 2)
             }
@@ -531,9 +531,9 @@ struct ClassicButtonStyle: ButtonStyle {
 
     /// Of the text and the frame around it, in a flat theme
     private var flatColor: Color {
-        guard isEnabled else { return Color(white: 0.75) }
+        guard isEnabled else { return Classic.symbols }
         switch tint {
-        case .gray: return Color(white: 0.45)
+        case .gray: return Classic.secondary
         case .blue: return Classic.detail
         case .green: return Classic.color(0x2FB344)
         case .red: return Classic.color(0xFF3B30)
@@ -580,7 +580,7 @@ struct ClassicProgress: View {
         let look = Classic.look
         GeometryReader { space in
             ZStack(alignment: .leading) {
-                Capsule().fill(look.isFlat ? Classic.gradient(0xB7B7B7, 0xB7B7B7) : Classic.gradient(0xB9B9B9, 0xECECEC, 0xFFFFFF))
+                Capsule().fill(look.isFlat ? Classic.gradient([look.symbols, look.symbols]) : Classic.gradient(0xB9B9B9, 0xECECEC, 0xFFFFFF))
                 Capsule().fill(Classic.gradient(look.progress))
                     .overlay(alignment: .top) {
                         Capsule().fill(.white.opacity(look.isFlat ? 0 : 0.4)).frame(height: 4).padding(.horizontal, 3).padding(.top, 1)

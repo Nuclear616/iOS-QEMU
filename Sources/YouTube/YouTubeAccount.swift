@@ -132,25 +132,32 @@ final class YouTubeAccount {
 
     @discardableResult
     private func call(_ name: String, _ query: [String: String], method: String = "GET", body: Object? = nil) async throws -> Object {
-        if access.map({ $0.until < Date() }) ?? true {
-            guard let token = Keychain.read() else { throw Problem("Sign in first, in the tab You.") }
-            try await getToken(["grant_type": "refresh_token", "refresh_token": token])
-        }
         var address = URLComponents(string: "https://www.googleapis.com/youtube/v3/" + name)!
         address.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
         address.percentEncodedQuery = address.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         var request = URLRequest(url: address.url!)
         request.httpMethod = method
-        request.setValue("Bearer \(access?.token ?? "")", forHTTPHeaderField: "Authorization")
         if let body {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
+        let (data, _) = try await send(request)
+        return (try? JSONSerialization.jsonObject(with: data)) as? Object ?? [:]
+    }
+
+    /// Sends something in the name of the user. An upload that goes on has the status 308.
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if access.map({ $0.until < Date() }) ?? true {
+            guard let token = Keychain.read() else { throw Problem("Sign in first, in the tab You.") }
+            try await getToken(["grant_type": "refresh_token", "refresh_token": token])
+        }
+        var request = request
+        request.setValue("Bearer \(access?.token ?? "")", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard let status = (response as? HTTPURLResponse)?.statusCode, 200..<300 ~= status else {
+        guard let response = response as? HTTPURLResponse, 200..<300 ~= response.statusCode || response.statusCode == 308 else {
             throw Problem(Self.message(data) ?? "YouTube did not answer.")
         }
-        return (try? JSONSerialization.jsonObject(with: data)) as? Object ?? [:]
+        return (data, response)
     }
 
     func loadProfile() async throws {
