@@ -7,7 +7,8 @@ struct YouTubeCreatePage: View {
     private let account = YouTubeAccount.shared
     @State private var choice: PhotosPickerItem?
     @State private var file: URL?
-    @State private var title = "", about = ""
+    @State private var title = ""
+    @State private var about = ""
     @State private var privacy = YouTubeAccount.Privacy.private
     @State private var isForKids: Bool?
     @State private var progress: Double?
