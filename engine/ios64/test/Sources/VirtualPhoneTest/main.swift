@@ -110,6 +110,9 @@ case "arguments" where command.count == 6:
         changes: inPlace ? nil : url(4).appendingPathComponent("changes", isDirectory: true), parts: parts(1), serial: url(5),
         work: url(4).appendingPathComponent("start", isDirectory: true),
         files: StartFiles(system: phone.system, cellular: Cellular(), symbol: symbol)).joined(separator: "\n"))
+case "hello" where command.count == 2:
+    // hello <disk>: the next start begins with the setup assistant
+    try VirtualPhone.showSetupAssistant(on: url(1))
 case "tweaks" where command.count == 4:
     // tweaks <disk> <sileo-…tar.gz> <version>: adds what loads tweaks to a disk that has Sileo
     print(try Tweaks.add(to: url(1), system: Int(command[3])!, packages: url(2)) ? "added" : "nothing to do")

@@ -113,6 +113,7 @@ struct VirtualPhone {
     /// keepsFirmware, the firmware file is deleted as soon as it isn't needed any more, for its space.
     func setUp(
         _ entry: FirmwareEntry, ipsw: URL, keepsFirmware: Bool = true, parts: Parts, at destination: URL, work: URL, console: URL? = nil,
+        showsSetupAssistant: Bool = false,
         progress: @escaping @Sendable (_ step: String, _ fraction: Double) -> Void,
         boot: (LightTouchDevices.Run) throws -> (exited: Bool, sawMarker: Bool)
     ) throws {
@@ -170,6 +171,7 @@ struct VirtualPhone {
             throw Failure((result.sawMarker ? "iOS did not turn off after its first start." : "iOS did not get to its Lock screen.") + (place ?? ""))
         }
         if let console { try? FileManager.default.removeItem(at: console) }
+        if showsSetupAssistant { try Self.showSetupAssistant(on: base.appendingPathComponent(File.disk)) }
 
         let lock = try DeviceLock(json: [
             "format": 1, "board": entry.board, "build": entry.build, "product_type": entry.productType,
@@ -400,6 +402,18 @@ struct VirtualPhone {
             }
             try disk.move(folder + app, to: "Applications/" + app)
         }
+    }
+
+    /// Has the next start begin with Apple's setup assistant, as on a new iPhone. The first one goes without, since nobody is
+    /// there then who could use it.
+    static func showSetupAssistant(on disk: URL) throws {
+        try HFSPlusJournal.replay(disk)
+        let volume = try HFSPlusWriter(disk)
+        for name in ["com.apple.purplebuddy", "com.apple.purplebuddy.notbackedup"] {
+            let path = "private/var/mobile/Library/Preferences/\(name).plist"
+            if try volume.item(at: path) != nil { try volume.put(plist([String: Any]()), at: path) }
+        }
+        try volume.close()
     }
 
     /// What is the same for all versions

@@ -236,7 +236,8 @@ final class DeviceLibrary: ObservableObject {
         if let phone = VirtualPhone.board(entry.board, version: entry.version) {
             try keepDownloads(of: file == nil ? [entry.id] : [], for: entry.id)
             try checkFreeSpace(for: entry, downloads: file == nil)
-            return try await setUpVirtualPhone(phone, entry, from: file, installsCydia: installsCydia, report: report, show: show)
+            return try await setUpVirtualPhone(phone, entry, from: file, installsCydia: installsCydia,
+                                               showsSetupAssistant: showsSetupAssistant, report: report, show: show)
         }
         let siblingID = LightTouchDevices.siblingID(of: entry)
         try keepDownloads(of: [file == nil ? entry.id : nil, siblingID].compactMap { $0 }, for: entry.id)
@@ -281,8 +282,8 @@ final class DeviceLibrary: ObservableObject {
 
     /// A 64-bit iPhone needs nothing but Apple's firmware file and what the app has with it.
     nonisolated private static func setUpVirtualPhone(
-        _ phone: VirtualPhone, _ entry: FirmwareEntry, from file: URL?, installsCydia: Bool, report: @escaping @Sendable (String, Double) -> Void,
-        show: @escaping @Sendable (CGImage) -> Void
+        _ phone: VirtualPhone, _ entry: FirmwareEntry, from file: URL?, installsCydia: Bool, showsSetupAssistant: Bool,
+        report: @escaping @Sendable (String, Double) -> Void, show: @escaping @Sendable (CGImage) -> Void
     ) async throws {
         let parts = try parts(of: phone, installsCydia: installsCydia)
         let share = 0.5
@@ -295,7 +296,7 @@ final class DeviceLibrary: ObservableObject {
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
             try phone.setUp(
                 entry, ipsw: firmware, keepsFirmware: false, parts: parts, at: destination.appendingPathComponent("base", isDirectory: true), work: work,
-                console: folder.appendingPathComponent("setup-console.log"),
+                console: folder.appendingPathComponent("setup-console.log"), showsSetupAssistant: showsSetupAssistant,
                 progress: { report($0, share + (1 - share) * $1) },
                 boot: { try bootVirtualPhone(phone, $0, report: report, show: show) })
             try Data().write(to: tweaksMark(of: entry.id)) // It has them already.
