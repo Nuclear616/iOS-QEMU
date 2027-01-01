@@ -23,6 +23,7 @@ struct VirtualPhone {
         VirtualPhone(board: "n51ap", name: "iPhone 5s", system: 12, width: 640, height: 1136, memory: 2 << 30, diskSize: 64 << 30),
         VirtualPhone(board: "n69ap", name: "iPhone SE", system: 13, width: 640, height: 1136, memory: 2 << 30, diskSize: 64 << 30),
         VirtualPhone(board: "n69ap", name: "iPhone SE", system: 14, width: 640, height: 1136, memory: 2 << 30, diskSize: 64 << 30),
+        VirtualPhone(board: "n69ap", name: "iPhone SE", system: 15, width: 640, height: 1136, memory: 2 << 30, diskSize: 64 << 30),
         VirtualPhone(board: "n69ap", name: "iPhone SE", system: 16, width: 640, height: 1136, memory: 3 << 30, diskSize: 64 << 30),
         VirtualPhone(board: "d201ap", name: "iPhone 8", system: 16, width: 750, height: 1334, memory: 3 << 30, diskSize: 64 << 30)
     ]
@@ -30,7 +31,7 @@ struct VirtualPhone {
     /// kernel and drivers, and the rest of iOS 16 takes what the device tree says: a smaller screen, with fewer pixels to draw.
     private var firmwareBoard: String { board == "n69ap" && system == 16 ? "d201ap" : board }
     /// The name of its device tree among the app's files
-    var tree: String { firmwareBoard != board ? "ios16se" : "ios\([12: 11, 14: 13][system] ?? system)" }
+    var tree: String { firmwareBoard != board ? "ios16se" : "ios\([12: 11, 14: 13, 15: 13][system] ?? system)" }
 
     /// The one for a version like 11.4.1
     static func board(_ board: String, version: String) -> VirtualPhone? {
@@ -227,7 +228,13 @@ struct VirtualPhone {
         if system < 14 { // The later ones have none.
             try disk.replace("private/etc/fstab", with: Data("/dev/vblkroot0 / hfs rw 0 1\n".utf8))
         }
-        try disk.changeCache("System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64", changes)
+        let caches = "System/Library/Caches/com.apple.dyld"
+        if system < 15 {
+            try disk.changeCache("\(caches)/dyld_shared_cache_arm64", changes)
+        } else {
+            try disk.remove("\(caches)/dyld_shared_cache_arm64.symbols") // names for debuggers
+            try disk.changeCaches(caches, changes)
+        }
         if system < 13 {
             try disk.change("System/Library/Caches/com.apple.xpcd/xpcd_cache.dylib") {
                 try Services.withoutUnusable($0, system: system, hasSileo: hasSileo, assistant: assistant)
@@ -249,13 +256,12 @@ struct VirtualPhone {
                 try changeServices(on: disk, jailbreak: hasSileo ? "" : nil)
             }
             // These are for a chip that keeps keys, and end whenever they start.
-            for token in ["setoken", "secelemtoken"] {
-                try disk.remove("System/Library/Frameworks/CryptoTokenKit.framework/PlugIns/\(token).appex")
-            }
+            let tokens = "System/Library/Frameworks/CryptoTokenKit.framework/PlugIns"
+            for name in try disk.list(tokens) where ["setoken.appex", "secelemtoken.appex"].contains(name) { try disk.remove("\(tokens)/\(name)") }
             try usePlainPictures(on: disk, in: "Library/Wallpaper")
         }
         // It looks for Bluetooth that isn't there, and has the sound wait for it.
-        try disk.remove("Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver")
+        try disk.remove((system < 15 ? "" : "System/") + "Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver")
         for (name, owner) in [("/Data", 0), ("/Shared", 0)] as [(String, UInt32)] {
             try disk.makeFolder("private/var/containers" + name, owner: owner)
         }

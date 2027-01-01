@@ -37,20 +37,29 @@ if let program = ProcessInfo.processInfo.environment["HEIC"] {
 }
 let cydia = ProcessInfo.processInfo.environment["CYDIA"].map(URL.init(fileURLWithPath:))
 
-// VirtualPhoneTest cache <ipsw> <folder>: gets iOS 16's shared cache, for ../gl
+// VirtualPhoneTest cache <ipsw> <folder> [<file>...]: gets the shared cache of iOS 15 or 16, for ../gl, and a list of all files
 if command.first == "cache" {
     let archive = IPSWArchive(url(1)), folder = "System/Library/Caches/com.apple.dyld"
     let manifest = try PropertyListSerialization.propertyList(from: archive.read("BuildManifest.plist"), format: nil) as! [String: Any]
-    let parts = (manifest["BuildIdentities"] as! [[String: Any]])[0]["Manifest"] as! [String: [String: Any]]
-    func member(_ part: String) -> String { (parts[part]!["Info"] as! [String: Any])["Path"] as! String }
+    let boards = [phone.board, "d201ap"], identities = manifest["BuildIdentities"] as! [[String: Any]]
+    let identity = identities.first { boards.contains(($0["Info"] as! [String: Any])["DeviceClass"] as! String) }!
+    let parts = identity["Manifest"] as! [String: [String: Any]]
+    func member(_ part: String) -> String? { (parts[part]?["Info"] as? [String: Any])?["Path"] as? String }
+    let disk = try SystemDisk(ipsw: url(1), member: member("OS")!)
+    var place = folder
     let image = url(2).appendingPathComponent("system.dmg")
-    try SystemDisk.extract(member("Cryptex1,SystemOS"), from: url(1), to: image) { _ in true }
-    let disk = try SystemDisk(ipsw: url(1), member: member("OS"))
-    try disk.attach(image, at: "OS")
-    for name in try disk.list("OS/" + folder) where name.hasPrefix("dyld_shared_cache_arm64") {
-        try disk.read("OS/\(folder)/\(name)").write(to: url(2).appendingPathComponent(name))
+    if let system = member("Cryptex1,SystemOS") {
+        try SystemDisk.extract(system, from: url(1), to: image) { _ in true }
+        try disk.attach(image, at: "OS")
+        place = "OS/" + folder
     }
-    try FileManager.default.removeItem(at: image)
+    for name in try disk.list(place) where name.hasPrefix("dyld_shared_cache_arm64") {
+        try disk.read("\(place)/\(name)").write(to: url(2).appendingPathComponent(name))
+    }
+    try? FileManager.default.removeItem(at: image)
+    for file in command.dropFirst(3) {
+        try disk.read(file).write(to: url(2).appendingPathComponent(file.replacingOccurrences(of: "/", with: "_")))
+    }
     exit(0)
 }
 

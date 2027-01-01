@@ -300,7 +300,7 @@ final class DeviceLibrary: ObservableObject {
                 progress: { report($0, share + (1 - share) * $1) },
                 boot: { try bootVirtualPhone(phone, $0, report: report, show: show) })
             try Data().write(to: tweaksMark(of: entry.id, phone)) // It has them already.
-            if phone.system < 16 { try librariesMark(of: phone).write(to: librariesMark(of: entry.id)) }
+            if phone.system < 15 { try librariesMark(of: phone).write(to: librariesMark(of: entry.id)) }
         } catch {
             try? LightTouchDevices.remove(destination)
             throw error
@@ -582,7 +582,7 @@ final class DeviceLibrary: ObservableObject {
             try Self.check(board: board)
             guard store.jitAvailable else { throw LightTouchDevices.Failure(store.jitDescription) }
             if let phone = VirtualPhone.board(board, version: version) {
-                if phone.system < 16, try Self.librariesMark(of: phone) != (try? Data(contentsOf: Self.librariesMark(of: id))) {
+                if phone.system < 15, try Self.librariesMark(of: phone) != (try? Data(contentsOf: Self.librariesMark(of: id))) {
                     return renewLibraries(of: id, phone) { [weak self] in
                         self?.start(id, board: board, version: version, store: store)
                     }

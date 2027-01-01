@@ -1,0 +1,49 @@
+Programs of iOS 15
+
+- The record of a frame is that of iOS 16, without its end.
+- The attributes that programs are started with end after the limits of ports and files.
+
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index cf68d4f..3a489a8 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -3513,6 +3513,12 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ 			    px_args.attr_size == ((options + 7) & ~7ul) + 6 * sizeof(user_addr_t)) {
+ 				px_sa_offset = options;
+ 			}
++			/* Those of iOS 15 end after the limits of ports and files, with six pointers too. */
++			const size_t limits = offsetof(struct _posix_spawnattr, psa_crash_behavior);
++			if (sweet_old_userland() &&
++			    px_args.attr_size == ((limits + 7) & ~7ul) + 6 * sizeof(user_addr_t)) {
++				px_sa_offset = limits;
++			}
+ 			/*
+ 			 * Those of iOS 12 have 64 bits for the role, a limit of
+ 			 * threads and one of addresses, and then the pointers.
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+index adaa2ed..5f10b7b 100644
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -78,6 +78,7 @@ enum {
+ #define SWEET_FB_SWAP_REC_SIZE_11       0x268
+ #define SWEET_FB_SWAP_REC_SIZE_12       0x278
+ #define SWEET_FB_SWAP_REC_SIZE_14       0x280           /* the same at its start */
++#define SWEET_FB_SWAP_REC_SIZE_15       0x318           /* that of iOS 16, without its end */
+ #define SWEET_FB_LAYERS_11              3
+ #define SWEET_FB_NOTIFY_TYPES           8
+ #define SWEET_FB_NOTIFY_VSYNC           5
+@@ -542,11 +543,12 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
+ 			break;
+ 		}
+ 		if (args->structureInputDescriptor != NULL ||
+-		    args->structureInputSize < SWEET_FB_SWAP_REC_SIZE) {
++		    args->structureInputSize < SWEET_FB_SWAP_REC_SIZE_15) {
+ 			ret = kIOReturnBadArgument;
+ 			break;
+ 		}
+-		memcpy(rec, args->structureInput, sizeof(rec));
++		bzero(rec, sizeof(rec));
++		memcpy(rec, args->structureInput, MIN(sizeof(rec), (size_t)args->structureInputSize));
+ 		fFB->swap(rec);
+ 		break;
+ 	}

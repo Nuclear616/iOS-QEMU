@@ -2754,6 +2754,39 @@
   }
  },
  {
+  "id": "n69ap-19H422",
+  "board": "n69ap",
+  "product_type": "iPhone8,4",
+  "version": "15.8.8",
+  "build": "19H422",
+  "released": "2026-05-11",
+  "status": "untested",
+  "media": [],
+  "source": {
+   "bytes": 5229896987,
+   "kind": "ipsw",
+   "sha1": "cf4309309ba1194915669302db5394c03c635180",
+   "url": "https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77321/C113B49D-5014-4DEA-9C43-9AA3D772355B/iPhone_4.0_64bit_15.8.8_19H422_Restore.ipsw"
+  },
+  "keys": {},
+  "recipe": {
+   "name": "n69",
+   "version": 1,
+   "storage": "16g",
+   "system_mib": 16384,
+   "data_size": "none",
+   "options": {}
+  },
+  "emulator": {
+   "min_protocol": 1
+  },
+  "estimates": {
+   "peak_bytes": 15000000000,
+   "prepared_bytes": 10500000000,
+   "seconds": 1500
+  }
+ },
+ {
   "id": "d201ap-20H392",
   "board": "d201ap",
   "product_type": "iPhone10,4",
