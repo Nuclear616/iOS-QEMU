@@ -733,12 +733,12 @@ enum Services {
         transparencyd wifivelocityd
         """.split(separator: " ").map { "com.apple." + $0 })
 
-    /// They make iOS 16 busy for longer after each start, for iCloud, TV providers, organizations that manage phones, sleep, and
-    /// computers that sync.
+    /// They make iOS 16 busy for longer after each start, for iCloud, TV providers, organizations that manage phones, and
+    /// computers that sync. Not sleepd: the service for alarms asks for it again and again, without a pause.
     private static let busyAtStart16 = Set("""
         Maps.mapspushd Safari.passwordbreachd SafariBookmarksSyncAgent WebBookmarks.webbookmarksd accessibility.axassetsd atc \
         avatarsd bookassetd cloudd dmd familycircled ind maps.destinationd networkserviceproxy privacyaccountingd \
-        remotemanagementd sleepd syncdefaultsd videosubscriptionsd watchlistd
+        remotemanagementd syncdefaultsd videosubscriptionsd watchlistd
         """.split(separator: " ").map { "com.apple." + $0 })
 
     /// The setup assistant asks these whether its pages for updates, Screen Time, Siri, Apple Pay and Find My are needed. It
