@@ -60,6 +60,8 @@ bool i64_remove(i64_disk *disk, const char *path);
 // Adds the files of a tar archive (ustar, packed with gzip) with their owners and rights. Folders that exist already
 // stay as they are.
 bool i64_unpack(i64_disk *disk, const void *archive, size_t size);
+// What is inside a file packed with gzip: free() the result
+void *i64_gunzip(const void *archive, size_t size, size_t *length);
 
 // Writes other bytes into a file's contents
 bool i64_patch(i64_disk *disk, const char *path, uint64_t offset, const void *data, size_t size);

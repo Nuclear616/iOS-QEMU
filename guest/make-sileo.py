@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Packs Sileo and the tools it needs, for iOS 12, 13, 14 or 16. The app puts them on the disk of a new device.
 
-Usage: make-sileo.py <version of iOS> <directory for downloads> <output.tar.gz>
+Usage: make-sileo.py <version of iOS> <directory for downloads> <directory with what loads tweaks> <output.tar.gz>
 
 Both come from their projects and stay as they are: the base system of Procursus for that version, and Sileo. For iOS 16,
 all their files are in /var/jb. For iOS 12 to 14, they are in the same places as those of the system. /etc/apt in there tells
@@ -9,6 +9,9 @@ Sileo where to look for more packages.
 
 What this adds is what an installer for a real device does: Sileo is in the package database, and a script runs on each
 start. The first time, it lets Procursus set itself up. Then it starts the services of the packages.
+
+ElleKit and PreferenceLoader come from .github/workflows/build-tweaks.yml, and are in the package database as well. ElleKit's own
+loader isn't there, as it would change launchd. The app has the programs of iOS load usr/lib/TweakInject.dylib instead.
 """
 import gzip
 import hashlib
@@ -59,6 +62,32 @@ exit 0
 """
 
 
+# Like the packages of these projects
+ELLEKIT = """Package: ellekit
+Name: ElleKit
+Version: 1.1.3+ios-qemu1
+Architecture: {architecture}
+Maintainer: Dhinak G <dhinak@dhinak.net>
+Conflicts: com.ex.substitute, org.coolstar.libhooker, science.xnu.substitute, mobilesubstrate, com.saurik.substrate.safemode
+Replaces: com.ex.libsubstitute, org.coolstar.libhooker, mobilesubstrate
+Provides: mobilesubstrate (= 99), org.coolstar.libhooker (= 1.6.9)
+Author: ElleKit Team
+Section: Tweak Injection
+Priority: optional
+Description: ElleKit tweak injection libraries"""
+PREFERENCELOADER = """Package: preferenceloader
+Name: PreferenceLoader
+Version: 2.2.6-1
+Architecture: {architecture}
+Maintainer: ProcursusTeam <support@procurs.us>
+Depends: mobilesubstrate
+Author: Dhinak G <dhinak@dhinak.net>
+Section: System
+Priority: optional
+Description: load preferences in style"""
+TWEAKS = "usr/lib/TweakInject/"  # /Library/MobileSubstrate/DynamicLibraries leads there
+
+
 def fetch(directory, url, digest):
     path = os.path.join(directory, os.path.basename(url))
     if not os.path.exists(path):
@@ -87,7 +116,7 @@ def members(data):
         offset += 60 + size + size % 2
 
 
-def main(system, directory, output_path):
+def main(system, directory, tweaks, output_path):
     os.makedirs(directory, exist_ok=True)
     jailbreak = "/var/jb" if system >= 15 else ""
     root = "private/var/jb/" if jailbreak else ""
@@ -160,6 +189,50 @@ def main(system, directory, output_path):
     status = files[database + "status"][1].decode().strip()
     name, rest = control.split("\n", 1)
     add(database + "status", f"{status}\n\n{name}\nStatus: install ok installed\n{rest}\n\n".encode())
+
+    def add_package(control, contents):
+        """contents: {place: a file's name in the directory with tweaks, the target of a link after "->", or None for a folder}"""
+        names = {"/."}
+        for place, source in contents.items():
+            parts = (root.removeprefix("private/") + place).split("/")
+            names |= {"/" + "/".join(parts[:count]) for count in range(1, len(parts) + 1)}
+            for folder in ["/".join(place.split("/")[:count]) for count in range(1, place.count("/") + 1)]:
+                if root + folder not in files:
+                    add(root + folder, kind=tarfile.DIRTYPE, mode=0o755)
+            if source is None:
+                add(root + place, kind=tarfile.DIRTYPE, mode=0o755)
+            elif source.startswith("->"):
+                add(root + place, kind=tarfile.SYMTYPE, mode=0o755, target=source[2:])
+            else:
+                with open(os.path.join(tweaks, source), "rb") as file:
+                    add(root + place, file.read())
+        name, rest = control.format(architecture="iphoneos-arm64" if root else "iphoneos-arm").split("\n", 1)
+        add(f"{database}info/{name.split()[1]}.list", "".join(name + "\n" for name in sorted(names)).encode())
+        status = files[database + "status"][1].decode().strip()
+        add(database + "status", f"{status}\n\n{name}\nStatus: install ok installed\n{rest}\n\n".encode())
+
+    add_package(ELLEKIT, {
+        "usr/lib/libellekit.dylib": "libellekit.dylib",
+        "usr/lib/ellekit/libinjector.dylib": "libinjector.dylib",
+        "usr/lib/ellekit/MobileSafety.dylib": "libsafemode-ui.dylib",
+        "usr/lib/TweakInject.dylib": "->ellekit/libinjector.dylib",
+        "usr/lib/TweakLoader.dylib": "->ellekit/libinjector.dylib",
+        "usr/lib/libsubstrate.dylib": "->libellekit.dylib",
+        "usr/lib/libhooker.dylib": "->libellekit.dylib",
+        "usr/lib/libblackjack.dylib": "->libellekit.dylib",
+        TWEAKS[:-1]: None,
+        "Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate": "->../../../usr/lib/libellekit.dylib",
+        "Library/MobileSubstrate/DynamicLibraries": "->../../" + TWEAKS[:-1],
+        "usr/share/doc/ellekit/LICENSE": "LICENSE.ElleKit"})
+    add_package(PREFERENCELOADER, {
+        "usr/lib/libprefs.dylib": "libprefs.dylib",
+        TWEAKS + "PreferenceLoader.dylib": "PreferenceLoader.dylib",
+        TWEAKS + "PreferenceLoader.plist": "PreferenceLoader.plist",
+        "usr/include/libprefs/prefs.h": "prefs.h",
+        "Library/PreferenceBundles": None,
+        "Library/PreferenceLoader/Preferences": None,
+        "usr/share/doc/preferenceloader/LICENSE": "LICENSE.PreferenceLoader"})
+
     folders = [f"{part}/{name}" for part in ("/usr/local", "/usr", "") for name in ("sbin", "bin")]
     path = ":".join([jailbreak + name for name in folders] + (folders[2:] if jailbreak else []))
     add(root + "usr/libexec/ios-qemu-start", SCRIPT.format(jb=jailbreak, path=path).encode(), 0o755)
@@ -178,6 +251,6 @@ def main(system, directory, output_path):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4 or sys.argv[1] not in map(str, BASE):
+    if len(sys.argv) != 5 or sys.argv[1] not in map(str, BASE):
         raise SystemExit(__doc__)
     main(int(sys.argv[1]), *sys.argv[2:])

@@ -298,6 +298,7 @@ final class DeviceLibrary: ObservableObject {
                 console: folder.appendingPathComponent("setup-console.log"),
                 progress: { report($0, share + (1 - share) * $1) },
                 boot: { try bootVirtualPhone(phone, $0, report: report, show: show) })
+            try Data().write(to: tweaksMark(of: entry.id)) // It has them already.
         } catch {
             try? LightTouchDevices.remove(destination)
             throw error
@@ -565,7 +566,12 @@ final class DeviceLibrary: ObservableObject {
         do {
             try Self.check(board: board)
             guard store.jitAvailable else { throw LightTouchDevices.Failure(store.jitDescription) }
-            if let phone = VirtualPhone.board(board, version: version) { return try startVirtualPhone(phone, id, version: version, store: store) }
+            if let phone = VirtualPhone.board(board, version: version) {
+                if phone.system >= 12, !FileManager.default.fileExists(atPath: Self.tweaksMark(of: id).path) {
+                    return addTweaks(to: id, phone) { [weak self] in self?.start(id, board: board, version: version, store: store) }
+                }
+                return try startVirtualPhone(phone, id, version: version, store: store)
+            }
             let machines = try Self.machines()
             LightTouchDevices.use(machines)
             guard let machine = machines.first(where: { $0.board == board }) else {
@@ -641,6 +647,29 @@ final class DeviceLibrary: ObservableObject {
         store.show(engine) { [weak self, weak store] byUser in
             guard !byUser, let self, let store, lighttouch_wants_restart(), started.timeIntervalSinceNow < -60 else { return }
             start(id, board: phone.board, version: version, store: store)
+        }
+    }
+
+    /// Is there once the device has had the chance to get what loads tweaks, or to have it from the start
+    nonisolated private static func tweaksMark(of id: String) -> URL { folder(of: id).appendingPathComponent("tweaks") }
+
+    /// Adds what loads tweaks to a device that got Sileo from an earlier version of the app, then starts it.
+    private func addTweaks(to id: String, _ phone: VirtualPhone, then start: @escaping @MainActor () -> Void) {
+        message = nil
+        job = Job(id: id, step: "Adding support for tweaks", fraction: 0)
+        task = Task { [weak self] in
+            let result = await Self.run { _ in
+                // This only happens once. Without it, the device works as before.
+                try Data().write(to: Self.tweaksMark(of: id))
+                guard let packages = Bundle.main.url(forResource: "sileo-\(phone.system)", withExtension: "tar.gz") else { return }
+                let folder = Self.folder(of: id)
+                let disk = try VirtualPhone.disk(base: folder.appendingPathComponent("base", isDirectory: true),
+                                                 changes: folder.appendingPathComponent("changes", isDirectory: true))
+                try Tweaks.add(to: disk, system: phone.system, packages: packages)
+            } report: { _, _ in }
+            guard let self else { return }
+            finished(id, result)
+            start()
         }
     }
 

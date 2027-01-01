@@ -10,7 +10,7 @@
 enum { BLOCK = 512, LARGEST = 512 << 20 };
 
 // The size of what is inside is at the end of a gzip file.
-static uint8_t *inflated(const void *archive, size_t size, size_t *length) {
+void *i64_gunzip(const void *archive, size_t size, size_t *length) {
     size_t room = size < 18 ? 0 : le32((const uint8_t *)archive + size - 4);
     uint8_t *data = room && room <= LARGEST ? malloc(room) : NULL;
     if (!data) return NULL;
@@ -66,7 +66,7 @@ static bool make_parent(i64_disk *disk, const char *path) {
 
 bool i64_unpack(i64_disk *disk, const void *archive, size_t size) {
     size_t length = 0, at = 0;
-    uint8_t *tar = inflated(archive, size, &length);
+    uint8_t *tar = i64_gunzip(archive, size, &length);
     bool ok = tar != NULL;
     if (!tar) return i64_fail(disk, "the archive is damaged");
     while (ok && at + BLOCK <= length && tar[at]) {

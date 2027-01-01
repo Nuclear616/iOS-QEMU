@@ -143,6 +143,12 @@ struct VirtualPhone {
                 try prepareOld(disk, build: entry.build, changes: changes, hasSileo: system >= 12 && parts.cydia != nil)
             }
             if let cydia = parts.cydia {
+                if system >= 12 {
+                    for program in try Tweaks.programs(list: disk.list, read: disk.read) {
+                        guard let old = try? disk.read(program), let new = Tweaks.changed(old, system: system) else { continue }
+                        try disk.replace(program, with: new)
+                    }
+                }
                 try disk.unpack(Data(contentsOf: cydia, options: .alwaysMapped))
             }
             if !keepsFirmware { disk.deletesImages() }
@@ -434,6 +440,20 @@ struct VirtualPhone {
 
     // MARK: Starting
 
+    /// The disk with what the device has saved. It is a copy of the one in base.
+    static func disk(base: URL, changes: URL) throws -> URL {
+        let manager = FileManager.default
+        let own = changes.appendingPathComponent(File.disk)
+        guard !manager.fileExists(atPath: own.path) else { return own }
+        // Both share their contents until one of them changes, as the volumes of iOS can do that.
+        try manager.createDirectory(at: changes, withIntermediateDirectories: true)
+        let copy = changes.appendingPathComponent(File.disk + ".new")
+        try? manager.removeItem(at: copy)
+        try manager.copyItem(at: base.appendingPathComponent(File.disk), to: copy)
+        try manager.moveItem(at: copy, to: own)
+        return own
+    }
+
     /// The arguments that start the device in the folder at base. What it saves goes to the folder at changes, or to the
     /// base itself without one. work is for files that this start needs.
     func arguments(
@@ -441,19 +461,7 @@ struct VirtualPhone {
         files: StartFiles? = nil
     ) throws -> [String] {
         let manager = FileManager.default
-        var disk = base.appendingPathComponent(File.disk)
-        if let changes {
-            let own = changes.appendingPathComponent(File.disk)
-            if !manager.fileExists(atPath: own.path) {
-                // Both share their contents until one of them changes, as the volumes of iOS can do that.
-                try manager.createDirectory(at: changes, withIntermediateDirectories: true)
-                let copy = changes.appendingPathComponent(File.disk + ".new")
-                try? manager.removeItem(at: copy)
-                try manager.copyItem(at: disk, to: copy)
-                try manager.moveItem(at: copy, to: own)
-            }
-            disk = own
-        }
+        let disk = try changes.map { try Self.disk(base: base, changes: $0) } ?? base.appendingPathComponent(File.disk)
         // Earlier versions of the app made smaller ones. The device uses one that can't grow as it is.
         if !i64_grow(disk.path, diskSize, nil, 0), (try? HFSPlusJournal.replay(disk)) != nil {
             _ = i64_grow(disk.path, diskSize, nil, 0)
