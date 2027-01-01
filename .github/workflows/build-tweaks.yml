@@ -60,6 +60,15 @@ jobs:
         run: |
           cd PreferenceLoader
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          # The Logos of today wants each hook inside its group.
+          python3 - <<'END'
+          text = open("Tweak.xm").read()
+          for old, new in (("%group iPad\n", "%end\n%group iPad\n%hook PrefsListController\n"),
+                           ("%end\n/* }}} */\n\nstatic NSInteger PSSpecifierSort", "%end\n%end\n%hook PrefsListController\nstatic NSInteger PSSpecifierSort")):
+              assert text.count(old) == 1, old
+              text = text.replace(old, new)
+          open("Tweak.xm", "w").write(text)
+          END
           # What it uses of Substrate. ElleKit has the function.
           mkdir include
           cat > include/substrate.h <<'END'
