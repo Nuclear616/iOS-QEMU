@@ -1,0 +1,91 @@
+name: Build what loads tweaks
+
+# For iOS 12 and later, under Sileo: ElleKit (https://github.com/tealbathingsuit/ellekit, BSD), which takes the place of
+# MobileSubstrate, and PreferenceLoader (https://github.com/dhinakg/PreferenceLoader, LGPL), which shows the settings of
+# tweaks in the Settings app. guest/make-sileo.py puts them where each version has them.
+
+# build-ipa.yml runs this. It keeps the result until this file changes.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tweaks:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      ELLEKIT: 1017a0d
+      PREFERENCELOADER: c788b66e8f1acdac3b48d0eb12929d7dbf1ad421
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: own
+          sparse-checkout: .github/workflows
+
+      - name: Restore the result
+        id: tweaks
+        uses: actions/cache@v4
+        with:
+          path: out
+          key: tweaks-${{ hashFiles('own/.github/workflows/build-tweaks.yml') }}
+
+      - name: Get the sources
+        if: steps.tweaks.outputs.cache-hit != 'true'
+        run: |
+          git clone -q https://github.com/tealbathingsuit/ellekit
+          git -C ellekit checkout -q "$ELLEKIT"
+          git clone -q https://github.com/dhinakg/PreferenceLoader
+          git -C PreferenceLoader checkout -q "$PREFERENCELOADER"
+          for part in logos headers; do git clone -q --depth 1 https://github.com/theos/$part; done
+          mkdir -p out
+
+      - name: Build ElleKit
+        if: steps.tweaks.outputs.cache-hit != 'true'
+        run: |
+          cd ellekit
+          for scheme in ellekit injector safemode-ui; do
+            xcodebuild -quiet -scheme $scheme -configuration Release -destination generic/platform=iOS BUILD_DIR="$PWD/build" \
+              ARCHS=arm64 ONLY_ACTIVE_ARCH=NO IPHONEOS_DEPLOYMENT_TARGET=12.2 \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          done
+          ls -la build/Release-iphoneos
+          cp build/Release-iphoneos/lib{ellekit,injector,safemode-ui}.dylib ../out/
+          cp LICENSE ../out/LICENSE.ElleKit
+
+      - name: Build PreferenceLoader
+        if: steps.tweaks.outputs.cache-hit != 'true'
+        run: |
+          cd PreferenceLoader
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          build() { # <source> <output> <name in the library> <libraries...>
+            local source=$1 output=$2 name=$3; shift 3
+            perl ../logos/bin/logos.pl -c generator=MobileSubstrate "$source" > "$source.mm"
+            # The Settings app has Preferences.framework loaded before this, and no SDK has it.
+            xcrun clang++ -arch arm64 -isysroot "$SDK" -miphoneos-version-min=12.0 -dynamiclib -O2 -fobjc-weak -w -I. -I../headers \
+              -framework Foundation -framework UIKit -framework CoreGraphics -Wl,-undefined,dynamic_lookup \
+              -install_name "$name" -compatibility_version 2.2.0 -current_version 2.2.6 -rpath /usr/lib -rpath /var/jb/usr/lib \
+              "$source.mm" "$@" -o "../out/$output"
+          }
+          build prefs.xm libprefs.dylib @rpath/libprefs.dylib ../out/libellekit.dylib
+          build Tweak.xm PreferenceLoader.dylib /Library/MobileSubstrate/DynamicLibraries/PreferenceLoader.dylib ../out/libprefs.dylib ../out/libellekit.dylib
+          plutil -convert binary1 -o ../out/PreferenceLoader.plist PreferenceLoader.plist
+          cp prefs.h ../out/; cp LICENSE ../out/LICENSE.PreferenceLoader
+
+      - name: Sign them, and look at the result
+        if: steps.tweaks.outputs.cache-hit != 'true'
+        run: |
+          for file in out/*.dylib; do
+            strip -x "$file"
+            codesign --force --sign - "$file"
+            echo "== $file"; otool -L "$file"; otool -l "$file" | grep -A4 "LC_RPATH\|LC_BUILD_VERSION\|LC_VERSION_MIN" | grep "path\|minos\|version"
+          done
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tweaks
+          path: out
+          if-no-files-found: error
