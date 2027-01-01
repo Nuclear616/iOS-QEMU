@@ -3,7 +3,7 @@
 
 Usage: make-cydia.py <directory> <output.tar> <repair.tar>
        make-cydia.py --version-1 <directory> <output.tar.gz>
-       make-cydia.py --64-bit <directory> <tools directory> <output.tar.gz>
+       make-cydia.py --64-bit <directory> <tools directory> <tweaks directory> <output.tar.gz>
        make-cydia.py --pin <directory> <package>...   (print a list of packages)
 
 Downloads the packages in cydia-packages.txt to the directory, unless they already are
@@ -24,7 +24,8 @@ With --version-1, it packs the last Cydia for iPhone OS 1, from cydia-1-packages
 emulator of Light Touch gets that one while a device is set up. It is not changed.
 
 With --64-bit, it packs the last Cydia for 64-bit iOS, from cydia-64-packages.txt, with the packages of base tools
-in the tools directory, which have 64-bit code. Neither is changed.
+in the tools directory, which have 64-bit code. Neither is changed. What loads tweaks is from the last directory, see
+.github/workflows/build-tweaks.yml.
 """
 import gzip
 import hashlib
@@ -397,7 +398,73 @@ def tools_64(directory):
         yield name, contents
 
 
-def version_64(directory, tools, output_path):
+# Cydia's packages for what loads tweaks, and the files. Others need the first one by its name, so ElleKit's loader has it here.
+# The version keeps Cydia from putting the ones from its repositories in their places: those need a jailbreak of the kernel.
+TWEAKS = "usr/lib/TweakInject"  # The loader looks there.
+TWEAKS_64 = (("""Package: mobilesubstrate
+Status: install ok installed
+Priority: optional
+Section: System
+Maintainer: iOS QEMU
+Architecture: iphoneos-arm
+Version: 1:0.9.9000+ios-qemu1
+Replaces: com.saurik.substrate.safemode
+Provides: com.saurik.substrate.safemode, org.coolstar.libhooker
+Conflicts: com.ex.substitute, science.xnu.substitute
+Description: loads tweaks, with the loader of ElleKit
+Name: Substrate for iOS QEMU
+Author: ElleKit Team""", {
+    "usr/lib/ellekit/libinjector.dylib": "ios11/libinjector.dylib",
+    "usr/lib/ellekit/MobileSafety.dylib": "ios11/MobileSafety.dylib",
+    "usr/lib/libsubstrate.dylib": "ios11/libsubstrate.dylib",
+    "usr/lib/TweakInject.dylib": "->ellekit/libinjector.dylib",
+    "Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate": "->../../../usr/lib/libsubstrate.dylib",
+    "Library/MobileSubstrate/DynamicLibraries": "->../../" + TWEAKS,
+    "usr/share/doc/mobilesubstrate/LICENSE": "LICENSE.ElleKit",
+}), ("""Package: preferenceloader
+Status: install ok installed
+Priority: optional
+Section: System
+Maintainer: iOS QEMU
+Architecture: iphoneos-arm
+Version: 1:2.2.6
+Depends: mobilesubstrate
+Description: load preferences in style
+Name: PreferenceLoader
+Author: Dhinak G <dhinak@dhinak.net>""", {
+    "usr/lib/libprefs.dylib": "ios11/libprefs.dylib",
+    TWEAKS + "/PreferenceLoader.dylib": "ios11/PreferenceLoader.dylib",
+    TWEAKS + "/PreferenceLoader.plist": "PreferenceLoader.plist",
+    "usr/include/libprefs/prefs.h": "prefs.h",
+    "Library/PreferenceBundles": None,
+    "Library/PreferenceLoader/Preferences": None,
+    "usr/share/doc/preferenceloader/LICENSE": "LICENSE.PreferenceLoader",
+}))
+
+
+def add_tweaks(output, tweaks):
+    """Adds these packages, and returns what dpkg knows about them."""
+    for control, contents in TWEAKS_64:
+        names = {"/."}
+        for place, source in contents.items():
+            parts = place.split("/")
+            folders = ["/".join(parts[:count]) for count in range(1, len(parts))]
+            names |= {"/" + name for name in [*folders, place]}
+            for folder in folders:
+                output.add_folder(folder)
+            if source is None:
+                output.add_folder(place)
+            elif source.startswith("->"):
+                output.add_link(place, source[2:])
+            else:
+                with open(os.path.join(tweaks, source), "rb") as file:
+                    output.add_file(place, file.read())
+        package = control.split("\n", 1)[0].split()[1]
+        output.add_file(f"{output.database}info/{package}.list", "".join(name + "\n" for name in sorted(names)).encode())
+    return [control for control, _ in TWEAKS_64]
+
+
+def version_64(directory, tools, tweaks, output_path):
     output = Output(io.BytesIO(), folder="private/")
     output.database = DATABASE_64
     stand_ins = []
@@ -422,7 +489,7 @@ def version_64(directory, tools, output_path):
     replaced = {"du": b'exec /usr/bin/du "$@"', "cfversion": b"echo " + dict(features)["cy+lib.corefoundation"].encode(),
                 "setnsfpn": b"exit 0"}
     folder = "usr/libexec/cydia/"
-    pack([*listed(directory, LIST_64), *tools_64(tools)], output, more_status=stand_ins,
+    pack([*listed(directory, LIST_64), *tools_64(tools)], output, more_status=stand_ins + add_tweaks(output, tweaks),
          without={folder + name for name in replaced}.union(TOO_NEW_64), kept=KEPT_64)
     for name, command in replaced.items():
         output.add_file(folder + name, b"#!/bin/bash\n" + command + b"\n", 0o755)
@@ -461,7 +528,7 @@ if __name__ == "__main__":
                 print("debs/" + name, hashlib.sha256(file.read()).hexdigest())
     elif len(sys.argv) == 4 and sys.argv[1] == "--version-1":
         version_1(*sys.argv[2:])
-    elif len(sys.argv) == 5 and sys.argv[1] == "--64-bit":
+    elif len(sys.argv) == 6 and sys.argv[1] == "--64-bit":
         version_64(*sys.argv[2:])
     elif len(sys.argv) == 4:
         main(*sys.argv[1:])

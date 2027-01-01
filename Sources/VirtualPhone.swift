@@ -152,11 +152,9 @@ struct VirtualPhone {
                                assistant: showsSetupAssistant)
             }
             if let cydia = parts.cydia {
-                if system >= 12 {
-                    for program in try Tweaks.programs(list: disk.list, read: disk.read) {
-                        guard let old = try? disk.read(program), let new = Tweaks.changed(old, system: system) else { continue }
-                        try disk.replace(program, with: new)
-                    }
+                for program in try Tweaks.programs(list: disk.list, read: disk.read) {
+                    guard let old = try? disk.read(program), let new = Tweaks.changed(old, system: system) else { continue }
+                    try disk.replace(program, with: new)
                 }
                 try disk.unpack(Data(contentsOf: cydia, options: .alwaysMapped))
             }
@@ -293,6 +291,11 @@ struct VirtualPhone {
         }
         for part in more { try disk.nameAgain(part.folder, at: "") }
         try installApps(on: disk)
+        // The first start makes folders for each app and extension, one after the other, before anything is on the screen. Nearly a
+        // hundred are for the technicians of Apple.
+        try disk.remove("Applications/DiagnosticsService.app")
+        let tests = "System/Library/PrivateFrameworks/DiagnosticExtensions.framework/PlugIns"
+        for name in try disk.list(tests) where name.hasSuffix(".appex") { try disk.remove("\(tests)/\(name)") }
         for folder in ["diagnostics", "uuidtext", "diagnostics/timesync"] {
             try disk.makeFolder("private/var/db/" + folder, owner: 272)
             try disk.put("private/var/db/\(folder)/.migrated", Data(), owner: 272, mode: 0o644)
@@ -335,7 +338,8 @@ struct VirtualPhone {
                 guard var layout = try PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any],
                       var pages = layout["iconLists"] as? [[Any]], pages.count > 1 else { return $0 }
                 pages[0].removeAll { ($0 as? [String: Any])?["iconLists"] == nil && $0 is [String: Any] }
-                let moving = min(max(24 - pages[0].count, 0), pages[1].count)
+                let room = height < 1200 ? 20 : 24
+                let moving = min(max(room - pages[0].count, 0), pages[1].count)
                 pages[0] += pages[1].prefix(moving)
                 pages[1].removeFirst(moving)
                 layout["iconLists"] = pages.filter { !$0.isEmpty }
@@ -581,7 +585,7 @@ struct VirtualPhone {
 }
 
 /// The system of a firmware file, while the app changes it and writes it to a disk: engine/ios64/disk
-private final class SystemDisk {
+final class SystemDisk {
     private typealias Failure = LightTouchDevices.Failure
     private let disk: OpaquePointer
 

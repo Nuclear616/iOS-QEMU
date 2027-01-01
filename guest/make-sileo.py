@@ -2,6 +2,7 @@
 """Packs Sileo and the tools it needs, for iOS 12, 13, 14 or 16. The app puts them on the disk of a new device.
 
 Usage: make-sileo.py <version of iOS> <directory for downloads> <directory with what loads tweaks> <output.tar.gz>
+                     [directory with TrollStore Lite]
 
 Both come from their projects and stay as they are: the base system of Procursus for that version, and Sileo. For iOS 16,
 all their files are in /var/jb. For iOS 12 to 14, they are in the same places as those of the system. /etc/apt in there tells
@@ -12,6 +13,9 @@ start. The first time, it lets Procursus set itself up. Then it starts the servi
 
 ElleKit and PreferenceLoader come from .github/workflows/build-tweaks.yml, and are in the package database as well. ElleKit's own
 loader isn't there, as it would change launchd. The app has the programs of iOS load usr/lib/TweakInject.dylib instead.
+
+TrollStore Lite, which installs IPA files, comes from .github/workflows/build-trollstore.yml, and what it signs them with from
+Procursus.
 """
 import gzip
 import hashlib
@@ -41,6 +45,13 @@ SILEO = {
          "85f4d93ce78d2a84b776abf91adcbdac41746e751aa3506daaceddabfbf38599"),
     16: ("https://repo.getsileo.app/pool/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb",
          "8e3c90e5a7d32f4ca207a0ac30d3cfa8a13dca86a2b4e11cb3f9e5c68d7bc97a"),
+}
+# TrollStore Lite needs the first one, and that one the other.
+LDID = {
+    16: ((PROCURSUS + "pool/main/iphoneos-arm64-rootless/1900/ldid/ldid_2.1.5-procursus7_iphoneos-arm64.deb",
+          "f0808557064279e2e4febe443ed1e4fed76de42abf3491a45caca14915fd0895"),
+         (PROCURSUS + "pool/main/iphoneos-arm64-rootless/1900/libplist/libplist3_2.2.0+git20230130.4b50a5a_iphoneos-arm64.deb",
+          "87f3e16108cc943d1c22a77a7f6bbcdef1d2f48bab0a23f867833e09dbd7d3ea")),
 }
 # Translations and manuals take a lot of space, and nothing here needs the service for timed commands.
 LEFT_OUT = "usr/share/locale/", "usr/share/man/", "usr/share/dict/", "Library/LaunchDaemons/com.apple.atrun.plist"
@@ -116,7 +127,7 @@ def members(data):
         offset += 60 + size + size % 2
 
 
-def main(system, directory, tweaks, output_path):
+def main(system, directory, tweaks, output_path, trollstore=None):
     os.makedirs(directory, exist_ok=True)
     jailbreak = "/var/jb" if system >= 15 else ""
     root = "private/var/jb/" if jailbreak else ""
@@ -162,33 +173,43 @@ def main(system, directory, tweaks, output_path):
         entry for entry in files[database + "status"][1].decode().strip().split("\n\n")
         if entry.split("\n", 1)[0].removeprefix("Package: ") not in WITHOUT).encode() + b"\n")
 
-    package = dict(members(fetch(directory, *SILEO[system])))
+    def unpack(name, data):
+        """The files of a part of a package, whichever way it is packed"""
+        if name.endswith(".zst"):
+            data = subprocess.run(["zstd", "-dc"], input=data, stdout=subprocess.PIPE, check=True).stdout
+        return tarfile.open(fileobj=io.BytesIO(data))
+
+    def add_deb(data, move=lambda name: name):
+        """Adds a package as it is, and returns its triggers."""
+        package = dict(members(data))
+        with unpack(*next(part for part in package.items() if part[0].startswith("data.tar"))) as archive:
+            names = add_all(archive, move)
+        triggers, others = b"", {}
+        with unpack(*next(part for part in package.items() if part[0].startswith("control.tar"))) as archive:
+            for member in archive:
+                if member.isreg():
+                    others[os.path.basename(member.name)] = member, archive.extractfile(member).read()
+        control = others.pop("control")[1].decode().strip()
+        title, rest = control.split("\n", 1)
+        package = title.split()[1]
+        for name, (member, contents) in others.items():
+            add(f"{database}info/{package}.{name}", contents, member.mode)
+        if "triggers" in others:
+            triggers = b"".join(line.split()[1] + f" {package}\n".encode() for line in others["triggers"][1].splitlines() if line)
+        add(f"{database}info/{package}.list", "".join(name + "\n" for name in ["/.", *(["/var"] if root else []), *names]).encode())
+        status = files[database + "status"][1].decode().strip()
+        add(database + "status", f"{status}\n\n{title}\nStatus: install ok installed\n{rest}\n\n".encode())
+        return triggers
+
     # The apps that show up at the first start are those in /Applications.
-    with tarfile.open(fileobj=io.BytesIO(package["data.tar.xz"])) as archive:
-        names = add_all(archive, lambda name: name.replace(root + "Applications/Sileo.app", "Applications/Sileo.app"))
+    triggers = add_deb(fetch(directory, *SILEO[system]),
+                       lambda name: name.replace(root + "Applications/Sileo.app", "Applications/Sileo.app"))
     if root:
         add(root + "Applications/Sileo.app", kind=tarfile.SYMTYPE, mode=0o755, target="/Applications/Sileo.app")
-    triggers = b""
-    with tarfile.open(fileobj=io.BytesIO(package["control.tar.xz"])) as archive:
-        for member in archive:
-            name = os.path.basename(member.name)
-            if not member.isreg():
-                continue
-            contents = archive.extractfile(member).read()
-            if name == "control":
-                control = contents.decode().strip()
-            else:
-                add(f"{database}info/org.coolstar.sileo.{name}", contents, member.mode)
-            if name == "triggers":
-                triggers = b"".join(line.split()[1] + b" org.coolstar.sileo\n" for line in contents.splitlines() if line)
-    add(f"{database}info/org.coolstar.sileo.list", "".join(name + "\n" for name in ["/.", *(["/var"] if root else []), *names]).encode())
     if database + "triggers/File" in files:
         triggers = files[database + "triggers/File"][1] + triggers
     add(database + "triggers", kind=tarfile.DIRTYPE, mode=0o755)
     add(database + "triggers/File", triggers)
-    status = files[database + "status"][1].decode().strip()
-    name, rest = control.split("\n", 1)
-    add(database + "status", f"{status}\n\n{name}\nStatus: install ok installed\n{rest}\n\n".encode())
 
     def add_package(control, contents):
         """contents: {place: a file's name in the directory with tweaks, the target of a link after "->", or None for a folder}"""
@@ -234,6 +255,21 @@ def main(system, directory, tweaks, output_path):
         "Library/PreferenceLoader/Preferences": None,
         "usr/share/doc/preferenceloader/LICENSE": "LICENSE.PreferenceLoader"})
 
+    if trollstore:
+        for package in LDID[system]:
+            add_deb(fetch(directory, *package))
+        app, names = "Applications/TrollStoreLite.app", set()
+        for folder, _, contents in os.walk(os.path.join(trollstore, "TrollStoreLite.app")):
+            place = os.path.normpath(os.path.join(app, os.path.relpath(folder, os.path.join(trollstore, "TrollStoreLite.app"))))
+            add(place, kind=tarfile.DIRTYPE, mode=0o755)
+            for name in contents:
+                with open(os.path.join(folder, name), "rb") as file:
+                    add(f"{place}/{name}", file.read(), 0o755 if name in ("TrollStoreLite", "trollstorehelper") else 0o644)
+        add(root + app, kind=tarfile.SYMTYPE, mode=0o755, target="/" + app)
+        with open(os.path.join(trollstore, "control")) as file:
+            control = file.read().strip().replace("Architecture: iphoneos-arm\n", "Architecture: {architecture}\n")
+        add_package(control, {"usr/share/doc/trollstorelite/LICENSE": os.path.abspath(os.path.join(trollstore, "LICENSE.TrollStore"))})
+
     folders = [f"{part}/{name}" for part in ("/usr/local", "/usr", "") for name in ("sbin", "bin")]
     path = ":".join([jailbreak + name for name in folders] + (folders[2:] if jailbreak else []))
     add(root + "usr/libexec/ios-qemu-start", SCRIPT.format(jb=jailbreak, path=path).encode(), 0o755)
@@ -252,6 +288,6 @@ def main(system, directory, tweaks, output_path):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 5 or sys.argv[1] not in map(str, BASE):
+    if len(sys.argv) not in (5, 6) or sys.argv[1] not in map(str, BASE):
         raise SystemExit(__doc__)
     main(int(sys.argv[1]), *sys.argv[2:])

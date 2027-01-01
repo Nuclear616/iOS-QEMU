@@ -1523,12 +1523,12 @@
     "tried": true
    },
    {
-    "version": "16.7.16",
-    "build": "20H392",
+    "version": "16.6",
+    "build": "20G75",
     "status": "runs",
-    "id": "n69ap-20H392",
+    "id": "n69ap-20G75",
     "setup": "download",
-    "size": 6035280776,
+    "size": 6031487751,
     "tried": true
    }
   ]

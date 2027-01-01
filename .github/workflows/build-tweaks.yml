@@ -1,8 +1,10 @@
 name: Build what loads tweaks
 
-# For iOS 12 and later, under Sileo: ElleKit (https://github.com/tealbathingsuit/ellekit, BSD), which takes the place of
+# For iOS 11 and later, under Cydia and Sileo: ElleKit (https://github.com/tealbathingsuit/ellekit, BSD), which takes the place of
 # MobileSubstrate, and PreferenceLoader (https://github.com/dhinakg/PreferenceLoader, LGPL), which shows the settings of
-# tweaks in the Settings app. guest/make-sileo.py puts them where each version has them.
+# tweaks in the Settings app. guest/make-sileo.py and guest/make-cydia.py put them where each version has them. ElleKit's loader
+# is in C and also works on iOS 11. Its functions for hooks are in Swift, which that one doesn't have, so there they come from
+# engine/ios64/tweaks.
 
 # build-ipa.yml runs this. It keeps the result until this file changes.
 on:
@@ -23,14 +25,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: own
-          sparse-checkout: .github/workflows
+          sparse-checkout: |
+            .github/workflows
+            engine/ios64/tweaks
+            engine/lighttouch/guest
 
       - name: Restore the result
         id: tweaks
         uses: actions/cache@v4
         with:
           path: out
-          key: tweaks-${{ hashFiles('own/.github/workflows/build-tweaks.yml') }}
+          key: tweaks-${{ hashFiles('own/.github/workflows/build-tweaks.yml', 'own/engine/ios64/tweaks/*', 'own/engine/lighttouch/guest/substrate-methods.h') }}
 
       - name: Get the sources
         if: steps.tweaks.outputs.cache-hit != 'true'
@@ -54,6 +59,20 @@ jobs:
           ls -la build/Release-iphoneos
           cp build/Release-iphoneos/lib{ellekit,injector,safemode-ui}.dylib ../out/
           cp LICENSE ../out/LICENSE.ElleKit
+
+      - name: Build what iOS 11 has in place of ElleKit's libraries
+        if: steps.tweaks.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p out/ios11
+          build() { # <output> <sources and options...>
+            local output=$1; shift
+            xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=11.0 -dynamiclib -O2 -Wall -fvisibility=hidden \
+              -install_name "@rpath/$output" -rpath /usr/lib "$@" -o "out/ios11/$output"
+          }
+          build libsubstrate.dylib own/engine/ios64/tweaks/substrate.c -lobjc -compatibility_version 0.0.0
+          build MobileSafety.dylib own/engine/ios64/tweaks/safety.c -framework CoreFoundation
+          # This function is not in the SDK, and isn't in iOS 11's sandbox library under another name.
+          build libinjector.dylib ellekit/injector/injector.c -w -lobjc -framework CoreFoundation -framework Foundation
 
       - name: Build PreferenceLoader
         if: steps.tweaks.outputs.cache-hit != 'true'
@@ -80,10 +99,10 @@ jobs:
           }
           END
           build() { # <source> <output> <name in the library> <libraries...>
-            local source=$1 output=$2 name=$3; shift 3
+            local source=$1 output=$2 name=$3 version=${VERSION:-12.0}; shift 3
             perl ../logos/bin/logos.pl -c generator=MobileSubstrate "$source" > "$source.mm"
             # The Settings app has Preferences.framework loaded before this, and no SDK has it.
-            xcrun clang++ -arch arm64 -isysroot "$SDK" -miphoneos-version-min=12.0 -dynamiclib -O2 -fobjc-weak -w -DROOTLESS=0 -I. -Iinclude -I../headers \
+            xcrun clang++ -arch arm64 -isysroot "$SDK" -miphoneos-version-min=$version -dynamiclib -O2 -fobjc-weak -w -DROOTLESS=0 -I. -Iinclude -I../headers \
               -framework Foundation -framework UIKit -framework CoreGraphics -Wl,-undefined,dynamic_lookup \
               -install_name "$name" -compatibility_version 2.2.0 -current_version 2.2.6 -rpath /usr/lib -rpath /var/jb/usr/lib \
               "$source.mm" "$@" -o "../out/$output"
@@ -95,13 +114,15 @@ jobs:
           sed -i '' 's#@"/var/jb/#@"/#g' Tweak.xm
           build prefs.xm libprefs.dylib @rpath/libprefs.dylib ../out/libellekit.dylib
           build Tweak.xm PreferenceLoader.dylib @rpath/PreferenceLoader.dylib ../out/libprefs.dylib ../out/libellekit.dylib
+          VERSION=11.0 build prefs.xm ios11/libprefs.dylib @rpath/libprefs.dylib ../out/ios11/libsubstrate.dylib
+          VERSION=11.0 build Tweak.xm ios11/PreferenceLoader.dylib @rpath/PreferenceLoader.dylib ../out/ios11/libprefs.dylib ../out/ios11/libsubstrate.dylib
           plutil -convert binary1 -o ../out/PreferenceLoader.plist PreferenceLoader.plist
           cp prefs.h ../out/; cp LICENSE ../out/LICENSE.PreferenceLoader
 
       - name: Sign them, and look at the result
         if: steps.tweaks.outputs.cache-hit != 'true'
         run: |
-          for file in out/*.dylib out/rootless/*.dylib; do
+          for file in out/*.dylib out/rootless/*.dylib out/ios11/*.dylib; do
             strip -x "$file"
             # The places that tweaks look in, with and without /var/jb
             install_name_tool -id "@rpath/$(basename "$file")" -change /usr/local/lib/libellekit.dylib @rpath/libsubstrate.dylib "$file"

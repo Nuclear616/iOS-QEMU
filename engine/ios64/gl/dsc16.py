@@ -1,6 +1,6 @@
 """dsc16.py syms <image rx> <symbol rx> | dis <image rx> <address or symbol rx> [n]: looks into iOS 16's shared cache, which is in several files"""
 import sys, struct, mmap, re, os, glob
-D=os.path.join(os.environ['IOS16_CACHE'],'dyld_shared_cache_arm64')   # the folder with the files of iOS 16.7.16 for the iPhone10,4
+D=os.path.join(os.environ['IOS16_CACHE'],'dyld_shared_cache_arm64')   # the folder with the files of iOS 16.6 for the iPhone10,4, from "VirtualPhoneTest cache"
 class F:
     def __init__(s,p): f=open(p,'rb'); s.p=p; s.M=mmap.mmap(f.fileno(),0,prot=mmap.PROT_READ); mo,mc=struct.unpack_from('<II',s.M,16); s.maps=[struct.unpack_from('<QQQ',s.M,mo+32*i) for i in range(mc)]
 main=F(D); subs=[F(p) for p in sorted(glob.glob(D+'.[0-9]*'))]; allf=[main]+subs; symf=F(D+'.symbols')

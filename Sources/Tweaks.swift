@@ -4,11 +4,10 @@ import Foundation
 import IOS64Disk // The app has it in its bridging header.
 #endif
 
-/// What loads tweaks on iOS 12 and later: ElleKit, which takes the place of MobileSubstrate, and PreferenceLoader. Both are
-/// among the packages for Sileo that guest/make-sileo.py puts together. There is no change to launchd or the kernel. Instead,
-/// iOS's own apps load ElleKit's library when they start.
+/// What loads tweaks on iOS 11 and later: ElleKit, which takes the place of MobileSubstrate, and PreferenceLoader. Both are
+/// among the packages for Sileo and Cydia that guest/make-sileo.py and guest/make-cydia.py put together. There is no change to launchd or the
+/// kernel. Instead, iOS's own apps load ElleKit's library when they start.
 enum Tweaks {
-    private static let packages = ["ellekit", "preferenceloader"]
     private static let springBoard = "System/Library/CoreServices/SpringBoard.app/SpringBoard"
 
     /// Where the jailbreak's files are, on the volume and for the programs
@@ -27,7 +26,7 @@ enum Tweaks {
     /// SpringBoard, and the programs of all apps of iOS.
     static func programs(list: (String) throws -> [String], read: (String) throws -> Data) throws -> [String] {
         var programs = [springBoard]
-        for app in try list("Applications") where app.hasSuffix(".app") && app != "Sileo.app" {
+        for app in try list("Applications") where app.hasSuffix(".app") && !["Sileo.app", "Cydia.app"].contains(app) {
             guard let info = try? PropertyListSerialization.propertyList(from: read("Applications/\(app)/Info.plist"), format: nil),
                   let name = (info as? [String: Any])?["CFBundleExecutable"] as? String else { continue }
             programs.append("Applications/\(app)/\(name)")
@@ -35,7 +34,7 @@ enum Tweaks {
         return programs
     }
 
-    /// Adds all of it to a device that was set up with Sileo before the app had this. Nothing may use the disk.
+    /// Adds all of it to a device that was set up with Sileo or Cydia before the app had this. Nothing may use the disk.
     /// - Returns: Whether something was missing.
     @discardableResult
     static func add(to disk: URL, system: Int, packages archive: URL) throws -> Bool {
@@ -43,10 +42,11 @@ enum Tweaks {
         let volume = try HFSPlusWriter(disk)
         volume.owner = (0, 0)
         let root = root(system).volume, status = root + "Library/dpkg/status"
-        // Without Sileo, there is nothing to install tweaks with. Somebody may have another program that loads them, too.
+        // Without one of them, there is nothing to install tweaks with. Somebody may have another program that loads them, too.
         guard let known = try? String(decoding: volume.contents(at: status), as: UTF8.self),
-              !known.contains("\nProvides: mobilesubstrate"), try volume.item(at: root + "usr/lib/TweakInject.dylib") == nil else { return false }
-        let files = try entries(of: archive)
+              !known.contains("\nProvides: mobilesubstrate"), !known.contains("Package: mobilesubstrate\n"),
+              try volume.item(at: root + "usr/lib/TweakInject.dylib") == nil else { return false }
+        let files = try entries(of: archive), packages = [system < 12 ? "mobilesubstrate" : "ellekit", "preferenceloader"]
         func contents(_ name: String) -> Data? { files.first { $0.name == name }?.contents }
         guard let all = contents(status) else { throw VirtualPhone.Failure("The packages aren't complete.") }
         let added = String(decoding: all, as: UTF8.self).components(separatedBy: "\n\n").filter { entry in

@@ -299,7 +299,7 @@ final class DeviceLibrary: ObservableObject {
                 console: folder.appendingPathComponent("setup-console.log"), showsSetupAssistant: showsSetupAssistant,
                 progress: { report($0, share + (1 - share) * $1) },
                 boot: { try bootVirtualPhone(phone, $0, report: report, show: show) })
-            try Data().write(to: tweaksMark(of: entry.id)) // It has them already.
+            try Data().write(to: tweaksMark(of: entry.id, phone)) // It has them already.
             if phone.system < 16 { try librariesMark(of: phone).write(to: librariesMark(of: entry.id)) }
         } catch {
             try? LightTouchDevices.remove(destination)
@@ -587,7 +587,7 @@ final class DeviceLibrary: ObservableObject {
                         self?.start(id, board: board, version: version, store: store)
                     }
                 }
-                if phone.system >= 12, !FileManager.default.fileExists(atPath: Self.tweaksMark(of: id).path) {
+                if !FileManager.default.fileExists(atPath: Self.tweaksMark(of: id, phone).path) {
                     return addTweaks(to: id, phone) { [weak self] in self?.start(id, board: board, version: version, store: store) }
                 }
                 return try startVirtualPhone(phone, id, version: version, store: store)
@@ -696,17 +696,20 @@ final class DeviceLibrary: ObservableObject {
     }
 
     /// Is there once the device has had the chance to get what loads tweaks, or to have it from the start
-    nonisolated private static func tweaksMark(of id: String) -> URL { folder(of: id).appendingPathComponent("tweaks") }
+    nonisolated private static func tweaksMark(of id: String, _ phone: VirtualPhone) -> URL {
+        // Devices with iOS 11 got the first one before there were any for them.
+        folder(of: id).appendingPathComponent(phone.system < 12 ? "tweaks-11" : "tweaks")
+    }
 
-    /// Adds what loads tweaks to a device that got Sileo from an earlier version of the app, then starts it.
+    /// Adds what loads tweaks to a device that got Sileo or Cydia from an earlier version of the app, then starts it.
     private func addTweaks(to id: String, _ phone: VirtualPhone, then start: @escaping @MainActor () -> Void) {
         message = nil
         job = Job(id: id, step: "Adding support for tweaks", fraction: 0)
         task = Task { [weak self] in
             let result = await Self.run { _ in
                 // This only happens once. Without it, the device works as before.
-                try Data().write(to: Self.tweaksMark(of: id))
-                guard let packages = Bundle.main.url(forResource: "sileo-\(phone.system)", withExtension: "tar.gz") else { return }
+                try Data().write(to: Self.tweaksMark(of: id, phone))
+                guard let packages = Bundle.main.url(forResource: phone.system < 12 ? "cydia-64" : "sileo-\(phone.system)", withExtension: "tar.gz") else { return }
                 let folder = Self.folder(of: id)
                 let disk = try VirtualPhone.disk(base: folder.appendingPathComponent("base", isDirectory: true),
                                                  changes: folder.appendingPathComponent("changes", isDirectory: true))

@@ -37,6 +37,23 @@ if let program = ProcessInfo.processInfo.environment["HEIC"] {
 }
 let cydia = ProcessInfo.processInfo.environment["CYDIA"].map(URL.init(fileURLWithPath:))
 
+// VirtualPhoneTest cache <ipsw> <folder>: gets iOS 16's shared cache, for ../gl
+if command.first == "cache" {
+    let archive = IPSWArchive(url(1)), folder = "System/Library/Caches/com.apple.dyld"
+    let manifest = try PropertyListSerialization.propertyList(from: archive.read("BuildManifest.plist"), format: nil) as! [String: Any]
+    let parts = (manifest["BuildIdentities"] as! [[String: Any]])[0]["Manifest"] as! [String: [String: Any]]
+    func member(_ part: String) -> String { (parts[part]!["Info"] as! [String: Any])["Path"] as! String }
+    let image = url(2).appendingPathComponent("system.dmg")
+    try SystemDisk.extract(member("Cryptex1,SystemOS"), from: url(1), to: image) { _ in true }
+    let disk = try SystemDisk(ipsw: url(1), member: member("OS"))
+    try disk.attach(image, at: "OS")
+    for name in try disk.list("OS/" + folder) where name.hasPrefix("dyld_shared_cache_arm64") {
+        try disk.read("OS/\(folder)/\(name)").write(to: url(2).appendingPathComponent(name))
+    }
+    try FileManager.default.removeItem(at: image)
+    exit(0)
+}
+
 /// The picture in a PPM file as the engine has it for the app
 func screen(_ picture: URL) -> [UInt8]? {
     // QEMU fills its rows up to a multiple of 4 bytes, which the format doesn't know.

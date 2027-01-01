@@ -2787,19 +2787,19 @@
   }
  },
  {
-  "id": "n69ap-20H392",
+  "id": "n69ap-20G75",
   "board": "n69ap",
   "product_type": "iPhone10,4",
-  "version": "16.7.16",
-  "build": "20H392",
-  "released": "2026-05-11",
+  "version": "16.6",
+  "build": "20G75",
+  "released": "2023-07-24",
   "status": "untested",
   "media": [],
   "source": {
-   "bytes": 6035280776,
+   "bytes": 6031487751,
    "kind": "ipsw",
-   "sha1": "0309e0e624abdf88e0e536bf06733f9fb9107984",
-   "url": "https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77002/0281BFC6-38ED-485A-A8BE-8871861174B1/iPhone_4.7_P3_16.7.16_20H392_Restore.ipsw"
+   "sha1": "6d9cc288e2b77ef10b44039c86c76e0ea26d9deb",
+   "url": "https://updates.cdn-apple.com/2023SummerFCS/fullrestores/042-17993/4DBF8FAB-FDDB-4055-8F2E-D1C9245F38C7/iPhone_4.7_P3_16.6_20G75_Restore.ipsw"
   },
   "keys": {},
   "recipe": {

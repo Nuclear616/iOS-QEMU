@@ -6,7 +6,7 @@ if IOS==16: import dsc16 as dsc
 else: import dsc
 H=os.path.dirname(os.path.abspath(__file__))+'/'; G=os.environ.get('IOS%d_WORK'%IOS,'.')+'/'   # where the results go
 # where the code and its variables go, and the end of the place for the code
-X,END,BSS={11:(0x1a23da000,0x1a24a8000,0x1b33dbc30),12:(0x1a2462000,0x1a252b000,0x1ba60d6a8),13:(0x19af37000,0x19afe1000,0x1cd202dd8),14:(0x1b1d5b000,0x1b1e06000,0x1d215f378),16:(0x1f6daa000,0x1f6e56000,0x214e27f70)}[IOS]; ROOM=END-X
+X,END,BSS={11:(0x1a23da000,0x1a24a8000,0x1b33dbc30),12:(0x1a2462000,0x1a252b000,0x1ba60d6a8),13:(0x19af37000,0x19afe1000,0x1cd202dd8),14:(0x1b1d5b000,0x1b1e06000,0x1d215f378),16:(0x1f6252000,0x1f62fe000,0x2140524b0)}[IOS]; ROOM=END-X
 STUBS=[l.split() for l in open(H+'stubs.txt') if l.strip()]
 s=['.section __TEXT,__text,regular,pure_instructions','.p2align 2']
 def fn(n,b): s.extend([f'.globl _{n}',f'_{n}:']+b)
@@ -49,12 +49,12 @@ for n,img in STUBS+[['memset','libsystem_platform.dylib'],['memcpy','libsystem_p
     put(n,stock(img,{'memset':'_platform_memset','memcpy':'_platform_memmove','bzero':'_platform_bzero'}.get(n,n)),16,0xd61f0200); used+=1
 E=[[X+lo,b.hex()]]
 a,_=dsc.image('GLEngine.bundle/GLEngine$')[0]; gli={s[1:]:v for v,s in dsc.syms(a) if s.startswith('_gli') and v>>32==1}
-if IOS==16: gli={n:v for n,v in gli.items() if 0x1f6d95000<=v<0x1f6e5f000 and re.fullmatch(r'gli[A-Z]\w*',n)}
+if IOS==16: gli={n:v for n,v in gli.items() if 0x1f623d000<=v<0x1f6307000 and re.fullmatch(r'gli[A-Z]\w*',n)}
 else: gli={n:gli[n] for n in ('gliInitializeLibrary','gliTerminateLibrary','gliGetVersion','gliChoosePixelFormat','gliDestroyPixelFormat','gliQueryRendererInfo','gliDestroyRendererInfo','gliCreateContext','gliCreateContextWithShared','gliDestroyContext','gliAttachDrawable','gliAttachDrawableWithOptions','gliSetInteger','gliGetInteger','gliGetAttribute','gliSetAttribute','gliCopyAttributes','gliGetMemoryAnnotationList','gliBindViewES','gliPresentViewES')}
 for n in gli:
     to=X+sym.get('_my_'+n,sym['_my_gliNothing']); at=gli[n]; assert not X<=at<X+hi; E.append([at,struct.pack('<I',0x14000000|((to-at)>>2&0x3ffffff)).hex()])
 def rd(a): return dsc.rd(a,4) if IOS==16 else dsc.M[dsc.off(a):dsc.off(a)+4]
 # -[EAGLSharegroup loadGLIPlugin:]: the group's common state without a GPU driver in it
-at,was={11:(0x183f0e284,'e1030032'),12:(0x1840d529c,'e1030032'),13:(0x19b00f284,'21008052'),14:(0x1b1e171a0,'21008052'),16:(0x1d3f4e168,'21008052')}[IOS]
+at,was={11:(0x183f0e284,'e1030032'),12:(0x1840d529c,'e1030032'),13:(0x19b00f284,'21008052'),14:(0x1b1e171a0,'21008052'),16:(0x1d31d5168,'21008052')}[IOS]
 E.append([at,'01008052']); assert rd(at)==bytes.fromhex(was)
 json.dump(E,open(G+'patch.json','w')); print('code',hi-lo,'bytes at',hex(X+lo),'stubs',used,'entries',len(E)-1)
