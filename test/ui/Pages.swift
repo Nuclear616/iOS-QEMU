@@ -131,6 +131,32 @@ private func watch() throws {
             """)
     }
     show("search") { app().show("/results?search_query=ipod") }
+    /// Taps a field, writes with the keyboard of the old app, and presses its blue key.
+    func field(in view: UIView) -> UITextField? {
+        MainActor.assumeIsolated {
+            if let field = view as? UITextField, field.window != nil { return field }
+            for next in view.subviews { if let found = field(in: next) { return found } }
+            return nil
+        }
+    }
+    show("searchtab", after: 6) { app().select(.search) }
+    show("keyboard", after: 4) {
+        guard let cover = GuestScreenView.current?.cover, let box = field(in: cover) else { return print("PAGES_TEST    no field") }
+        box.becomeFirstResponder()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            MainActor.assumeIsolated {
+                let keys = OldKeyboard.shared.view
+                for key in ["i", "p", "o", "x", "delete", "d", "space", "123", "1", "space", "g"] where keys?.press(named: key) != true { print("PAGES_TEST    no key \(key)") }
+                print("PAGES_TEST    wrote “\(box.text ?? "")”, \(OldKeyboard.shared.isShown ? "shown" : "hidden")")
+            }
+        }
+    }
+    let wrote = DispatchQueue.main.sync { MainActor.assumeIsolated { (OldKeyboard.shared.input as? UITextField)?.text } }
+    guard wrote?.lowercased() == "ipod 1 g" else { throw Problem("the keyboard wrote \(wrote ?? "nothing")") }
+    show("searched") { _ = OldKeyboard.shared.view?.press(named: "Search") }
+    let found = DispatchQueue.main.sync { MainActor.assumeIsolated { app().page?.url?.query } }
+    guard found?.lowercased().contains("ipod") == true, !DispatchQueue.main.sync(execute: { MainActor.assumeIsolated { OldKeyboard.shared.isShown } })
+    else { throw Problem("the blue key doesn't search: \(found ?? "-")") }
     show("create") { app().select(.create) }
     show("account", after: 4) { app().select(.you) }
     show("closed", after: 3) { app().close() }

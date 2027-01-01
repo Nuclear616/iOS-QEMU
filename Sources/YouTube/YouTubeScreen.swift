@@ -4,8 +4,26 @@ import WebKit
 /// The new YouTube app: a page, and bars in the colors of iOS 5 below it
 struct YouTubeScreen: View {
     private let app = YouTubeApp.shared
+    private let keyboard = OldKeyboard.shared
 
     var body: some View {
+        VStack(spacing: 0) {
+            content.overlay { if let video = app.commented { YouTubeCommentPage(video: video) } }
+            // The keyboard covers the bars, as it did then.
+            ZStack(alignment: .bottom) {
+                VStack(spacing: 0) {
+                    if let video = app.video { YouTubeVideoBar(video: video).id(video) }
+                    tabs
+                }
+                .accessibilityHidden(keyboard.isShown)
+                if keyboard.isShown { OldKeyboardPanel().aspectRatio(keyboard.shape, contentMode: .fit).frame(maxWidth: .infinity) }
+            }
+        }
+        .environment(\.colorScheme, .light)
+        .tint(Classic.color(0xC4302B))
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
             if let page = app.page { YouTubeTopBar(tab: app.tab, page: page).id(app.tab) }
             ZStack {
@@ -19,11 +37,7 @@ struct YouTubeScreen: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-            if let video = app.video { YouTubeVideoBar(video: video).id(video) }
-            tabs
         }
-        .environment(\.colorScheme, .light)
-        .tint(Classic.color(0xC4302B))
     }
 
     private func failure(_ text: String, again: @escaping () -> Void) -> some View {
@@ -87,8 +101,6 @@ private struct YouTubeVideoBar: View {
     private let account = YouTubeAccount.shared
     @State private var rating = YouTubeAccount.Rating.none
     @State private var lists: [YouTubeAccount.Item]?
-    @State private var writes = false
-    @State private var comment = ""
     @State private var message: String?
 
     var body: some View {
@@ -96,7 +108,7 @@ private struct YouTubeVideoBar: View {
             button("Like", rating == .like ? "hand.thumbsup.fill" : "hand.thumbsup") { rate(.like) }
             button("Dislike", rating == .dislike ? "hand.thumbsdown.fill" : "hand.thumbsdown") { rate(.dislike) }
             button("Save", "text.badge.plus") { lists = try await account.playlists() }
-            button("Comment", "text.bubble") { writes = true }
+            button("Comment", "text.bubble") { YouTubeApp.shared.commented = video }
             button("Subscribe", "bell") { message = "You are subscribed to \(try await account.subscribe(toChannelOf: video))." }
             Button { share() } label: { label("Share", "square.and.arrow.up") }.buttonStyle(.plain)
         }
@@ -113,18 +125,6 @@ private struct YouTubeVideoBar: View {
             }
         } message: {
             if lists?.isEmpty == true { Text("You have no playlists yet.") }
-        }
-        .alert("Comment", isPresented: $writes) {
-            TextField("Everybody can read it", text: $comment)
-            Button("Cancel", role: .cancel) {}
-            Button("Post") {
-                let text = comment.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { return }
-                run {
-                    try await account.comment(text, on: video)
-                    (comment, message) = ("", "Your comment is on YouTube.")
-                }
-            }
         }
         .alert(message ?? "", isPresented: Binding { message != nil } set: { if !$0 { message = nil } }) { Button("OK") {} }
     }
@@ -168,6 +168,63 @@ private struct YouTubeVideoBar: View {
     private func share() {
         guard let url = URL(string: "https://youtu.be/" + video) else { return }
         YouTubePage.present(UIActivityViewController(activityItems: [url], applicationActivities: nil))
+    }
+}
+
+/// A page to write a comment on, as the old app had it
+private struct YouTubeCommentPage: View {
+    let video: String
+    @State private var text = ""
+    @State private var problem: String?
+    @State private var isBusy = false
+    @FocusState private var isWriting: Bool
+
+    private var words: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        let look = Classic.look
+        VStack(spacing: 0) {
+            HStack {
+                button("Cancel", look.back) { close() }
+                Spacer()
+                button("Post", look.main) { post() }.disabled(words.isEmpty || isBusy).opacity(words.isEmpty || isBusy ? 0.5 : 1)
+            }
+            .overlay {
+                Text("Comment").font(.custom("HelveticaNeue-Bold", fixedSize: 20)).foregroundStyle(look.isFlat ? Classic.text : .white)
+                    .shadow(color: .black.opacity(look.isFlat ? 0 : 0.5), radius: 0, y: -1).accessibilityAddTraits(.isHeader)
+            }
+            .padding(.horizontal, 6).frame(height: 44).background(Classic.gradient(look.bar))
+            TextField("Everybody can read it", text: $text, axis: .vertical).focused($isWriting)
+                .font(.custom("Helvetica", fixedSize: 17)).foregroundStyle(.black).padding(12)
+            if let problem { Text(problem).font(Classic.font(13)).foregroundStyle(.red).padding(.horizontal, 12) }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).background(.white)
+        .onAppear { isWriting = true }
+    }
+
+    private func button(_ title: String, _ colors: [Int], action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.custom("HelveticaNeue-Bold", fixedSize: 12)).foregroundStyle(Classic.look.isFlat ? Classic.detail : .white)
+                .shadow(color: .black.opacity(Classic.look.isFlat ? 0 : 0.5), radius: 0, y: -1).padding(.horizontal, 10)
+        }
+        .buttonStyle(BarButtonStyle(shape: RoundedRectangle(cornerRadius: 5), colors: colors))
+    }
+
+    private func close() {
+        OldKeyboard.shared.close()
+        YouTubeApp.shared.commented = nil
+    }
+
+    private func post() {
+        isBusy = true
+        Task {
+            do {
+                try await YouTubeAccount.shared.comment(words, on: video)
+                close()
+            } catch { problem = error.localizedDescription }
+            isBusy = false
+        }
     }
 }
 

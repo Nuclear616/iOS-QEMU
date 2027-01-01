@@ -108,6 +108,7 @@ struct YouTubeTopBar: View {
     let tab: YouTubeApp.Tab
     let page: YouTubePage
     @State private var words = ""
+    @FocusState private var isWriting: Bool
 
     var body: some View {
         let look = Classic.look
@@ -123,7 +124,16 @@ struct YouTubeTopBar: View {
                 }
                 .buttonStyle(BarButtonStyle(shape: BackArrow(), colors: look.back)).accessibilityLabel("Back")
             }
-            if tab == .search { field } else {
+            if tab == .search {
+                field
+                if isWriting {
+                    Button { OldKeyboard.shared.close() } label: {
+                        Text("Cancel").font(.custom("HelveticaNeue-Bold", fixedSize: 12)).foregroundStyle(look.isFlat ? Classic.detail : .white)
+                            .shadow(color: .black.opacity(look.isFlat ? 0 : 0.5), radius: 0, y: -1).padding(.horizontal, 9)
+                    }
+                    .buttonStyle(BarButtonStyle(shape: RoundedRectangle(cornerRadius: 5), colors: look.back))
+                }
+            } else {
                 title.font(.custom(look.isFlat ? "HelveticaNeue-Medium" : "HelveticaNeue-Bold", fixedSize: look.isFlat ? 17 : 20))
                     .foregroundStyle(look.isFlat ? Classic.text : .white)
                     .shadow(color: .black.opacity(look.isFlat || tab == .home ? 0 : 0.5), radius: 0, y: -1)
@@ -148,7 +158,7 @@ struct YouTubeTopBar: View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(white: 0.5))
             TextField("Search", text: $words).font(.custom("HelveticaNeue", fixedSize: 15)).foregroundStyle(.black)
-                .autocorrectionDisabled().submitLabel(.search).onSubmit { page.search(words) }
+                .autocorrectionDisabled().submitLabel(.search).focused($isWriting).onSubmit { page.search(words) }
             if !words.isEmpty {
                 Button { words = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color(white: 0.6)) }
                     .buttonStyle(.plain).accessibilityLabel("Clear")

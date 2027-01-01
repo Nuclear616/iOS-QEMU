@@ -34,6 +34,8 @@ final class YouTubeApp {
     var page: YouTubePage? { pages[tab] }
     /// The video that is open
     var video: String? { page?.video }
+    /// The video that a comment is being written for
+    var commented: String?
 
     // MARK: On the screen of the device
 
@@ -52,6 +54,8 @@ final class YouTubeApp {
     func close() {
         guard let cover, let screen = cover.superview as? GuestScreenView else { return }
         closed = Date()
+        commented = nil
+        OldKeyboard.shared.close()
         for page in pages.values { page.setPlaying(false) }
         screen.cover = nil
     }
@@ -68,6 +72,8 @@ final class YouTubeApp {
     func select(_ new: Tab) {
         if new == tab, let page { return page.isPlaying ? page.restart() : page.setPlaying(true) }
         page?.setPlaying(false)
+        OldKeyboard.shared.close()
+        commented = nil
         tab = new
         if let url = new.page, pages[new] == nil { pages[new] = YouTubePage(url) }
         page?.setPlaying(true)
@@ -219,13 +225,28 @@ final class YouTubeCover: UIView {
         host.safeAreaRegions = []
         host.view.backgroundColor = .black
         addSubview(host.view)
+        for name in [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(fieldBegan), name: name, object: nil)
+        }
+        for name in [UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(fieldEnded), name: name, object: nil)
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// What is typed here comes from a keyboard inside of this screen.
+    @objc private func fieldBegan(_ note: Notification) {
+        guard let field = note.object as? UIView & UITextInput, field.isDescendant(of: self) else { return }
+        OldKeyboard.shared.begin(field)
+    }
+
+    @objc private func fieldEnded(_ note: Notification) { OldKeyboard.shared.end() }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        OldKeyboard.shared.shape = bounds.height < bounds.width * 1.4 ? 768 / 264 : 320 / 216
         host.view.frame = place
     }
 
