@@ -60,6 +60,8 @@ jobs:
           #include <objc/runtime.h>
           void MSHookMessageEx(Class type, SEL selector, IMP replacement, IMP *original);
           END
+          # The one of today looks the place up in a library when it runs.
+          echo '#define ROOT_PATH(path) THEOS_PACKAGE_INSTALL_PREFIX path' > include/rootless.h
           cat > substrate.tbd <<'END'
           --- !tapi-tbd
           tbd-version: 4
