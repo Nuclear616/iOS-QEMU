@@ -31,24 +31,31 @@ Boolean CFEqual(CFTypeRef a, CFTypeRef b);
 void CFRelease(CFTypeRef object);
 UInt64 mach_absolute_time(void);
 int mach_timebase_info(UInt32 *info);
+int sysctlbyname(const char *name, void *value, UInt64 *size, const void *new_value, UInt64 new_size);
 int memcmp(const void *a, const void *b, UInt64 size);
 void *memcpy(void *to, const void *from, UInt64 size);
 void *memset(void *to, int value, UInt64 size);
 
 enum { RATE = 44100, PERIOD = 16384, CHUNK = 1024 };
 enum { NOT_KNOWN = 'who?', BAD_SIZE = '!siz', BAD_OBJECT = '!obj', NOT_ALLOWED = 'nope' };
-enum { PLUG_IN = 1, CODEC, CODEC_OUT, CODEC_IN, SPEAKER, SPEAKER_OUT, OBJECTS };
+enum { PLUG_IN = 1, CODEC, CODEC_OUT, CODEC_IN, SPEAKER, SPEAKER_OUT, SPEAKER_TAP, MICROPHONE, TAP_SWITCH, OBJECTS };
 #define GLOBAL 'glob'
 #define INPUT 'inpt'
 #define OUTPUT 'outp'
 
 static struct { int running; UInt64 start; } devices[OBJECTS];
 static Float64 ticks_per_frame;
+/* Whether iOS expects the parts of an iPhone SE: a stream that tells what the speaker plays, and a choice of microphones */
+static Boolean is_newer, tap_is_shown;
 
 static inline Boolean is_device(ID object) { return object == CODEC || object == SPEAKER; }
-static inline Boolean is_stream(ID object) { return object == CODEC_OUT || object == CODEC_IN || object == SPEAKER_OUT; }
-static inline Boolean is_input(ID object) { return object == CODEC_IN; }
-static inline ID device_of(ID stream) { return stream == SPEAKER_OUT ? SPEAKER : CODEC; }
+static inline Boolean is_stream(ID object)
+{
+    return object == CODEC_OUT || object == CODEC_IN || object == SPEAKER_OUT || (object == SPEAKER_TAP && is_newer);
+}
+static inline Boolean is_control(ID object) { return is_newer && (object == MICROPHONE || object == TAP_SWITCH); }
+static inline Boolean is_input(ID object) { return object == CODEC_IN || object == SPEAKER_TAP; }
+static inline ID device_of(ID object) { return object == SPEAKER_OUT || object == SPEAKER_TAP ? SPEAKER : CODEC; }
 
 /* MARK: The machine */
 
@@ -157,10 +164,10 @@ static OSStatus plug_in_property(const Address *address, UInt32 qualifier_size, 
 
 static OSStatus device_property(ID device, const Address *address, UInt32 room, UInt32 *size, void *data)
 {
-    static const ID codec_streams[] = { CODEC_OUT, CODEC_IN }, speaker_streams[] = { SPEAKER_OUT };
-    const ID *streams = device == CODEC ? codec_streams : speaker_streams;
+    static const ID codec_objects[] = { CODEC_OUT, CODEC_IN, MICROPHONE }, speaker_objects[] = { SPEAKER_OUT, SPEAKER_TAP, TAP_SWITCH };
+    const ID *objects = device == CODEC ? codec_objects : speaker_objects, *streams = objects;
     const char *name = device == CODEC ? "Codec" : "Speaker";
-    UInt32 count = device == CODEC ? 2 : 1;
+    UInt32 count = device == CODEC || is_newer ? 2 : 1, controls = is_newer ? 1 : 0;
     if (address->scope == INPUT) {
         streams++;
         count--;
@@ -177,9 +184,9 @@ static OSStatus device_property(ID device, const Address *address, UInt32 room, 
     case 'muid': return put_text(name, room, size, data);
     case 'tran': return put_number('bltn', room, size, data);
     case 'akin': return put_list(&device, 1, room, size, data);
-    case 'ownd':
+    case 'ownd': return put_list(streams, count + (address->scope == OUTPUT ? 0 : controls), room, size, data);
     case 'stm#': return put_list(streams, count, room, size, data);
-    case 'ctrl': return put_list(streams, 0, room, size, data);
+    case 'ctrl': return put_list(objects + 2, controls, room, size, data);
     case 'clkd': return put_number(1, room, size, data);
     case 'livn': return put_number(1, room, size, data);
     case 'goin': return put_number(devices[device].running > 0, room, size, data);
@@ -218,7 +225,8 @@ static OSStatus stream_property(ID stream, const Address *address, UInt32 room, 
     case 'ownd': return put_list(&stream, 0, room, size, data);
     case 'sact': return put_number(1, room, size, data);
     case 'sdir': return put_number(is_input(stream), room, size, data);
-    case 'term': return put_number(is_input(stream) ? 'micr' : stream == SPEAKER_OUT ? 'spkr' : 'hdph', room, size, data);
+    case 'taps': return stream == SPEAKER_TAP ? put_number(1, room, size, data) : NOT_KNOWN;
+    case 'term': return put_number(stream == CODEC_IN ? 'micr' : stream != CODEC_OUT ? 'spkr' : 'hdph', room, size, data);
     case 'schn': return put_number(1, room, size, data);
     case 'ltnc': return put_number(0, room, size, data);
     case 'sfmt':
@@ -235,12 +243,36 @@ static OSStatus stream_property(ID stream, const Address *address, UInt32 room, 
     return NOT_KNOWN;
 }
 
+/* The choice of microphones has one. The switch shows the speaker's second stream to who asks for it: iOS does that by itself. */
+static OSStatus control_property(ID control, const Address *address, UInt32 room, UInt32 *size, void *data)
+{
+    Boolean is_choice = control == MICROPHONE;
+    switch (address->selector) {
+    case 'bcls': return put_number(is_choice ? 'slct' : 'togl', room, size, data);
+    case 'clas': return put_number(is_choice ? 'dsrc' : 'evis', room, size, data);
+    case 'stdv': return put_number(is_choice ? CODEC : SPEAKER, room, size, data);
+    case 'ownd': return put_list(0, 0, room, size, data);
+    case 'cscp': return put_number(INPUT, room, size, data);
+    case 'celm': return put_number(0, room, size, data);
+    case 'bcvl': return is_choice ? NOT_KNOWN : put_number(tap_is_shown, room, size, data);
+    }
+    if (is_choice) {
+        switch (address->selector) {
+        case 'scci':
+        case 'scai': return put_number('imic', room, size, data);
+        case 'scin': return put_text("Microphone", room, size, data);
+        }
+    }
+    return NOT_KNOWN;
+}
+
 static OSStatus property(ID object, const Address *address, UInt32 qualifier_size, const void *qualifier, UInt32 room, UInt32 *size,
                          void *data)
 {
     return object == PLUG_IN ? plug_in_property(address, qualifier_size, qualifier, room, size, data)
         : is_device(object) ? device_property(object, address, room, size, data)
-        : is_stream(object) ? stream_property(object, address, room, size, data) : BAD_OBJECT;
+        : is_stream(object) ? stream_property(object, address, room, size, data)
+        : is_control(object) ? control_property(object, address, room, size, data) : BAD_OBJECT;
 }
 
 static Boolean has_property(void *driver, ID object, pid_t client, const Address *address)
@@ -252,7 +284,7 @@ static Boolean has_property(void *driver, ID object, pid_t client, const Address
 /* There is one rate and one format, which may be set again. */
 static Boolean settable(ID object, UInt32 selector)
 {
-    return is_device(object) ? selector == 'nsrt' : is_stream(object) && (selector == 'sact' || selector == 'sfmt' || selector == 'pft ');
+    return is_device(object) ? selector == 'nsrt' : object == MICROPHONE ? selector == 'scci' : object == TAP_SWITCH ? selector == 'bcvl' : is_stream(object) && (selector == 'sact' || selector == 'sfmt' || selector == 'pft ');
 }
 
 static OSStatus is_settable(void *driver, ID object, pid_t client, const Address *address, Boolean *answer)
@@ -290,6 +322,13 @@ static OSStatus set_property(void *driver, ID object, pid_t client, const Addres
     }
     if (address->selector == 'nsrt') {
         return *(const Float64 *)data == RATE ? 0 : NOT_ALLOWED;
+    }
+    if (address->selector == 'scci') {
+        return *(const UInt32 *)data == 'imic' ? 0 : NOT_ALLOWED;
+    }
+    if (address->selector == 'bcvl') {
+        tap_is_shown = *(const UInt32 *)data != 0;
+        return 0;
     }
     if (address->selector != 'sact') {
         const Format *other = data;
@@ -336,7 +375,7 @@ static OSStatus time_stamp(void *driver, ID device, UInt32 client, Float64 *samp
 
 static OSStatus will_do(void *driver, ID device, UInt32 client, UInt32 operation, Boolean *will, Boolean *in_place)
 {
-    *will = operation == 'rite' || (operation == 'read' && device == CODEC);
+    *will = operation == 'rite' || (operation == 'read' && (device == CODEC || is_newer));
     *in_place = 1;
     return 0;
 }
@@ -402,5 +441,8 @@ __attribute__((visibility("default"))) void *make_sound_driver(const void *alloc
 {
     CFTypeRef own = CFUUIDGetConstantUUIDWithBytes(kCFAllocatorDefault, 0x44, 0x3a, 0xba, 0xb8, 0xe7, 0xb3, 0x49, 0x1a, 0xb9, 0x85,
                                                    0xbe, 0xb9, 0x18, 0x70, 0x30, 0xdb);
+    char model[16] = { 0 };
+    UInt64 size = sizeof(model);
+    is_newer = sysctlbyname("hw.machine", model, &size, 0, 0) == 0 && !memcmp(model, "iPhone8,4", 10);
     return CFEqual(type, own) ? &driver : 0;
 }
