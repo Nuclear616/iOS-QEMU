@@ -46,8 +46,6 @@ struct StartFiles {
             let folder = "/private/var/db/com.apple.xpc.launchd"
             addFolder(folder)
             add(folder + "/disabled.plist", Services.disabled(system: system, widgets: fullLook), owner: 0)
-        }
-        if system >= 16 {
             // These count more than the device's own settings, and leave its file as it is.
             addFolder("/private/var/Managed Preferences")
             addFolder("/private/var/Managed Preferences/mobile")
