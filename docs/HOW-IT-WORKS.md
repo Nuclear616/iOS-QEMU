@@ -101,11 +101,15 @@ Its sound goes through an own driver in iOS's `mediaserverd` (`engine/ios64/soun
 
 **iOS 14.8** is for the same phone (`0226-programs-of-ios14.patch`, `engine/ios64/ios14`). Its list of services is an ordinary file, so the set-up changes it as for iOS 16. Two folders are there for what `mount` wants to have in `/private/preboot` and `/private/var/hardware`, and the device tree has the name of the chip, which CoreVideo compares. Apple's service for Bluetooth stays on, as `mediaserverd` and others ask for it without a pause when it is missing.
 
+**iOS 15.8.8**, for the same phone as well, is the newest version of Apple for it (`0227-programs-of-ios15.patch`, `engine/ios64/ios15`). It is between 14 and 16: it starts like iOS 14, while its libraries are in a shared cache of many files and its services mostly those of iOS 16. CoreAnimation still draws with OpenGL ES when there is no Metal, so less changes in it than in iOS 16. Its first start takes several minutes, as it makes the folders of all apps.
+
 All 64-bit devices have a disk of 64 GB, in a file with holes, so that only what is stored takes space. Devices from earlier versions of the app had 8 to 32 GB. `engine/ios64/disk/grow.c` makes their volume larger before the next start, without touching a file. When the device restarts itself, the emulator ends and says so (`0020-ios-app-tell-when-the-device-wants-to-start-again.patch`), and the app starts it again.
 
 The App Store has no content. This was tried on iOS 12, in a closed network that plays back Apple's own answers: the app opens and shows its tabs, as Apple still has the store's program for iOS 12, but each tab says "Cannot Connect to App Store". What they show needs a guest's token. The device asks for it without a signature, and Apple's server answers such a request with 401, `verificationFailure`. The signature would have to come from FairPlay. Its service, `fairplayd.H2`, is among those that the set-up turns off: it ends right after its start, again and again, and while it does, the store only shows that it is loading. FairPlay is Apple's copy protection, so this project does not take it apart, imitate it, or get a token in another way.
 
-## The iPhone 8 with iOS 16.7.16
+## The iPhone SE with iOS 16.6
+
+Apple has no iOS 16 for the first iPhone SE. As [iphonese-ios16](https://github.com/pwnerblu/iphonese-ios16) shows, that of the iPhone 8 fits with a few changes. The app gets the iPhone 8's firmware of 16.6, and with its own kernel it needs no more than the wallpapers and the memory limits for the small phone (`fitScreen`). The small screen is less to draw. Versions before 0.28 had an iPhone 8 with iOS 16.7.16. Who has that one keeps it.
 
 It works like iOS 11, on the same kernel and machine (`prepare16` in `Sources/VirtualPhone.swift`). What is different:
 
@@ -123,7 +127,7 @@ The folder button next to a device, and the one above the screen of a running iP
 
 The devices up to the iPhone 4 and the iPad have to be shut down for that, as the app then changes their disk itself (`Sources/DiskAccess.swift`, and the converter's own code for the file system). The iPhone 4S and 5 encrypt their data, so they have to run, and a small program in them does the work (`Sources/GuestAgent.swift`, `engine/lighttouch/guest`), so an iPhone 5 that was set up before version 0.16 has to be set up again.
 
-The iPhone 5s, SE and 8 have to be shut down as well, and only their files can be changed, as their apps need more than a copy (`Sources/DiskAccess.swift`).
+The 64-bit iPhones have to be shut down as well, and only their files can be changed, as their apps need more than a copy (`Sources/DiskAccess.swift`).
 
 **Share the Log** on the same page hands on what a device wrote since its last start (`console.log` in its folder). On 64-bit devices that includes which app closed, and where.
 
