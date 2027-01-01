@@ -27,6 +27,9 @@ CHANGES = [
     # accountsd asks lockdownd whether iTunes syncs over a cable, which never answers here: Notes and others wait for it.
     # Now it's as if there was no lockdownd, which means that nothing syncs.
     (0x1E91FD524, struct.pack("<I", 0xD2800000).hex()),  # mov x0, #0
+    # PlugInKit ends an app extension whose sandbox has no container. There is no sandbox here. iOS starts the extensions
+    # for Spotlight of a dozen apps again and again then.
+    (0x1AAF21CB0, struct.pack("<I", 0x14000000 | (0xD60 - 0xCB0) // 4).hex()),  # b, in place of cbz w0
 ]
 
 
