@@ -784,11 +784,16 @@ enum Services {
         """.split(separator: " ").map { "com.apple." + $0 })
 
     /// They make iOS 15 and 16 busy for longer after each start, for iCloud, TV providers, organizations that manage phones, and
-    /// computers that sync. Not sleepd: the service for alarms asks for it again and again, without a pause.
+    /// computers that sync. Not sleepd: the service for alarms asks for it again and again, without a pause. The second half
+    /// looks for work to do once the device is there: dasd starts other programs for it, Calendar and Mail among them, and the
+    /// others learn people's habits, or sign in to iMessage and iCloud. Without them, a start takes a quarter less work. Not
+    /// contextstored, coreduetd and biomed: the Home screen waits for them.
     private static let busyAtStart16 = Set("""
         Maps.mapspushd Safari.passwordbreachd SafariBookmarksSyncAgent WebBookmarks.webbookmarksd accessibility.axassetsd atc \
         avatarsd bookassetd cloudd dmd familycircled ind maps.destinationd networkserviceproxy privacyaccountingd \
-        remotemanagementd syncdefaultsd videosubscriptionsd watchlistd
+        remotemanagementd syncdefaultsd videosubscriptionsd watchlistd \
+        PowerUIAgent amsaccountsd cdpd ckdiscretionaryd dasd followupd identityservicesd imagent itunescloudd linkd matd navd \
+        peopled ptpd symptomsd symptomsd.helper tzlinkd
         """.split(separator: " ").map { "com.apple." + $0 })
 
     /// The setup assistant asks these whether its pages for updates, Screen Time, Siri, Apple Pay and Find My are needed. It
