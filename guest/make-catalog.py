@@ -16,10 +16,10 @@ MORE = pathlib.Path(__file__).with_name("more-firmware.json")
 
 # What the first iPhone needs from iPhone OS 2.0 on, which Light Touch cannot start on it: the options that Light Touch
 # has for the same versions on the iPod touch, and its 4 GB as one disk.
-IPHONE_OPTIONS = {"appsync": True, "gles_shim": False, "guest_tools": False, "web_proxy": True}
+IPHONE_OPTIONS = {"appsync": False, "gles_shim": False, "guest_tools": False, "web_proxy": True}
 IPHONE_MIB = 3584
 
-OPTIONS = {"guest_tools": False, "gles_shim": False, "ca_ogl": False, "appsync": True}
+OPTIONS = {"guest_tools": False, "gles_shim": False, "ca_ogl": False, "appsync": False}
 
 
 def add_more(catalog):
@@ -43,9 +43,6 @@ def main(catalog_path, output_path):
             # The other way to start an iPad needs a program that patches iBoot, which cannot run on an iPhone.
             entry["recipe"]["boot"] = "kboot"
         options = entry["recipe"].setdefault("options", {})
-        # The iPhone 4S takes the same AppSync as the iPhone 4, but Light Touch's catalog carries no option for it.
-        if entry["board"] == "n94ap":
-            options.setdefault("appsync", False)
         for name, value in OPTIONS.items():
             # A recipe refuses options that it does not know. It knows this one even where the catalog has none.
             if name in options or name == "guest_tools":
