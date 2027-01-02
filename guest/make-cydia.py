@@ -212,7 +212,9 @@ def clean(name):
 def fetch(directory, name, digest):
     path = os.path.join(directory, os.path.basename(name))
     if not os.path.exists(path):
-        with urllib.request.urlopen(name if "://" in name else SERVER + name, timeout=60) as response:
+        # A plain User-Agent: apt.procurs.us answers the default one of urllib with 403.
+        request = urllib.request.Request(name if "://" in name else SERVER + name, headers={"User-Agent": "curl/8"})
+        with urllib.request.urlopen(request, timeout=60) as response:
             data = response.read()
         with open(path, "wb") as file:
             file.write(data)
