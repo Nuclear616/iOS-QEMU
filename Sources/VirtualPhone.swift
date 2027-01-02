@@ -615,9 +615,10 @@ struct VirtualPhone {
             """
     }
 
-    /// For a system that is older than the kernel
+    /// For a system that is older than the kernel. backboardd of iOS 11 ends when there is a sensor of the light around the phone,
+    /// and only that of iOS 16 waits for one.
     private var oldUserland: String {
-        "old_userland=\(system) ipc_control_port_options=0 reply_port_semantics=0 task_exc_guard_default=0 -disable_aslr"
+        "old_userland=\(system) ipc_control_port_options=0 reply_port_semantics=0 task_exc_guard_default=0 sweetals=0 -disable_aslr"
     }
 
     /// A path for an option of the engine, where a comma starts the next option
