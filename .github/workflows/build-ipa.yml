@@ -221,9 +221,9 @@ jobs:
           python guest/make-archive.py guest/services build/guest/services-2.tar
           python guest/make-cydia.py build/cydia-packages build/guest/cydia-3.tar build/guest/cydia-repair-1.tar
           python guest/make-cydia.py --version-1 build/cydia-packages build/guest/cydia-1.tar.gz
-          python guest/make-cydia.py --64-bit build/cydia-packages build/ios64-tools build/tweaks build/guest/cydia-64.tar.gz
+          python guest/make-cydia.py --64-bit build/cydia-packages build/ios64-tools build/tweaks build/appsync build/guest/cydia-64.tar.gz
           for system in 12 13 14 15 16; do
-            python guest/make-sileo.py $system build/sileo-packages/$system build/tweaks build/guest/sileo-$system.tar.gz $([ $system -ge 15 ] && echo build/appsync)
+            python guest/make-sileo.py $system build/sileo-packages/$system build/tweaks build/guest/sileo-$system.tar.gz build/appsync
           done
           cp build/ios64-kernel/ios64-kernel build/guest/
           cp engine/ios64/ios11/tree.bin build/guest/ios11-tree.bin # for iOS 12 too

@@ -149,7 +149,7 @@ struct VirtualPhone {
             if system >= 16 {
                 try prepare16(disk, more: more, build: entry.build, changes: changes, hasSileo: parts.cydia != nil)
             } else {
-                try prepareOld(disk, build: entry.build, changes: changes, hasSileo: system >= 12 && parts.cydia != nil,
+                try prepareOld(disk, build: entry.build, changes: changes, hasSileo: parts.cydia != nil,
                                assistant: showsSetupAssistant)
             }
             if let cydia = parts.cydia {
@@ -877,6 +877,47 @@ enum Services {
 
     static func withoutUnusable(_ library: Data, system: Int, hasSileo: Bool, assistant: Bool) throws -> Data {
         let unusable = unusable.subtracting(system < 12 ? [] : neededFrom12).subtracting(assistant ? neededByAssistant : [])
+        return try changed(library) { list, services in
+            for (path, service) in list.members(of: services) {
+                guard let label = list.value("Label", of: service).flatMap(list.string) else { continue }
+                if unusable.contains(label) {
+                    list.remove(path, from: services)
+                } else if ["com.apple.SpringBoard", "com.apple.backboardd"].contains(label) {
+                    // CoreImage gets no shaders of its own from the emulated graphics.
+                    let environment = list.value("EnvironmentVariables", of: service) ?? list.addDictionary()
+                    for name in ["CI_USE_SW", "CI_ENABLE_CL_CPU"] { list.set(name, of: environment, to: list.add("1")) }
+                    list.set("EnvironmentVariables", of: service, to: environment)
+                }
+            }
+            if hasSileo { addStartOfSileo(to: &list, services) }
+            return true
+        } ?? library
+    }
+
+    /// The list of a device that is set up, with the script for each start, or nil if it has that
+    static func withStartOfSileo(_ library: Data) throws -> Data? {
+        try changed(library) { list, services in
+            guard list.value(StartOfSileo.path, of: services) == nil else { return false }
+            addStartOfSileo(to: &list, services)
+            return true
+        }
+    }
+
+    private static func addStartOfSileo(to list: inout PropertyListEditor, _ services: Int) {
+        let service = list.addDictionary()
+        for (name, value) in StartOfSileo.service(jailbreak: "") {
+            let object = switch value {
+            case let text as String: list.add(text)
+            case let texts as [String]: list.add(texts)
+            default: list.add(true)
+            }
+            list.set(name, of: service, to: object)
+        }
+        list.set(StartOfSileo.path, of: services, to: service)
+    }
+
+    /// The library with the list of services (up to iOS 12) after a change to it, or nil if there was none
+    private static func changed(_ library: Data, _ change: (inout PropertyListEditor, Int) -> Bool) throws -> Data? {
         var library = library
         var offset = 0, size = 0
         guard library.withUnsafeBytes({ i64_section($0.baseAddress, $0.count, "__xpcd_cache", &offset, &size) }),
@@ -884,29 +925,7 @@ enum Services {
               let services = list.value("LaunchDaemons", of: list.top) else {
             throw Failure("The list of iOS's services can't be read.")
         }
-        for (path, service) in list.members(of: services) {
-            guard let label = list.value("Label", of: service).flatMap(list.string) else { continue }
-            if unusable.contains(label) {
-                list.remove(path, from: services)
-            } else if ["com.apple.SpringBoard", "com.apple.backboardd"].contains(label) {
-                // CoreImage gets no shaders of its own from the emulated graphics.
-                let environment = list.value("EnvironmentVariables", of: service) ?? list.addDictionary()
-                for name in ["CI_USE_SW", "CI_ENABLE_CL_CPU"] { list.set(name, of: environment, to: list.add("1")) }
-                list.set("EnvironmentVariables", of: service, to: environment)
-            }
-        }
-        if hasSileo {
-            let service = list.addDictionary()
-            for (name, value) in StartOfSileo.service(jailbreak: "") {
-                let object = switch value {
-                case let text as String: list.add(text)
-                case let texts as [String]: list.add(texts)
-                default: list.add(true)
-                }
-                list.set(name, of: service, to: object)
-            }
-            list.set(StartOfSileo.path, of: services, to: service)
-        }
+        guard change(&list, services) else { return nil }
         guard let changed = list.data(filling: size) else { throw Failure("The list of iOS's services has become too long.") }
         library.replaceSubrange(offset..<offset + size, with: changed)
         guard library.withUnsafeMutableBytes({ i64_sign($0.baseAddress, $0.count) }) else {

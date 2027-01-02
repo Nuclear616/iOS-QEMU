@@ -5,3 +5,6 @@ debs/apt7-key_0.7.25.3-3_iphoneos-arm.deb 5f96dcc9778aea3d5f0a02a035f14426d257c2
 debs/cydia-lproj_1.1.12_iphoneos-arm.deb be77311b214122e5ff7dabd001c96b8cd8a4e479362f3163a557d8dd9b520f31
 debs/cydia_1.1.30_iphoneos-arm.deb f80a5228b2bacbd8e2640d96dc1b15a5cf0db681d2ed976cf53f1f5c64a9b184
 debs/org.thebigboss.repo.icons_1.0.deb 30076cf7179cc1a25a8c33242b4ca6b8b70edf172d16b1368c232b16e4f93e9f
+# For apps that AppSync Unified can only install once they are signed again (see SCRIPT in make-sileo.py)
+https://apt.procurs.us/pool/main/iphoneos-arm64/1500/zip_3.0-11_iphoneos-arm.deb 36735d835693b84d41eb3f63fc0cb82e9f748eca8cbe7213705c029fe5879a33
+https://apt.procurs.us/pool/main/iphoneos-arm64/1500/unzip/unzip_6.0-27_iphoneos-arm.deb d4ec45277eaa659b347e880723d7c02db44973a58359c6250dd8207ac9f2cc6a

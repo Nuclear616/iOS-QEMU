@@ -3,7 +3,7 @@
 
 Usage: make-cydia.py <directory> <output.tar> <repair.tar>
        make-cydia.py --version-1 <directory> <output.tar.gz>
-       make-cydia.py --64-bit <directory> <tools directory> <tweaks directory> <output.tar.gz>
+       make-cydia.py --64-bit <directory> <tools directory> <tweaks directory> <AppSync directory> <output.tar.gz>
        make-cydia.py --pin <directory> <package>...   (print a list of packages)
 
 Downloads the packages in cydia-packages.txt to the directory, unless they already are
@@ -24,11 +24,12 @@ With --version-1, it packs the last Cydia for iPhone OS 1, from cydia-1-packages
 emulator of Light Touch gets that one while a device is set up. It is not changed.
 
 With --64-bit, it packs the last Cydia for 64-bit iOS, from cydia-64-packages.txt, with the packages of base tools
-in the tools directory, which have 64-bit code. Neither is changed. What loads tweaks is from the last directory, see
-.github/workflows/build-tweaks.yml.
+in the tools directory, which have 64-bit code. Neither is changed. What loads tweaks is from the next directory, see
+.github/workflows/build-tweaks.yml, and AppSync Unified from the last one, see .github/workflows/build-appsync.yml.
 """
 import gzip
 import hashlib
+import importlib.util
 import io
 import lzma
 import os
@@ -211,7 +212,7 @@ def clean(name):
 def fetch(directory, name, digest):
     path = os.path.join(directory, os.path.basename(name))
     if not os.path.exists(path):
-        with urllib.request.urlopen(SERVER + name, timeout=60) as response:
+        with urllib.request.urlopen(name if "://" in name else SERVER + name, timeout=60) as response:
             data = response.read()
         with open(path, "wb") as file:
             file.write(data)
@@ -442,9 +443,17 @@ Author: Dhinak G <dhinak@dhinak.net>""", {
 }))
 
 
-def add_tweaks(output, tweaks):
-    """Adds these packages, and returns what dpkg knows about them."""
-    for control, contents in TWEAKS_64:
+def add_tweaks(output, tweaks, appsync):
+    """Adds these packages and AppSync Unified, and returns what dpkg knows about them."""
+    spec = importlib.util.spec_from_file_location("make_sileo", os.path.join(FOLDER, "make-sileo.py"))
+    sileo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sileo)
+    packages = [*TWEAKS_64]
+    for control, contents in sileo.appsync_packages(appsync, ""):
+        packages.append((control.format(architecture="iphoneos-arm").replace("\n", "\nStatus: install ok installed\n", 1), contents))
+    # A service that VirtualPhone.swift adds runs it on each start. It installs the IPA files that the app has put on the device.
+    output.add_file("usr/libexec/ios-qemu-start", sileo.start_script(""), 0o755)
+    for control, contents in packages:
         names = {"/."}
         for place, source in contents.items():
             parts = place.split("/")
@@ -458,13 +467,13 @@ def add_tweaks(output, tweaks):
                 output.add_link(place, source[2:])
             else:
                 with open(os.path.join(tweaks, source), "rb") as file:
-                    output.add_file(place, file.read())
+                    output.add_file(place, file.read(), 0o755 if place.startswith("usr/bin/") else 0o644)
         package = control.split("\n", 1)[0].split()[1]
         output.add_file(f"{output.database}info/{package}.list", "".join(name + "\n" for name in sorted(names)).encode())
-    return [control for control, _ in TWEAKS_64]
+    return [control for control, _ in packages]
 
 
-def version_64(directory, tools, tweaks, output_path):
+def version_64(directory, tools, tweaks, appsync, output_path):
     output = Output(io.BytesIO(), folder="private/")
     output.database = DATABASE_64
     stand_ins = []
@@ -489,11 +498,12 @@ def version_64(directory, tools, tweaks, output_path):
     replaced = {"du": b'exec /usr/bin/du "$@"', "cfversion": b"echo " + dict(features)["cy+lib.corefoundation"].encode(),
                 "setnsfpn": b"exit 0"}
     folder = "usr/libexec/cydia/"
-    pack([*listed(directory, LIST_64), *tools_64(tools)], output, more_status=stand_ins + add_tweaks(output, tweaks),
+    pack([*listed(directory, LIST_64), *tools_64(tools)], output, more_status=stand_ins + add_tweaks(output, tweaks, appsync),
          without={folder + name for name in replaced}.union(TOO_NEW_64), kept=KEPT_64)
     for name, command in replaced.items():
         output.add_file(folder + name, b"#!/bin/bash\n" + command + b"\n", 0o755)
     output.add_link("bin/sh", "bash")
+    output.add_link("usr/bin/sh", "bash")
     output.add_link("User", "/var/mobile")
     # APT's helpers, see apt-methods.m. They are one program, which does what its name says.
     with open(os.path.join(tools, "apt-methods"), "rb") as file:
@@ -528,7 +538,7 @@ if __name__ == "__main__":
                 print("debs/" + name, hashlib.sha256(file.read()).hexdigest())
     elif len(sys.argv) == 4 and sys.argv[1] == "--version-1":
         version_1(*sys.argv[2:])
-    elif len(sys.argv) == 6 and sys.argv[1] == "--64-bit":
+    elif len(sys.argv) == 7 and sys.argv[1] == "--64-bit":
         version_64(*sys.argv[2:])
     elif len(sys.argv) == 4:
         main(*sys.argv[1:])

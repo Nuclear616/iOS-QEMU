@@ -2,7 +2,7 @@
 """Packs Sileo and the tools it needs, for iOS 12 to 16. The app puts them on the disk of a new device.
 
 Usage: make-sileo.py <version of iOS> <directory for downloads> <directory with what loads tweaks> <output.tar.gz>
-                     [directory with AppSync Unified]
+                     <directory with AppSync Unified>
 
 Both come from their projects and stay as they are: the base system of Procursus for that version, and Sileo. For iOS 15
 and 16, all their files are in /var/jb. For iOS 12 to 14, they are in the same places as those of the system. /etc/apt in there tells
@@ -52,6 +52,18 @@ SILEO = {
 }
 # For apps whose signature lacks their identifier, or that have none: ldid, what it needs, and two tools for archives
 SIGNING = {
+    12: (("ldid/ldid_2.1.5-procursus6", "6c7ec4a0d1dd6d09e0cb502496c3ba6d34abbd59e73993a9a5a65c66157a77ef"),
+         ("libplist/libplist3_2.2.0+git20220405.db93bae", "7b1b7676f2356fff165581e150b24b260803962d4c855bc7041a213c2bf6f6d1"),
+         ("zip_3.0-11", "36735d835693b84d41eb3f63fc0cb82e9f748eca8cbe7213705c029fe5879a33"),
+         ("unzip/unzip_6.0-27", "d4ec45277eaa659b347e880723d7c02db44973a58359c6250dd8207ac9f2cc6a")),
+    13: (("ldid/ldid_2.1.5-procursus6", "e17f78c7d6a32cb26a8f7f69665272e54502a6e3decc8d369055a6faf07f594a"),
+         ("libplist/libplist3_2.2.0+git20220405.db93bae", "cc4196cb93c65087835dd7154cd7dfcf17aec0fe7e4868045928a5a09e46ea34"),
+         ("zip_3.0-11", "6ad81265a6e2b16b0b3da24d65ffe7aaf35d1ebfb0be0656a9f85312e48862fc"),
+         ("unzip/unzip_6.0-27", "b6e43e26ebc1ff237a18d72c6d56edb72c716b355c26073d56ff2bafa4d54aeb")),
+    14: (("ldid/ldid_2.1.5-procursus7", "0ff838697e2916333a48676346aaa5563c95bac809db807ec416cb7393c7761f"),
+         ("libplist/libplist3_2.2.0+git20230130.4b50a5a", "6261ff956a1a5944760bc42f6039bce8b55dae2af5722c24a1447d09544f668f"),
+         ("zip_3.0-11", "6ad81265a6e2b16b0b3da24d65ffe7aaf35d1ebfb0be0656a9f85312e48862fc"),
+         ("unzip/unzip_6.0-28", "229525d6b43bea06664c0cca5833c6aa5983883db53c68788900d7a233ef6a98")),
     15: (("ldid/ldid_2.1.5-procursus7", "a0cced42e3b04c72cd1fb340a3d8197cafa6929f449a5c63e7a18920688833d6"),
          ("libplist/libplist3_2.2.0+git20230130.4b50a5a", "0cefd3bbb8b8fdd4df92f1ce09a137fa39d6496a22a3e252a5a9784ad3ff4f4f"),
          ("zip/zip_3.0-12", "a1ef9c4fab4b750d755ab2975518103e9fa0698d47efcfa945c4b75e206ed38e"),
@@ -68,6 +80,7 @@ OF_THE_SYSTEM = "private/etc/resolv.conf", "private/etc/localtime", "private/var
 # Packages that work on the kernel, for which each jailbreak brings its own plug-in, and those that need them. As there is
 # no plug-in here, APT would refuse to install anything.
 WITHOUT = "libkrw0", "libdimentio0", "snaputil", "shshd"
+# make-cydia.py has this script on iOS 11, too, whose tools are in the same places as those of iOS 12 to 14.
 SCRIPT = """#!{jb}/usr/bin/sh
 # Runs on each start of the device, as root.
 export PATH={path}
@@ -158,7 +171,34 @@ def members(data):
         offset += 60 + size + size % 2
 
 
-def main(system, directory, tweaks, output_path, appsync=None):
+def appsync_packages(appsync, kind):
+    """The control file and the contents, as for add_package, of AppSync Unified and appinst. kind: where the variant for a place is"""
+    def control(name):
+        with open(os.path.join(appsync, name)) as file:
+            lines = [line for line in file.read().strip().splitlines() if not line.startswith("Architecture:")]
+        lines.sort(key=lambda line: not line.startswith("Package:"))  # comes first here
+        return "\n".join(lines[:1] + ["Architecture: {architecture}"] + lines[1:])
+
+    def built(name):
+        return os.path.abspath(os.path.join(appsync, name))
+
+    return [(control("control.appsync"), {
+        **{f"{TWEAKS}AppSyncUnified-{name}.dylib": built(f"{kind}AppSyncUnified-{name}.dylib") for name in ("installd", "FrontBoard")},
+        **{f"{TWEAKS}AppSyncUnified-{name}.plist": built(f"AppSyncUnified-{name}.plist") for name in ("installd", "FrontBoard")},
+        "usr/share/doc/ai.akemi.appsyncunified/LICENSE": built("LICENSE.AppSync")}),
+            (control("control.appinst"), {
+        "usr/bin/appinst": built(kind + "appinst"),
+        "usr/share/doc/ai.akemi.appinst/LICENSE": built("LICENSE.AppSync"),
+        "usr/share/doc/ai.akemi.appinst/LICENSE.libzip": built("LICENSE.libzip")})]
+
+
+def start_script(jailbreak):
+    folders = [f"{part}/{name}" for part in ("/usr/local", "/usr", "") for name in ("sbin", "bin")]
+    path = ":".join([jailbreak + name for name in folders] + (folders[2:] if jailbreak else []))
+    return SCRIPT.format(jb=jailbreak, path=path).encode()
+
+
+def main(system, directory, tweaks, output_path, appsync):
     os.makedirs(directory, exist_ok=True)
     jailbreak = "/var/jb" if system >= 15 else ""
     root = "private/var/jb/" if jailbreak else ""
@@ -286,31 +326,14 @@ def main(system, directory, tweaks, output_path, appsync=None):
         "Library/PreferenceLoader/Preferences": None,
         "usr/share/doc/preferenceloader/LICENSE": "LICENSE.PreferenceLoader"})
 
-    if appsync:
-        for name, digest in SIGNING[system]:
-            add_deb(fetch(directory, f"{PROCURSUS}pool/main/iphoneos-arm64-rootless/{system * 100 + 300}/{name}_iphoneos-arm64.deb", digest))
-        def control(name):
-            with open(os.path.join(appsync, name)) as file:
-                lines = [line for line in file.read().strip().splitlines() if not line.startswith("Architecture:")]
-            lines.sort(key=lambda line: not line.startswith("Package:"))  # comes first here
-            return "\n".join(lines[:1] + ["Architecture: {architecture}"] + lines[1:])
+    for name, digest in SIGNING[system]:
+        place, ending = ("-rootless", "iphoneos-arm64") if root else ("", "iphoneos-arm")
+        add_deb(fetch(directory, f"{PROCURSUS}pool/main/iphoneos-arm64{place}/{system * 100 + 300}/{name}_{ending}.deb", digest))
+    for control, contents in appsync_packages(appsync, kind):
+        add_package(control, contents)
+    files[root + "usr/bin/appinst"][0].mode = 0o755
 
-        def built(name):
-            return os.path.abspath(os.path.join(appsync, name))
-
-        add_package(control("control.appsync"), {
-            **{f"{TWEAKS}AppSyncUnified-{name}.dylib": built(f"{kind}AppSyncUnified-{name}.dylib") for name in ("installd", "FrontBoard")},
-            **{f"{TWEAKS}AppSyncUnified-{name}.plist": built(f"AppSyncUnified-{name}.plist") for name in ("installd", "FrontBoard")},
-            "usr/share/doc/ai.akemi.appsyncunified/LICENSE": built("LICENSE.AppSync")})
-        add_package(control("control.appinst"), {
-            "usr/bin/appinst": built(kind + "appinst"),
-            "usr/share/doc/ai.akemi.appinst/LICENSE": built("LICENSE.AppSync"),
-            "usr/share/doc/ai.akemi.appinst/LICENSE.libzip": built("LICENSE.libzip")})
-        files[root + "usr/bin/appinst"][0].mode = 0o755
-
-    folders = [f"{part}/{name}" for part in ("/usr/local", "/usr", "") for name in ("sbin", "bin")]
-    path = ":".join([jailbreak + name for name in folders] + (folders[2:] if jailbreak else []))
-    add(root + "usr/libexec/ios-qemu-start", SCRIPT.format(jb=jailbreak, path=path).encode(), 0o755)
+    add(root + "usr/libexec/ios-qemu-start", start_script(jailbreak), 0o755)
     # From iOS 15 on, Sileo uses the tools of a bootstrap only when it finds the mark of a jailbreak that it knows. This mark stands for
     # one like here: Procursus in /var/jb, with nothing changed in the system.
     if root:
@@ -326,6 +349,6 @@ def main(system, directory, tweaks, output_path, appsync=None):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (5, 6) or sys.argv[1] not in map(str, BASE):
+    if len(sys.argv) != 6 or sys.argv[1] not in map(str, BASE):
         raise SystemExit(__doc__)
     main(int(sys.argv[1]), *sys.argv[2:])

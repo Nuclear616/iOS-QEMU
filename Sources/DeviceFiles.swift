@@ -24,7 +24,7 @@ final class DeviceFiles: ObservableObject, Identifiable {
     @Published private(set) var installsAtStart = false
     var takesApps: Bool { board != nil || installsAtStart }
     /// Where its script looks for IPA files (guest/make-sileo.py)
-    private static let installFolder = "/private/var/mobile/Install", installer = "/private/var/jb/usr/bin/appinst"
+    private static let installFolder = "/private/var/mobile/Install", installers = ["/private/var/jb/usr/bin/appinst", "/usr/bin/appinst"]
     private let board: Board?
     private let disk: any DiskAccess
     /// What the device wrote during its last start, if there is such a file
@@ -39,7 +39,10 @@ final class DeviceFiles: ObservableObject, Identifiable {
         do {
             try await disk.open()
             try await findApps()
-            if board == nil { installsAtStart = (try? await disk.item(at: Self.installer, followsLast: true)) != nil }
+            installsAtStart = false
+            if board == nil {
+                for installer in Self.installers where (try? await disk.item(at: installer, followsLast: true)) != nil { installsAtStart = true }
+            }
             hasChanges = false
             phase = .open
         } catch {

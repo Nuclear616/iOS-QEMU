@@ -23,9 +23,9 @@ enum Tweaks {
             ? program : nil
     }
 
-    /// SpringBoard, and the programs of all apps of iOS. From iOS 15 on, also what installs apps, for AppSync Unified.
+    /// SpringBoard, what installs apps (for AppSync Unified), and the programs of all apps of iOS
     static func programs(system: Int, list: (String) throws -> [String], read: (String) throws -> Data) throws -> [String] {
-        var programs = [springBoard] + (system < 15 ? [] : ["usr/libexec/installd"])
+        var programs = [springBoard, "usr/libexec/installd"]
         for app in try list("Applications") where app.hasSuffix(".app") && !["Sileo.app", "Cydia.app"].contains(app) {
             guard let info = try? PropertyListSerialization.propertyList(from: read("Applications/\(app)/Info.plist"), format: nil),
                   let name = (info as? [String: Any])?["CFBundleExecutable"] as? String else { continue }
@@ -50,7 +50,7 @@ enum Tweaks {
         // Somebody may have another program that loads them, too.
         let hasLoader = try known.contains("\nProvides: mobilesubstrate") || known.contains("Package: mobilesubstrate\n")
             || volume.item(at: root + "usr/lib/TweakInject.dylib") != nil
-        let packages = ((hasLoader ? [] : [system < 12 ? "mobilesubstrate" : "ellekit", "preferenceloader"]) + (system < 15 ? [] : installer))
+        let packages = ((hasLoader ? [] : [system < 12 ? "mobilesubstrate" : "ellekit", "preferenceloader"]) + installer)
             .filter { !known.contains("Package: \($0)\n") }
         guard !packages.isEmpty else { return false }
         let files = try entries(of: archive)
@@ -59,7 +59,8 @@ enum Tweaks {
         let added = String(decoding: all, as: UTF8.self).components(separatedBy: "\n\n").filter { entry in
             packages.contains { entry.hasPrefix("Package: \($0)\n") }
         }
-        var own = Set(packages.contains("ai.akemi.appinst") ? [root + "usr/libexec/ios-qemu-start"] : [])
+        // What the script at each start needs: the shell has this name only on iOS 11.
+        var own = Set(packages.contains("ai.akemi.appinst") ? [root + "usr/libexec/ios-qemu-start", root + "usr/bin/sh"] : [])
         for package in packages {
             let list = "\(root)Library/dpkg/info/\(package).list"
             guard let names = contents(list) else { throw VirtualPhone.Failure("The packages aren't complete.") }
@@ -87,6 +88,10 @@ enum Tweaks {
         for program in try programs(system: system, list: volume.contentsOfDirectory, read: volume.contents) {
             guard let old = try? volume.contents(at: program), let new = changed(old, system: system) else { continue }
             try volume.put(new, at: program)
+        }
+        if system < 12 { // The later ones had the script from the start.
+            let list = "System/Library/Caches/com.apple.xpcd/xpcd_cache.dylib"
+            if let new = try Services.withStartOfSileo(volume.contents(at: list)) { try volume.put(new, at: list, mode: 0o755) }
         }
         try volume.close()
         return true

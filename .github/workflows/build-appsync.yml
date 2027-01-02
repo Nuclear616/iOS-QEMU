@@ -1,7 +1,8 @@
 name: Build AppSync Unified
 
 # AppSync Unified and appinst (https://github.com/akemin-dayo/AppSync, GPL 3) let 64-bit iOS install IPA files that Apple hasn't signed:
-# the first one is two tweaks, and the second one a command that installs a file. guest/make-sileo.py puts them next to Sileo.
+# the first one is two tweaks, and the second one a command that installs a file. guest/make-sileo.py puts them next to Sileo, and
+# guest/make-cydia.py next to Cydia on iOS 11.
 
 # build-ipa.yml runs this. It keeps the result until this file changes.
 on:
@@ -45,7 +46,7 @@ jobs:
         if: steps.appsync.outputs.cache-hit != 'true'
         run: |
           cmake -S libzip -B libzip/build -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_SHARED_LIBS=OFF -DBUILD_TOOLS=OFF -DBUILD_REGRESS=OFF \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_SHARED_LIBS=OFF -DBUILD_TOOLS=OFF -DBUILD_REGRESS=OFF \
             -DBUILD_EXAMPLES=OFF -DBUILD_DOC=OFF -DENABLE_COMMONCRYPTO=OFF -DENABLE_GNUTLS=OFF -DENABLE_MBEDTLS=OFF -DENABLE_OPENSSL=OFF \
             -DENABLE_BZIP2=OFF -DENABLE_LZMA=OFF -DENABLE_ZSTD=OFF > configure.log || { cat configure.log; exit 1; }
           cmake --build libzip/build --target zip -j 3 | tail -n 3
@@ -55,7 +56,7 @@ jobs:
         if: steps.appsync.outputs.cache-hit != 'true'
         run: |
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          # What they use of Substrate. ElleKit has the functions.
+          # What they use of Substrate. ElleKit has the functions, and on iOS 11, engine/ios64/tweaks/substrate.c.
           cat > include/substrate.h <<'END'
           #include <objc/runtime.h>
           void MSHookMessageEx(Class type, SEL selector, IMP replacement, IMP *original);
@@ -80,7 +81,7 @@ jobs:
             local place=$1 folder=$2
             build() { # <output> <options and sources...>
               local output=$1; shift
-              xcrun clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=12.0 -O2 -w -fvisibility=hidden -include Foundation/Foundation.h \
+              xcrun clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=11.0 -O2 -w -fvisibility=hidden -include Foundation/Foundation.h \
                 "-DTHEOS_PACKAGE_INSTALL_PREFIX=\"$place\"" -Iinclude -Iheaders -framework Foundation "$@" -o "$folder/$output"
             }
             tweak() { # <name> <options and sources...>
@@ -88,7 +89,7 @@ jobs:
               build "$name.dylib" -dynamiclib -install_name "@rpath/$name.dylib" -rpath /usr/lib -rpath /var/jb/usr/lib substrate.tbd "$@"
             }
             # The part in C++ goes on its own, as the options above are those of Objective-C.
-            xcrun clang++ -arch arm64 -isysroot "$SDK" -miphoneos-version-min=12.0 -O2 -w -fvisibility=hidden -std=c++17 \
+            xcrun clang++ -arch arm64 -isysroot "$SDK" -miphoneos-version-min=11.0 -O2 -w -fvisibility=hidden -std=c++17 \
               -c appsync/AppSyncUnified-installd/dump.cpp -o dump.o
             tweak AppSyncUnified-installd appsync/AppSyncUnified-installd/{Tweak,cdhash}.m dump.o -Iappsync/AppSyncUnified-installd \
               -framework Security -framework CoreFoundation -lc++
